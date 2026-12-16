@@ -1,9 +1,13 @@
-version=0.6.0
-file=AetherBlock-0.6.0.exe
+version=0.6.1
+file=AetherBlock-0.6.1.exe
 size=2933248
 ---
+v0.6.1 - Google sign-in
+- Sign in with your Google account (replaces Microsoft)
+- Online services are now live
+
 v0.6.0 - Multiplayer & friends
-- Accounts: sign in with your Microsoft account in the launcher and pick a unique player name (you stay signed in for 7 days)
+- Accounts: sign in with your Google account in the launcher and pick a unique player name (you stay signed in for 7 days)
 - Your name is shown in the top-left corner of the launcher and the main menu
 - Friends: add friends by name in the launcher, accept or decline requests, see who is online and what they are playing
 - Open to Friends: from the pause menu, open your world so friends can join; invite them from the Invite Friends list

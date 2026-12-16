@@ -115,13 +115,34 @@ function roomCode() {
   return Array.from(b, (x) => chars[x % chars.length]).join("");
 }
 
+const PAGES = {
+  "/": ["AetherBlock", `<p>AetherBlock is a free voxel sandbox game for Windows. This server provides player accounts, friends and multiplayer for the game.</p>
+<p>Download the game and its source code on <a href="https://github.com/zGokuX/aetherblock">GitHub</a>.</p>
+<p><a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a></p>`],
+  "/privacy": ["Privacy Policy", `<p>When you sign in with Google, AetherBlock receives only a unique account identifier from Google. We do not store your email address, name, photo or any other Google data.</p>
+<p>We store: the player name you choose, your friends list, pending invites, and your online status (last seen time and the world you are playing). This data is used only to run multiplayer and friends features.</p>
+<p>Game traffic between players is relayed through this server and is not stored. Data is not sold or shared with anyone.</p>
+<p>To delete your account and data, open an issue on <a href="https://github.com/zGokuX/aetherblock/issues">GitHub</a> or write to gbuono814@gmail.com.</p>`],
+  "/terms": ["Terms of Service", `<p>AetherBlock is provided free of charge and "as is", without warranty of any kind.</p>
+<p>Be respectful: do not use offensive player names or chat messages, and do not abuse or attack the service. Accounts that break these rules may be removed.</p>
+<p>The service may change or stop at any time.</p>`],
+};
+function page(p) {
+  const [title, body] = PAGES[p];
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6;background:#141428;color:#e8e8ff}a{color:#7fe8ff}h1{color:#7fe8ff}</style></head>
+<body><h1>${title}</h1>${body}</body></html>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const p = url.pathname;
     try {
       if (req.method === "OPTIONS") return new Response(null, { headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } });
-      if (p === "/" || p === "/health") return json({ ok: true, service: "aetherblock", time: now() });
+      if (p === "/health") return json({ ok: true, service: "aetherblock", time: now() });
+      if (p === "/" || p === "/privacy" || p === "/terms") return page(p);
       await ensureSchema(env);
       if (p === "/config") return json({ google: googleReady(env), session_days: SESSION_DAYS });
 
