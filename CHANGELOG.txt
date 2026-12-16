@@ -1,3 +1,6 @@
+v0.9.2 - Fix
+- You can climb out of water again: swim against the edge and hold Space to get onto the bank, even from narrow or deep holes
+
 v0.9.1 - Survival mode
 - New worlds can be Creative or Survival (choose it when you create a world)
 - Survival:

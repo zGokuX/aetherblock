@@ -17,6 +17,8 @@ pub struct Player {
     pub in_water: bool,
     pub head_in_water: bool,
     pub in_lava: bool,
+    /// bumped into a wall horizontally during the last update
+    pub hit_wall: bool,
     pub head_in_lava: bool,
     pub bob: f32,
     pub fall_start: f32,
@@ -52,6 +54,7 @@ impl Player {
             in_water: false,
             head_in_water: false,
             in_lava: false,
+            hit_wall: false,
             head_in_lava: false,
             bob: 0.0,
             fall_start: pos.y,
@@ -128,6 +131,10 @@ impl Player {
             }
             self.vel.y = self.vel.y.clamp(-4.0, 4.5);
             self.vel.y *= (-1.5 * dt).exp();
+            // swimming against a wall at the surface: climb out onto the bank
+            if inp.jump && self.hit_wall && !self.head_in_water && wish.length_squared() > 0.01 {
+                self.vel.y = self.vel.y.max(8.6);
+            }
         } else {
             let speed = if inp.sprint { 7.2 } else { 4.6 };
             let target = wish * speed;
@@ -150,6 +157,7 @@ impl Player {
         let steps = (remaining.abs().max_element() / 0.35).ceil().max(1.0) as i32;
         let step = remaining / steps as f32;
         self.on_ground = false;
+        self.hit_wall = false;
         for _ in 0..steps {
             for axis in [1usize, 0, 2] {
                 let d = step[axis];
@@ -159,8 +167,11 @@ impl Player {
                 let mut np = self.pos;
                 np[axis] += d;
                 if self.collides(w, np) {
-                    // auto step-up for 1-high ledges while walking on ground
-                    if axis != 1 && (was_ground || self.on_ground) && !self.flying {
+                    if axis != 1 {
+                        self.hit_wall = true;
+                    }
+                    // auto step-up for 1-high ledges while walking on ground (or swimming)
+                    if axis != 1 && (was_ground || self.on_ground || self.in_water) && !self.flying {
                         let mut up = np;
                         up.y = self.pos.y.floor() + 1.0 + 0.001;
                         if up.y - self.pos.y <= 1.01 && !self.collides(w, up) && !self.collides(w, Vec3::new(self.pos.x, up.y, self.pos.z)) {
@@ -211,5 +222,54 @@ impl Player {
             self.vel = Vec3::ZERO;
         }
         impact
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{idx, ChunkSlot, CH, CW};
+    use std::sync::Arc;
+
+    fn world_with_pool(depth: i32) -> World {
+        let mut w = World::new(1);
+        for cz in -1..=1 {
+            for cx in -1..=1 {
+                let mut b = vec![AIR; CW * CW * CH];
+                for z in 0..CW {
+                    for x in 0..CW {
+                        for y in 0..10 {
+                            b[idx(x, y, z)] = STONE;
+                        }
+                    }
+                }
+                let mut s = ChunkSlot::new();
+                s.blocks = Some(Arc::new(b));
+                w.chunks.insert((cx, cz), s);
+            }
+        }
+        for y in (10 - depth)..10 {
+            w.set(8, y, 8, WATER);
+        }
+        w
+    }
+
+    #[test]
+    fn climbs_out_of_a_narrow_pool() {
+        for depth in [1, 2, 3] {
+            let w = world_with_pool(depth);
+            let mut p = Player::new(Vec3::new(8.5, (10 - depth) as f32, 8.5));
+            p.yaw = std::f32::consts::FRAC_PI_2; // facing +X
+            let inp = Input { fwd: 1.0, right: 0.0, jump: true, down: false, sprint: false };
+            let mut out = false;
+            for _ in 0..600 {
+                p.update(&w, inp, 1.0 / 60.0);
+                if p.pos.y >= 10.0 && p.pos.x > 9.0 {
+                    out = true;
+                    break;
+                }
+            }
+            assert!(out, "stuck in a {}-deep pool at {:?}", depth, p.pos);
+        }
     }
 }
