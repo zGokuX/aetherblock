@@ -1039,6 +1039,9 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         speckle(&mut p, 0xb8a080, 0.08, 743, false);
         p
     };
+    for (k, tile) in item_sprites().into_iter().enumerate() {
+        tiles[t::ITEM0 as usize + k] = tile;
+    }
     tiles[t::PANTS as usize] = {
         let mut p = noisy(0x2c3550, 0.1, 495);
         for y in 13..TILE {
@@ -1100,4 +1103,248 @@ pub fn tile_uv(tile: u8) -> (f32, f32) {
 pub fn tile_color(avg: &[u8], tile: u8) -> [f32; 3] {
     let o = tile as usize * 4;
     [avg[o] as f32 / 255.0, avg[o + 1] as f32 / 255.0, avg[o + 2] as f32 / 255.0]
+}
+
+/// pixel-art item sprites (tools, ingots, food), drawn from little maps.
+/// h/H handle, m/d/e head (mid/dark/light), anything else from the per-item palette
+fn item_sprites() -> Vec<[[[u8; 4]; TILE]; TILE]> {
+    const PICK: [&str; 16] = [
+        "................",
+        "....dmmmmmmmd...",
+        "..dmeeeeeeeeemd.",
+        ".dmd...hH...dmd.",
+        ".md....hH....dm.",
+        ".m.....hH.....m.",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        "................",
+    ];
+    const AXE: [&str; 16] = [
+        "................",
+        "......hHmmd.....",
+        "......hHmeemd...",
+        "......hHmeeemd..",
+        "......hHmeeeemd.",
+        "......hHmeeemd..",
+        "......hHmmmd....",
+        "......hH........",
+        "......hH........",
+        "......hH........",
+        "......hH........",
+        "......hH........",
+        "......hH........",
+        "......hH........",
+        "......hH........",
+        "................",
+    ];
+    const SWORD: [&str; 16] = [
+        ".......e........",
+        "......eme.......",
+        "......emd.......",
+        "......emd.......",
+        "......emd.......",
+        "......emd.......",
+        "......emd.......",
+        "......emd.......",
+        "......emd.......",
+        "......emd.......",
+        "...gggggggggg...",
+        "...GGGGGGGGGG...",
+        "......hHh.......",
+        "......hHh.......",
+        ".....GgggG......",
+        "................",
+    ];
+    const SHOVEL: [&str; 16] = [
+        "................",
+        "......emmd......",
+        ".....emeemd.....",
+        ".....emeemd.....",
+        ".....emeemd.....",
+        "......emmd......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        ".......hH.......",
+        "......hhHH......",
+        "......hhHH......",
+        "................",
+    ];
+    const STICK: [&str; 16] = [
+        "................",
+        "...........hH...",
+        "..........hH....",
+        ".........hH.....",
+        "........hH......",
+        ".......hH.......",
+        "......hH........",
+        ".....hH.........",
+        "....hH..........",
+        "...hH...........",
+        "..hH............",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    const LUMP: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        ".....dmmd.......",
+        "....dmeemmd.....",
+        "...dmeemmmmd....",
+        "...mmmmmmemd....",
+        "..dmmemmmmmd....",
+        "..dmmmmmmmmmd...",
+        "..dmmmmmemmmd...",
+        "...dmmmmmmmd....",
+        "....ddmmmdd.....",
+        "......ddd.......",
+        "................",
+        "................",
+        "................",
+    ];
+    const INGOT: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        ".....eeeeeee....",
+        "....eemmmmmmd...",
+        "...eemmmmmmmd...",
+        "..eemmmmmmmd....",
+        "..ddddddddd.....",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    const SHARD: [&str; 16] = [
+        "................",
+        ".......e........",
+        "......eme.......",
+        "......emd.......",
+        ".....emmd.......",
+        ".....emmmd......",
+        "....emmmmd...e..",
+        "....emmemd..emd.",
+        "...emmmmmd..emd.",
+        "...emmmmmmd.emd.",
+        "...dmmmmmmd.dd..",
+        "....dmmmmd......",
+        ".....dddd.......",
+        "................",
+        "................",
+        "................",
+    ];
+    const APPLE: [&str; 16] = [
+        "................",
+        ".......hl.......",
+        ".......hll......",
+        "....mmmhmmm.....",
+        "...memmmmmmm....",
+        "..mmemmmmmmmd...",
+        "..memmmmmmmmd...",
+        "..mmmmmmmmmmd...",
+        "..mmmmmmmmmmd...",
+        "..dmmmmmmmmmd...",
+        "...dmmmmmmmd....",
+        "....ddmmmdd.....",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    const BREAD: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "................",
+        ".....eeeeee.....",
+        "...eemememeee...",
+        "..emmmmmmmmmmd..",
+        "..mmemmemmemmd..",
+        "..mmmmmmmmmmmd..",
+        "..dmmmmmmmmmdd..",
+        "...dddddddddd...",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    let wood = (0xb8894e, 0x7a5430, 0xd8a868);
+    let stone = (0x8c8c8c, 0x5a5a5e, 0xb4b4b8);
+    let iron = (0xd8d8dc, 0x9a9aa2, 0xffffff);
+    let handle = (0x8a5a2e, 0x5a3a1e);
+    let draw = |map: &[&str; 16], head: (u32, u32, u32), extra: &[(char, u32)]| {
+        let mut t = [[[0u8; 4]; TILE]; TILE];
+        for (y, row) in map.iter().enumerate() {
+            for (x, ch) in row.chars().enumerate() {
+                let c = match ch {
+                    'm' => Some(head.0),
+                    'd' => Some(head.1),
+                    'e' => Some(head.2),
+                    'h' => Some(handle.0),
+                    'H' => Some(handle.1),
+                    'g' => Some(0x6a4a2a),
+                    'G' => Some(0x4a3018),
+                    _ => extra.iter().find(|e| e.0 == ch).map(|e| e.1),
+                };
+                if let Some(c) = c {
+                    t[y][x] = px(mul(rgb(c), 0.95 + hash(x as i32, y as i32, 881) * 0.1), 255);
+                }
+            }
+        }
+        t
+    };
+    vec![
+        draw(&STICK, wood, &[]),
+        draw(&PICK, wood, &[]),
+        draw(&PICK, stone, &[]),
+        draw(&PICK, iron, &[]),
+        draw(&AXE, wood, &[]),
+        draw(&AXE, stone, &[]),
+        draw(&AXE, iron, &[]),
+        draw(&SWORD, wood, &[]),
+        draw(&SWORD, stone, &[]),
+        draw(&SWORD, iron, &[]),
+        draw(&SHOVEL, wood, &[]),
+        draw(&SHOVEL, stone, &[]),
+        draw(&LUMP, (0x2e2c2c, 0x151414, 0x5a5656), &[]),
+        draw(&INGOT, iron, &[]),
+        draw(&INGOT, (0xf0c840, 0xb08a20, 0xfff2a0), &[]),
+        draw(&SHARD, (0x9a5ae0, 0x5a2a9a, 0xe0c0ff), &[]),
+        draw(&APPLE, (0xd82e2a, 0x8a1814, 0xff8a7a), &[('l', 0x4a9a2a)]),
+        draw(&BREAD, (0xc8883a, 0x8a5420, 0xe8b868), &[]),
+    ]
+}
+
+/// opaque pixels of each item sprite (for the 3D extruded item models)
+pub fn item_masks() -> &'static Vec<[[bool; TILE]; TILE]> {
+    static M: std::sync::OnceLock<Vec<[[bool; TILE]; TILE]>> = std::sync::OnceLock::new();
+    M.get_or_init(|| item_sprites().iter().map(|t| {
+        let mut m = [[false; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                m[y][x] = t[y][x][3] > 0;
+            }
+        }
+        m
+    }).collect())
 }

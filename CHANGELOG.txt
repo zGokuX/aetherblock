@@ -1,3 +1,23 @@
+v0.9.0 - Survival mode
+- New worlds can be Creative or Survival (choose it when you create a world)
+- Survival:
+  - a health bar (no hearts) above the hotbar; you take damage from falls, lava, drowning, cactus and charging boars; health slowly comes back when you stay out of trouble
+  - an air bar when you are underwater
+  - eat apples and bread (right-click) to heal
+  - when you die you drop everything and can respawn at your spawn point; placing a bed sets your spawn point
+  - no flying and no creative palette: blocks must be gathered
+- Mining: hold the left button to dig; each block takes time depending on the tool
+  - broken blocks drop items you can pick up
+  - stone and ores need a pickaxe: a wooden pickaxe for stone and coal, stone for iron, iron for gold, aether ore and obsidian; without the right pickaxe they drop nothing
+  - grass gives dirt, stone gives cobblestone, leaves sometimes give apples or sticks, tall grass sometimes gives wheat
+- Tools: pickaxes, axes, shovels and swords in wood, stone and iron, with durability (they wear out and break)
+- Inventory (E): 36 slots with stacks of up to 64; click to pick up and place, right-click for half a stack, Shift-click to move between hotbar and backpack, 1-9 puts the hovered stack in the hotbar, Q drops an item
+- Crafting list inside the inventory: planks, sticks, torches, tools, bread, furniture, glass, bricks and more; Shift-click crafts as many as you can
+- New items with their own pixel-art sprites, shown as 3D models in your hand and on the ground
+- Beds, chairs, tables, flowers, mushrooms, stalactites and every other non-block object can now be targeted and broken directly (no more breaking the block underneath); breaking one half of a bed removes the whole bed
+- Placing a block on furniture no longer replaces the furniture
+- Animals no longer freeze when they run into a cliff, a tree or water while fleeing: they look for a free way out
+
 v0.8.0 - A living world
 - Villages: small hamlets of real homes with plaster or timber walls, tiled or thatched roofs, chimneys, windows, a well, dirt paths and a fenced wheat field
 - Homes are furnished: beds, table and chairs, flower pots, barrels, bookshelves and a lantern

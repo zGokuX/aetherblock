@@ -164,3 +164,33 @@ pub fn quads(id: BlockId) -> Vec<([[f32; 3]; 4], [[f32; 2]; 4], usize, bool)> {
     }
     out
 }
+
+/// selection / hit box of a block inside its cell (block units, 0..1)
+pub fn bounds(id: BlockId) -> ([f32; 3], [f32; 3]) {
+    match def(id).shape {
+        crate::blocks::Shape::Model => {
+            let mut mn = [16.0f32; 3];
+            let mut mx = [0.0f32; 3];
+            for b in model(id) {
+                for i in 0..3 {
+                    mn[i] = mn[i].min(b.min[i]);
+                    mx[i] = mx[i].max(b.max[i]);
+                }
+            }
+            if mn[0] > mx[0] {
+                return ([0.0; 3], [1.0; 3]);
+            }
+            // never thinner than 2 px so tiny things stay clickable
+            for i in 0..3 {
+                if mx[i] - mn[i] < 2.0 {
+                    let c = (mx[i] + mn[i]) * 0.5;
+                    mn[i] = (c - 1.0).max(0.0);
+                    mx[i] = (c + 1.0).min(16.0);
+                }
+            }
+            ([mn[0] / 16.0, mn[1] / 16.0, mn[2] / 16.0], [mx[0] / 16.0, mx[1] / 16.0, mx[2] / 16.0])
+        }
+        crate::blocks::Shape::Cross => ([0.15, 0.0, 0.15], [0.85, 0.85, 0.85]),
+        _ => ([0.0; 3], [1.0; 3]),
+    }
+}

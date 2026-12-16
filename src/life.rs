@@ -71,8 +71,28 @@ impl Stage {
                 };
                 let me = self.player.pos;
                 let pick = self.ents.list.iter().filter(|e| Some(e.kind) == want).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()).map(|e| (e.pos, e.height(), e.yaw));
-                if std::env::var("AETHER_DBG").is_ok() { eprintln!("watch t={:.1} n={} pick={:?}", self.time, self.ents.list.len(), pick.map(|q| q.0)); }
-                if let Some((p, h, yaw)) = pick {
+                if std::env::var("AETHER_DBG").is_ok() && (self.time * 2.0) as i64 != ((self.time - dt as f64) * 2.0) as i64 {
+                    if let Some(e) = self.ents.list.iter().filter(|e| Some(e.kind) == want).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()) {
+                        eprintln!("watch t={:.1} {}", self.time, e.debug());
+                        if e.debug().contains("stuck=1") || e.debug().contains("stuck=2") {
+                            let (x, y, z) = (e.pos.x.floor() as i32, e.pos.y.floor() as i32, e.pos.z.floor() as i32);
+                            for dy in [0, 1, 2] {
+                                let mut row = String::new();
+                                for dz in -2..=2 {
+                                    for dx in -2..=2 {
+                                        let b = self.world.block(x + dx, y + dy, z + dz);
+                                        row.push(if crate::blocks::def(b).solid { '#' } else if b == 0 { '.' } else { 'o' });
+                                    }
+                                    row.push(' ');
+                                }
+                                eprintln!("   y+{} {}", dy, row);
+                            }
+                        }
+                    }
+                }
+                let once = std::env::var("AETHER_WATCH_ONCE").is_ok();
+                let placed = once && self.player.flying && self.time > start + 0.5;
+                if let (Some((p, h, yaw)), false) = (pick, placed) {
                     let dist: f32 = std::env::var("AETHER_WATCH_D").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0);
                     // stand in front of it
                     let fwd = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
@@ -103,8 +123,9 @@ impl Stage {
                 }
                 Out::Poof(p, c) => self.poof(p, c),
                 Out::Push { by, vel } => {
-                    if by == 0 {
+                    if by == 0 || Some(by) == self.mp.as_ref().map(|m| m.my_id) {
                         self.player.vel += vel;
+                        self.hurt(3.0, "was charged by a boar");
                     }
                 }
             }

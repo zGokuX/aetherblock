@@ -54,6 +54,7 @@ pub fn chunk_of(x: i32, z: i32) -> (i32, i32) {
     (x.div_euclid(CW as i32), z.div_euclid(CW as i32))
 }
 
+#[derive(Clone, Copy)]
 pub struct Hit {
     pub pos: [i32; 3],
     pub normal: [i32; 3],
@@ -165,8 +166,43 @@ impl World {
         while t <= max {
             let b = self.block(p[0], p[1], p[2]);
             let s = def(b).shape;
-            if s == crate::blocks::Shape::Cube || s == crate::blocks::Shape::Cross {
+            if s == crate::blocks::Shape::Cube {
                 return Some(Hit { pos: p, normal, block: b });
+            }
+            if s == crate::blocks::Shape::Cross || s == crate::blocks::Shape::Model {
+                // test the real shape (torches, beds, flowers, spikes...)
+                let (mn, mx) = crate::models::bounds(b);
+                let mut t0 = f32::MIN;
+                let mut t1 = f32::MAX;
+                let mut ax = 0;
+                let mut ok = true;
+                for i in 0..3 {
+                    let lo = p[i] as f32 + mn[i];
+                    let hi = p[i] as f32 + mx[i];
+                    if d[i].abs() < 1e-8 {
+                        if o[i] < lo || o[i] > hi {
+                            ok = false;
+                        }
+                        continue;
+                    }
+                    let (mut a, mut c) = ((lo - o[i]) / d[i], (hi - o[i]) / d[i]);
+                    if a > c {
+                        std::mem::swap(&mut a, &mut c);
+                    }
+                    if a > t0 {
+                        t0 = a;
+                        ax = i;
+                    }
+                    t1 = t1.min(c);
+                }
+                if ok && t0 <= t1 && t1 >= 0.0 && t0 <= max {
+                    let mut n = [0i32; 3];
+                    n[ax] = if d[ax] > 0.0 { -1 } else { 1 };
+                    if t0 < 0.0 {
+                        n = normal;
+                    }
+                    return Some(Hit { pos: p, normal: n, block: b });
+                }
             }
             let axis = if tmax[0] < tmax[1] {
                 if tmax[0] < tmax[2] { 0 } else { 2 }

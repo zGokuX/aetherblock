@@ -220,7 +220,9 @@ pub mod t {
     pub const WHEAT: u8 = 92;
     pub const FARMLAND: u8 = 93;
     pub const PATH_TOP: u8 = 94;
-    pub const NUM_TILES: usize = 95;
+    /// 95..=112: item sprites (tools, ingots, food)
+    pub const ITEM0: u8 = 95;
+    pub const NUM_TILES: usize = 113;
 }
 
 use Shape::*;

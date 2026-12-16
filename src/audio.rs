@@ -20,6 +20,7 @@ pub enum Sfx {
     Hiss,
     Pop,
     Thunder,
+    Hurt,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -456,6 +457,22 @@ fn pop() -> Vec<f32> {
     }
     filt(&mut o, 0, 4000.0, 0.7);
     normalize(&mut o, 0.35);
+    o
+}
+
+fn hurt() -> Vec<f32> {
+    // short thud plus a falling grunt-like tone
+    let mut o = impact(Mat::Dirt, 51, 0.5, 0.3, 0.6, 0.5, 1.5);
+    let n = o.len().min((0.22 * SR) as usize);
+    let mut ph = 0.0f32;
+    for i in 0..n {
+        let t = i as f32 / SR;
+        ph += TAU * (230.0 - t * 500.0) / SR;
+        let tone = (ph.sin() + 0.4 * (ph * 2.0).sin()).tanh();
+        o[i] += tone * 0.6 * (t * 60.0).min(1.0) * (-t * 14.0).exp();
+    }
+    filt(&mut o, 0, 1800.0, 0.7);
+    normalize(&mut o, 0.6);
     o
 }
 
@@ -909,6 +926,7 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
     send(Key::Sfx(Sfx::Whoosh, 0), whoosh());
     send(Key::Sfx(Sfx::Hiss, 0), hiss());
     send(Key::Sfx(Sfx::Pop, 0), pop());
+    send(Key::Sfx(Sfx::Hurt, 0), hurt());
     for v in 0..3u8 {
         send(Key::Sfx(Sfx::Thunder, v), thunder(v as u32));
     }

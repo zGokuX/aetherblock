@@ -483,7 +483,7 @@ impl Stage {
                 let mut w = W::new();
                 w.u32(id).u8(net::M_WELCOME).u32(id).u64(self.world.seed).f32(self.tod).f32(self.rain_target).u8(self.storm as u8).str(&m.world_name);
                 let sp = self.player.pos;
-                w.f32(sp.x + 2.5).f32(sp.y).f32(sp.z + 0.5);
+                w.f32(sp.x + 2.5).f32(sp.y).f32(sp.z + 0.5).u8(self.survival as u8);
                 m.conn.send(w.b);
                 let mut q: VecDeque<(i32, i32)> = self.world.saved.keys().cloned().collect();
                 for (k, s) in self.world.chunks.iter() {
@@ -640,7 +640,9 @@ impl Stage {
                     let (Some(x), Some(y), Some(z)) = (r.f32(), r.f32(), r.f32()) else { return };
                     m.my_id = id;
                     m.world_name = name;
+                    let surv = r.u8().unwrap_or(0) == 1;
                     self.reset_world(seed, None);
+                    self.set_mode(surv);
                     self.player.pos = Vec3::new(x, y, z);
                     self.tod = tod;
                     self.rain_target = rain;

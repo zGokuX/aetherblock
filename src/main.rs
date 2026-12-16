@@ -17,6 +17,8 @@ mod mesh;
 mod player;
 mod render;
 mod settings;
+mod survival;
+mod play;
 mod shaders;
 mod terrain;
 mod ui;
@@ -112,6 +114,7 @@ pub enum Screen {
     Paused,
     Settings(menu::Tab),
     Inventory,
+    Dead,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -152,6 +155,17 @@ struct Stage {
     time_fast: bool,
     pub hotbar: [BlockId; 9],
     pub slot: usize,
+    pub survival: bool,
+    pub inv: survival::Inventory,
+    pub vit: survival::Vitals,
+    /// block being mined and progress 0..1
+    pub mine: Option<([i32; 3], f32)>,
+    mine_fx_t: f32,
+    pub spawn_pt: Option<Vec3>,
+    pub craft_scroll: usize,
+    pub new_survival: bool,
+    pub death_msg: String,
+    lmb_fresh: bool,
     particles: Vec<Particle>,
     pub cfg: Settings,
     show_debug: bool,
@@ -235,8 +249,11 @@ struct Stage {
     pub autotune: Option<AutoTune>,
 }
 
+#[derive(Clone, Copy)]
 pub struct ItemEnt {
-    id: BlockId,
+    id: survival::Item,
+    count: u16,
+    dur: u16,
     pos: Vec3,
     vel: Vec3,
     age: f32,
@@ -358,6 +375,16 @@ impl Stage {
             last: now,
             time_fast: false,
             hotbar,
+            survival: false,
+            inv: survival::Inventory::new(),
+            vit: survival::Vitals::new(),
+            mine: None,
+            mine_fx_t: 0.0,
+            spawn_pt: None,
+            craft_scroll: 0,
+            new_survival: true,
+            death_msg: String::new(),
+            lmb_fresh: false,
             slot: 0,
             particles: Vec::new(),
             cfg,
@@ -613,6 +640,11 @@ impl Stage {
         self.particles.clear();
         self.hotbar = HOTBAR_DEFAULT;
         self.slot = 0;
+        self.survival = false;
+        self.inv = survival::Inventory::new();
+        self.vit = survival::Vitals::new();
+        self.mine = None;
+        self.spawn_pt = None;
         self.tod = 0.08;
         self.spawned = false;
         self.rng = seed | 1;
@@ -642,6 +674,10 @@ impl Stage {
         let save = world::read_save(&w.save_file());
         let seed = save.as_ref().map(|s| s.seed).unwrap_or(w.seed);
         self.reset_world(seed, save);
+        self.set_mode(w.mode == "Survival");
+        if self.survival {
+            self.load_player_state(&w.folder.join("player.txt"));
+        }
         w.last_played = world::now_secs();
         w.write_info();
         self.current_world = Some(w);
@@ -653,7 +689,9 @@ impl Stage {
     pub fn create_and_enter(&mut self) {
         let name = if self.new_name.trim().is_empty() { "New World".to_string() } else { self.new_name.trim().to_string() };
         let seed = world::seed_from_text(&self.new_seed).unwrap_or_else(Self::random_seed);
-        let w = world::create_world(&name, seed);
+        let mut w = world::create_world(&name, seed);
+        w.mode = if self.new_survival { "Survival".to_string() } else { "Creative".to_string() };
+        w.write_info();
         self.new_name.clear();
         self.new_seed.clear();
         self.focus = 0;
@@ -729,6 +767,18 @@ impl Stage {
 
     pub fn click_sound(&mut self) {
         self.audio.play(Sfx::Click, 0.8);
+    }
+
+    pub fn close_inventory(&mut self) {
+        if let Some(c) = self.inv.cursor.take() {
+            let left = self.inv.add(c.item, c.count);
+            if left > 0 {
+                let at = self.player.eye();
+                self.spawn_drop(c.item, left, at);
+            }
+        }
+        self.sync_hotbar();
+        self.start_playing();
     }
 
     pub fn start_playing(&mut self) {
@@ -1145,59 +1195,184 @@ impl Stage {
         if self.ent_interact(place) {
             return;
         }
+        if place && self.survival {
+            // eat
+            let held = self.held_item();
+            if survival::food(held) > 0.0 && self.vit.health < survival::MAX_HEALTH {
+                self.vit.health = (self.vit.health + survival::food(held)).min(survival::MAX_HEALTH);
+                self.inv.consume(self.slot);
+                self.sync_hotbar();
+                self.swing = 1.0;
+                self.audio.play(Sfx::Pop, 0.8);
+                self.say(&format!("Ate {}", survival::name(held)));
+                return;
+            }
+        }
         let Some(hit) = self.target.take() else { return };
         self.swing = 1.0;
         if !place {
-            if hit.block == BEDROCK {
+            if !self.survival {
+                self.break_block(hit.pos, false);
+            }
+            return;
+        }
+        let id = self.hotbar[self.slot];
+        if id == AIR {
+            return;
+        }
+        // plants and grass get replaced, everything else (furniture too) is built against
+        let mut p = [hit.pos[0] + hit.normal[0], hit.pos[1] + hit.normal[1], hit.pos[2] + hit.normal[2]];
+        if replaceable(hit.block) {
+            p = hit.pos;
+        }
+        let cur = self.world.block(p[0], p[1], p[2]);
+        if cur != AIR && liquid(cur).is_none() && !replaceable(cur) {
+            return;
+        }
+        if def(id).solid && self.player.intersects_block(p) {
+            return;
+        }
+        if is_decor(id) {
+            let below_solid = def(self.world.block(p[0], p[1] - 1, p[2])).solid;
+            let any_solid = below_solid
+                || [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|(dx, dy, dz)| def(self.world.block(p[0] + dx, p[1] + dy, p[2] + dz)).solid);
+            let ok = if id == TORCH || id == STALACTITE || id == GLOW_VINES { any_solid } else { below_solid };
+            if !ok {
                 return;
             }
-            if self.world.set(hit.pos[0], hit.pos[1], hit.pos[2], AIR) {
-                self.spawn_break_particles(hit.pos, hit.block);
-                self.audio.play(Sfx::Break(material(hit.block)), 0.9);
-                self.fluids.notify(&self.world, hit.pos);
-                let above = self.world.block(hit.pos[0], hit.pos[1] + 1, hit.pos[2]);
-                if is_decor(above) && above != STALACTITE && above != GLOW_VINES {
-                    self.world.set(hit.pos[0], hit.pos[1] + 1, hit.pos[2], AIR);
-                    self.mp_local_set([hit.pos[0], hit.pos[1] + 1, hit.pos[2]], AIR);
-                }
-                let below = self.world.block(hit.pos[0], hit.pos[1] - 1, hit.pos[2]);
-                if below == STALACTITE || below == GLOW_VINES {
-                    self.world.set(hit.pos[0], hit.pos[1] - 1, hit.pos[2], AIR);
-                    self.mp_local_set([hit.pos[0], hit.pos[1] - 1, hit.pos[2]], AIR);
+        }
+        // a bed takes two cells: the head and the foot at +X
+        let foot = [p[0] + 1, p[1], p[2]];
+        if id == BED_HEAD {
+            let fc = self.world.block(foot[0], foot[1], foot[2]);
+            if (fc != AIR && !replaceable(fc)) || self.player.intersects_block(foot) || !def(self.world.block(foot[0], foot[1] - 1, foot[2])).solid {
+                self.say("Not enough room for a bed");
+                return;
+            }
+        }
+        if self.world.set(p[0], p[1], p[2], id) {
+            self.mp_local_set(p, id);
+            if id == BED_HEAD && self.world.set(foot[0], foot[1], foot[2], BED_FOOT) {
+                self.mp_local_set(foot, BED_FOOT);
+                if self.survival {
+                    self.spawn_pt = Some(Vec3::new(p[0] as f32 + 0.5, p[1] as f32 + 0.6, p[2] as f32 + 1.5));
+                    self.say("Spawn point set");
                 }
             }
+            self.fluids.notify(&self.world, p);
+            self.place_anim = 1.0;
+            self.spawn_place_puff(p);
+            self.audio.play(Sfx::Place(material(id)), 0.9);
+            if self.survival {
+                self.inv.consume(self.slot);
+                self.sync_hotbar();
+            }
+        }
+    }
+
+    /// remove a block (and whatever depends on it); in survival it drops its items
+    fn break_block(&mut self, pos: [i32; 3], drops: bool) {
+        let block = self.world.block(pos[0], pos[1], pos[2]);
+        if block == AIR || block == BEDROCK || liquid(block).is_some() {
+            return;
+        }
+        let held = self.held_item();
+        let mut gone: Vec<([i32; 3], BlockId)> = vec![(pos, block)];
+        // the other half of a bed
+        if block == BED_HEAD && self.world.block(pos[0] + 1, pos[1], pos[2]) == BED_FOOT {
+            gone.push(([pos[0] + 1, pos[1], pos[2]], BED_FOOT));
+        }
+        if block == BED_FOOT && self.world.block(pos[0] - 1, pos[1], pos[2]) == BED_HEAD {
+            gone.push(([pos[0] - 1, pos[1], pos[2]], BED_HEAD));
+        }
+        // plants standing on it, things hanging below it
+        let above = self.world.block(pos[0], pos[1] + 1, pos[2]);
+        if is_decor(above) && above != STALACTITE && above != GLOW_VINES && above != TORCH {
+            gone.push(([pos[0], pos[1] + 1, pos[2]], above));
+        }
+        let below = self.world.block(pos[0], pos[1] - 1, pos[2]);
+        if below == STALACTITE || below == GLOW_VINES {
+            gone.push(([pos[0], pos[1] - 1, pos[2]], below));
+        }
+        if std::env::var("AETHER_MINE").is_ok() {
+            eprintln!("MINE break {:?} block {} held {} drops {}", pos, block, held, drops);
+        }
+        let mut first = true;
+        let mut bed_dropped = false;
+        for (p, b) in gone {
+            if !self.world.set(p[0], p[1], p[2], AIR) {
+                continue;
+            }
+            self.mp_local_set(p, AIR);
+            if first {
+                self.spawn_break_particles(p, b);
+                self.audio.play(Sfx::Break(material(b)), 0.9);
+                first = false;
+            }
+            self.fluids.notify(&self.world, p);
+            if drops {
+                let is_bed = b == BED_HEAD || b == BED_FOOT;
+                if is_bed && bed_dropped {
+                    continue;
+                }
+                bed_dropped |= is_bed;
+                let r = self.rand();
+                for (item, n) in survival::drops(if is_bed { BED_HEAD } else { b }, held, r) {
+                    self.spawn_drop(item, n, Vec3::new(p[0] as f32 + 0.5, p[1] as f32 + 0.4, p[2] as f32 + 0.5));
+                }
+            }
+        }
+    }
+
+    /// survival: hold the button to dig the targeted block
+    fn mine_tick(&mut self, dt: f32) {
+        let Some(hit) = self.target else {
+            self.mine = None;
+            return;
+        };
+        let held = self.held_item();
+        let bt = survival::break_time(hit.block, held);
+        if !bt.is_finite() {
+            self.mine = None;
+            return;
+        }
+        let mut prog = match self.mine {
+            Some((p, k)) if p == hit.pos => k,
+            _ => 0.0,
+        };
+        prog += dt / bt.max(0.05);
+        if self.swing <= 0.05 {
+            self.swing = 1.0;
+        }
+        self.mine_fx_t -= dt;
+        if self.mine_fx_t <= 0.0 {
+            self.mine_fx_t = 0.22;
+            self.audio.play(Sfx::Place(material(hit.block)), 0.35);
+            let c = Vec3::new(hit.pos[0] as f32 + 0.5, hit.pos[1] as f32 + 0.5, hit.pos[2] as f32 + 0.5);
+            let n = Vec3::new(hit.normal[0] as f32, hit.normal[1] as f32, hit.normal[2] as f32);
+            let col = self.lin_color(def(hit.block).tex[1]);
+            let col = [col[0], col[1], col[2], 1.0];
+            for _ in 0..3 {
+                let j = Vec3::new(self.rand() - 0.5, self.rand() - 0.5, self.rand() - 0.5) * 0.7;
+                let pos = c + n * 0.52 + j * (Vec3::ONE - n.abs());
+                let vel = n * (1.0 + self.rand() * 1.5) + Vec3::new(0.0, 1.5, 0.0);
+                if self.cfg.particles {
+                    self.spawn_puff(pos, vel, col);
+                }
+            }
+        }
+        if prog >= 1.0 {
+            self.break_block(hit.pos, true);
+            let (tk, _) = survival::tool(held);
+            if tk != survival::Tool::None && self.inv.wear(self.slot) {
+                self.audio.play(Sfx::Break(Mat::Wood), 1.0);
+                self.say(&format!("Your {} broke!", survival::name(held)));
+            }
+            self.sync_hotbar();
+            self.mine = None;
+            self.act_cd = 0.18;
         } else {
-            let id = self.hotbar[self.slot];
-            if id == AIR {
-                return;
-            }
-            let mut p = [hit.pos[0] + hit.normal[0], hit.pos[1] + hit.normal[1], hit.pos[2] + hit.normal[2]];
-            if is_decor(hit.block) && hit.block != TORCH {
-                p = hit.pos;
-            }
-            let cur = self.world.block(p[0], p[1], p[2]);
-            if cur != AIR && liquid(cur).is_none() && !is_decor(cur) {
-                return;
-            }
-            if def(id).solid && self.player.intersects_block(p) {
-                return;
-            }
-            if is_decor(id) {
-                let below_solid = def(self.world.block(p[0], p[1] - 1, p[2])).solid;
-                let any_solid = below_solid
-                    || [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|(dx, dy, dz)| def(self.world.block(p[0] + dx, p[1] + dy, p[2] + dz)).solid);
-                let ok = if id == TORCH || id == STALACTITE || id == GLOW_VINES { any_solid } else { below_solid };
-                if !ok {
-                    return;
-                }
-            }
-            if self.world.set(p[0], p[1], p[2], id) {
-                self.mp_local_set(p, id);
-                self.fluids.notify(&self.world, p);
-                self.place_anim = 1.0;
-                self.spawn_place_puff(p);
-                self.audio.play(Sfx::Place(material(id)), 0.9);
-            }
+            self.mine = Some((hit.pos, prog));
         }
     }
 
@@ -1287,32 +1462,93 @@ impl Stage {
         }
     }
 
-    fn drop_item(&mut self) {
-        let id = self.hotbar[self.slot];
-        if id == AIR {
+    /// the item in the selected hotbar slot
+    pub fn held_item(&self) -> survival::Item {
+        if self.survival {
+            self.inv.slots[self.slot].map(|s| s.item).unwrap_or(0)
+        } else {
+            self.hotbar[self.slot] as survival::Item
+        }
+    }
+
+    /// mirror the survival hotbar into the plain block hotbar the renderer uses
+    pub fn sync_hotbar(&mut self) {
+        if !self.survival {
             return;
         }
-        self.hotbar[self.slot] = AIR;
+        for i in 0..9 {
+            self.hotbar[i] = match self.inv.slots[i] {
+                Some(s) if survival::is_block(s.item) => s.item as BlockId,
+                _ => AIR,
+            };
+        }
+    }
+
+    fn drop_item(&mut self) {
+        let (item, count, dur) = if self.survival {
+            let Some(s) = self.inv.slots[self.slot] else { return };
+            self.inv.consume(self.slot);
+            (s.item, 1, s.dur)
+        } else {
+            let id = self.hotbar[self.slot];
+            if id == AIR {
+                return;
+            }
+            self.hotbar[self.slot] = AIR;
+            (id as survival::Item, 1, 0)
+        };
+        self.sync_hotbar();
         let dir = self.player.look_dir();
         let pos = self.player.eye() + dir * 0.4 - Vec3::new(0.0, 0.3, 0.0);
         let vel = dir * 5.5 + Vec3::new(0.0, 2.0, 0.0) + self.player.vel * 0.5;
         let spin = self.rand() * 6.0;
-        self.items.push(ItemEnt { id, pos, vel, age: 0.0, spin });
+        self.items.push(ItemEnt { id: item, count, dur, pos, vel, age: 0.0, spin });
         self.swing = 1.0;
         self.audio.play(Sfx::Whoosh, 0.35);
         self.say("Dropped");
     }
 
+    /// throw an item stack into the world at a block position (block drops)
+    pub fn spawn_drop(&mut self, item: survival::Item, count: u16, at: Vec3) {
+        if item == 0 || count == 0 {
+            return;
+        }
+        let vel = Vec3::new(self.rand() * 3.0 - 1.5, 3.0 + self.rand() * 1.5, self.rand() * 3.0 - 1.5);
+        let spin = self.rand() * 6.0;
+        let dur = survival::max_durability(item);
+        self.items.push(ItemEnt { id: item, count, dur, pos: at, vel, age: 0.6, spin });
+    }
+
     fn update_items(&mut self, dt: f32) {
         let feet = self.player.pos + Vec3::new(0.0, 0.6, 0.0);
         let mut picked: Vec<usize> = Vec::new();
+        let dead = self.vit.dead;
+        // merge identical stacks lying next to each other
+        if self.items.len() > 1 && (self.time * 4.0) as u64 % 4 == 0 {
+            let n = self.items.len();
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let (a, b) = (&self.items[i], &self.items[j]);
+                    if a.count > 0 && b.count > 0 && a.id == b.id && survival::stack_max(a.id) > 1 && a.count + b.count <= 64 && (a.pos - b.pos).length_squared() < 0.8 {
+                        let c = self.items[j].count;
+                        self.items[i].count += c;
+                        self.items[j].count = 0;
+                    }
+                }
+            }
+            self.items.retain(|it| it.count > 0);
+        }
         for (i, it) in self.items.iter_mut().enumerate() {
             it.age += dt;
             it.spin += dt * 1.6;
             let to = feet - it.pos;
             let d = to.length();
-            let free_slot = self.hotbar.iter().any(|&h| h == AIR);
-            if it.age > 1.2 && free_slot && d < 2.6 {
+            let room = if self.survival {
+                self.inv.slots.iter().any(|s| s.is_none() || s.map(|s| s.item == it.id && s.count < survival::stack_max(it.id)).unwrap_or(false))
+            } else {
+                self.hotbar.iter().any(|&h| h == AIR) && survival::is_block(it.id)
+            };
+            if it.age > 1.2 && room && !dead && d < 2.6 {
                 // magnet toward the player
                 it.vel = it.vel * 0.85 + to.normalize_or_zero() * 9.0 * 0.15;
                 if d < 0.7 {
@@ -1349,13 +1585,77 @@ impl Stage {
         }
         for &i in picked.iter().rev() {
             let it = self.items.remove(i);
-            if let Some(slot) = self.hotbar.iter().position(|&h| h == AIR) {
-                self.hotbar[slot] = it.id;
+            if self.survival {
+                let first_free = self.inv.slots.iter().position(|s| s.is_none());
+                let left = self.inv.add(it.id, it.count);
+                // keep a used tool's wear
+                if survival::stack_max(it.id) == 1 && left == 0 {
+                    if let Some(k) = first_free {
+                        if let Some(s) = &mut self.inv.slots[k] {
+                            if s.item == it.id {
+                                s.dur = it.dur;
+                            }
+                        }
+                    }
+                }
+                if left > 0 {
+                    let mut back = it;
+                    back.count = left;
+                    back.age = 0.0;
+                    self.items.push(back);
+                }
+                self.audio.play(Sfx::Pop, 0.6);
+                if std::env::var("AETHER_MINE").is_ok() {
+                    eprintln!("MINE picked {} x{}", survival::name(it.id), it.count - left);
+                }
+                self.say(&format!("+{} {}", it.count - left, survival::name(it.id)));
+                self.sync_hotbar();
+            } else if let Some(slot) = self.hotbar.iter().position(|&h| h == AIR) {
+                self.hotbar[slot] = it.id as BlockId;
                 self.audio.play(Sfx::Pop, 0.7);
-                self.say(def(it.id).name);
+                self.say(survival::name(it.id));
             }
         }
         self.items.retain(|it| it.age < 300.0 && it.pos.y > -10.0);
+    }
+
+    /// switch between creative and survival rules
+    pub fn set_mode(&mut self, survival: bool) {
+        self.survival = survival;
+        self.inv = survival::Inventory::new();
+        self.vit = survival::Vitals::new();
+        self.mine = None;
+        if survival {
+            self.player.flying = false;
+            self.hotbar = [AIR; 9];
+        }
+    }
+
+    fn load_player_state(&mut self, path: &std::path::Path) {
+        let Ok(txt) = std::fs::read_to_string(path) else { return };
+        for line in txt.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            match k {
+                "health" => self.vit.health = v.parse::<f32>().unwrap_or(survival::MAX_HEALTH).clamp(1.0, survival::MAX_HEALTH),
+                "inv" => self.inv = survival::Inventory::from_text(v),
+                "spawn" => {
+                    let f: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                    if f.len() == 3 && f.iter().all(|x| x.is_finite()) {
+                        self.spawn_pt = Some(Vec3::new(f[0], f[1], f[2]));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.sync_hotbar();
+    }
+
+    fn save_player_state(&self, path: &std::path::Path) {
+        let mut t = format!("health={}\ninv={}\n", self.vit.health.max(1.0), self.inv.to_text());
+        if let Some(p) = self.spawn_pt {
+            t += &format!("spawn={},{},{}\n", p.x, p.y, p.z);
+        }
+        let _ = std::fs::write(path, t);
     }
 
     fn save_now(&mut self) {
@@ -1374,6 +1674,9 @@ impl Stage {
             flying: self.player.flying,
             chunks,
         };
+        if self.survival {
+            self.save_player_state(&info.folder.join("player.txt"));
+        }
         if world::write_save(&info.save_file(), &s).is_ok() {
             info.last_played = world::now_secs();
             info.write_info();
@@ -1419,14 +1722,14 @@ impl Stage {
 
     /// uploads arm + held item; returns (arm index count, item index count)
     fn build_held(&mut self, light: (f32, f32)) -> (i32, i32) {
-        let id = self.hotbar[self.slot];
+        let id = self.held_item();
         let mut v: Vec<f32> = Vec::with_capacity(200 * 12);
         let mut ix: Vec<u32> = Vec::new();
         let (_, sk) = self.skin_for(self.look);
         character::fp_arm(&sk, light, &mut v, &mut ix);
         let na = ix.len() as i32;
-        if id != AIR {
-            item_geom(id, light, &mut v, &mut ix);
+        if id != 0 {
+            item_geom_any(id, light, &mut v, &mut ix);
         }
         let n = self.held_buf.upload(&mut *self.ctx, &v, &ix, 12);
         (na.min(n), (n - na).max(0))
@@ -1451,6 +1754,33 @@ impl Stage {
         let q = uvq(d.tex[1]);
         b.quad([[cx - k, cy - s * 0.5], [cx, cy], [cx, cy + s], [cx - k, cy + s * 0.5]], q, [0.78, 0.78, 0.78, alpha]);
         b.quad([[cx, cy], [cx + k, cy - s * 0.5], [cx + k, cy + s * 0.5], [cx, cy + s]], q, [0.6, 0.6, 0.6, alpha]);
+    }
+
+    /// icon of any item: blocks drawn isometric, other items as their flat sprite
+    pub fn item_icon(&self, b: &mut Batch, item: survival::Item, cx: f32, cy: f32, s: f32, alpha: f32) {
+        if survival::is_block(item) {
+            self.iso_icon(b, item as BlockId, cx, cy, s, alpha);
+            return;
+        }
+        let Some(tile) = survival::sprite_tile(item) else { return };
+        let ts = 1.0 / atlas::PER_ROW as f32;
+        let e = 0.5 / atlas::ATLAS as f32;
+        let (u, v) = atlas::tile_uv(tile);
+        let q = [[u + e, v + e], [u + ts - e, v + e], [u + ts - e, v + ts - e], [u + e, v + ts - e]];
+        let s = s * 1.15;
+        b.quad([[cx - s, cy - s], [cx + s, cy - s], [cx + s, cy + s], [cx - s, cy + s]], q, [1.0, 1.0, 1.0, alpha]);
+    }
+
+    pub fn audio_pop(&mut self) {
+        self.audio.play(Sfx::Pop, 0.7);
+    }
+
+    /// throw a stack out of the inventory screen
+    pub fn throw_stack(&mut self, c: survival::Stack) {
+        let dir = self.player.look_dir();
+        let pos = self.player.eye() + dir * 0.4 - Vec3::new(0.0, 0.3, 0.0);
+        let vel = dir * 4.0 + Vec3::new(0.0, 2.0, 0.0);
+        self.items.push(ItemEnt { id: c.item, count: c.count, dur: c.dur, pos, vel, age: 0.0, spin: 0.0 });
     }
 
     pub fn palette() -> Vec<BlockId> {
@@ -1545,6 +1875,9 @@ impl EventHandler for Stage {
                 }
                 self.player.pos.y = y as f32;
                 self.spawned = true;
+                if self.spawn_pt.is_none() {
+                    self.spawn_pt = Some(self.player.pos);
+                }
                 if std::env::var("AETHER_AUTOPLAY").is_ok() {
                     self.screen = Screen::Playing;
                     let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
@@ -1559,6 +1892,45 @@ impl EventHandler for Stage {
                     if let Ok(v) = std::env::var("AETHER_SLOT") {
                         self.slot = v.parse().unwrap_or(0);
                     }
+                    if std::env::var("AETHER_SURVIVAL").is_ok() {
+                        self.set_mode(true);
+                        self.spawn_pt = Some(self.player.pos);
+                        for (it, n) in [(OAK_LOG as u16, 5), (survival::STONE_PICK, 1), (PLANKS as u16, 7), (survival::STICK, 6), (COBBLE as u16, 40), (survival::APPLE, 3), (survival::COAL, 4), (survival::IRON_INGOT, 3), (TORCH as u16, 12), (survival::WOOD_SWORD, 1), (survival::BREAD, 2)] {
+                            self.inv.add(it, n);
+                        }
+                        if let Some(s) = &mut self.inv.slots[1] {
+                            s.dur = 70;
+                        }
+                        self.vit.health = std::env::var("AETHER_HP").ok().and_then(|v| v.parse().ok()).unwrap_or(13.0);
+                        self.vit.since_hurt = 0.3;
+                        self.vit.hurt_flash = std::env::var("AETHER_FLASH").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                        self.sync_hotbar();
+                        if std::env::var("AETHER_MINE").is_ok() {
+                            self.lmb = true;
+                        }
+                    }
+                    if let Ok(v) = std::env::var("AETHER_DECOR") {
+                        // put a decoration in front of the player to test selection
+                        let id: BlockId = v.parse().unwrap_or(FLOWER_RED);
+                        let e = self.player.eye();
+                        let d = self.player.look_dir();
+                        let mut c = e + Vec3::new(d.x, 0.0, d.z).normalize_or_zero() * 2.0;
+                        c.y = self.player.pos.y;
+                        let p = [c.x.floor() as i32, c.y.floor() as i32, c.z.floor() as i32];
+                        self.world.set(p[0], p[1], p[2], id);
+                        if id == BED_HEAD {
+                            self.world.set(p[0] + 1, p[1], p[2], BED_FOOT);
+                        }
+                        self.player.pitch = (-(e.y - c.y - 0.3) / 2.0).atan();
+                        if std::env::var("AETHER_DECOR_BREAK").is_ok() {
+                            let tgt = self.world.raycast(e.to_array(), self.player.look_dir().to_array(), 6.0);
+                            eprintln!("DECOR target {:?}", tgt.map(|h| (h.pos, h.block)));
+                            if let Some(h) = tgt {
+                                self.break_block(h.pos, false);
+                            }
+                            eprintln!("DECOR after {} {}", self.world.block(p[0], p[1], p[2]), self.world.block(p[0] + 1, p[1], p[2]));
+                        }
+                    }
                     if std::env::var("AETHER_EMPTY").is_ok() {
                         self.hotbar[self.slot] = AIR;
                     }
@@ -1571,6 +1943,10 @@ impl EventHandler for Stage {
                             "video" => Screen::Settings(menu::Tab::Video),
                             "audio" => Screen::Settings(menu::Tab::Audio),
                             "inv" => Screen::Inventory,
+                            "dead" => {
+                                self.death_msg = "You fell from a high place".into();
+                                Screen::Dead
+                            }
                             "title" => Screen::Title,
                             _ => Screen::Playing,
                         };
@@ -1599,6 +1975,7 @@ impl EventHandler for Stage {
         if self.spawned && (self.current_world.is_some() || self.mp.is_some() || std::env::var("AETHER_AUTOPLAY").is_ok()) {
             let before = self.player.pos;
             let impact = self.player.update(&self.world, inp, dt);
+            self.survival_tick(dt);
             // footsteps
             let moved = Vec3::new(self.player.pos.x - before.x, 0.0, self.player.pos.z - before.z).length();
             if self.player.on_ground && !self.player.flying && !self.player.in_water {
@@ -1661,7 +2038,19 @@ impl EventHandler for Stage {
         let dir = self.player.look_dir();
         self.target = if playing { self.world.raycast(eye.to_array(), dir.to_array(), 6.0) } else { None };
         self.act_cd -= dt;
-        if playing && !self.chat_open && self.act_cd <= 0.0 && (self.lmb || self.rmb) {
+        if playing && !self.chat_open && self.survival && self.lmb && !self.rmb && self.act_cd <= 0.0 {
+            // survival: hit creatures on click, otherwise keep digging
+            if self.lmb_fresh && self.ent_interact(false) {
+                self.act_cd = 0.4;
+                self.mine = None;
+            } else {
+                self.mine_tick(dt);
+            }
+            self.lmb_fresh = false;
+        } else if !self.lmb {
+            self.mine = None;
+        }
+        if playing && !self.chat_open && self.act_cd <= 0.0 && (self.rmb || (self.lmb && !self.survival)) {
             self.act(self.rmb && !self.lmb);
             self.act_cd = 0.22;
         }
@@ -1672,7 +2061,7 @@ impl EventHandler for Stage {
         self.place_anim = (self.place_anim - dt * 5.0).max(0.0);
         self.hand_lag *= (-dt * 9.0).exp();
         self.hand_lag = self.hand_lag.clamp(Vec2::splat(-0.25), Vec2::splat(0.25));
-        let cur = self.hotbar[self.slot];
+        let cur = self.held_item() as u8 ^ (self.held_item() >> 8) as u8;
         if cur != self.last_slot_item {
             self.last_slot_item = cur;
             self.equip = 1.0;
@@ -1896,8 +2285,9 @@ impl EventHandler for Stage {
         if let Some(hit) = &self.target {
             let p = Vec3::new(hit.pos[0] as f32, hit.pos[1] as f32, hit.pos[2] as f32);
             let e = 0.004;
-            let a = p - Vec3::splat(e);
-            let b = p + Vec3::splat(1.0 + e);
+            let (bmn, bmx) = models::bounds(self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]));
+            let a = p + Vec3::from(bmn) - Vec3::splat(e);
+            let b = p + Vec3::from(bmx) + Vec3::splat(e);
             let c = [[a.x, a.y, a.z], [b.x, a.y, a.z], [b.x, a.y, b.z], [a.x, a.y, b.z], [a.x, b.y, a.z], [b.x, b.y, a.z], [b.x, b.y, b.z], [a.x, b.y, b.z]];
             let edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)];
             let pulse = 0.5 + 0.25 * (t * 4.0).sin();
@@ -1930,7 +2320,7 @@ impl EventHandler for Stage {
                 let l = self.world.light(it.pos.x.floor() as i32, it.pos.y.floor() as i32, it.pos.z.floor() as i32);
                 tv.clear();
                 ti.clear();
-                item_geom(it.id, l, &mut tv, &mut ti);
+                item_geom_any(it.id, l, &mut tv, &mut ti);
                 let bob = (it.age * 2.5).sin() * 0.06 + 0.12;
                 let m = Mat4::from_translation(it.pos + Vec3::new(0.0, bob, 0.0)) * Mat4::from_rotation_y(it.spin) * Mat4::from_scale(Vec3::splat(0.26));
                 let base = (v.len() / 12) as u32;
@@ -2114,7 +2504,8 @@ impl EventHandler for Stage {
             // Minecraft-style swing curve
             let st = 1.0 - self.swing;
             let (s1, s2, s3) = if self.swing > 0.0 { ((st.sqrt() * pi).sin(), (st.sqrt() * 2.0 * pi).sin(), (st * pi).sin()) } else { (0.0, 0.0, 0.0) };
-            let empty = self.hotbar[self.slot] == AIR;
+            let held_it = self.held_item();
+            let empty = held_it == 0;
             let walk = if self.cfg.view_bob && !self.player.flying { 1.0 } else { 0.0 };
             let ph = self.player.bob;
             let breathe = (t * 1.7).sin() * 0.006;
@@ -2133,11 +2524,21 @@ impl EventHandler for Stage {
                 * Mat4::from_scale(Vec3::splat(0.5));
             let arm = hand;
             // the held block sits in front of the knuckles and follows the hand
-            let model = hand
-                * Mat4::from_translation(Vec3::new(0.0, 0.42, 0.26))
-                * Mat4::from_rotation_x(1.2)
-                * Mat4::from_rotation_y(0.62)
-                * Mat4::from_scale(Vec3::splat(if def(self.hotbar[self.slot]).shape == Shape::Cube { 0.44 } else { 0.62 }));
+            let model = if survival::is_block(held_it) || held_it == 0 {
+                hand * Mat4::from_translation(Vec3::new(0.0, 0.42, 0.26))
+                    * Mat4::from_rotation_x(1.2)
+                    * Mat4::from_rotation_y(0.62)
+                    * Mat4::from_scale(Vec3::splat(if def(self.hotbar[self.slot]).shape == Shape::Cube { 0.44 } else { 0.62 }))
+            } else {
+                // tools: gripped at the handle, head up and to the left, swinging down when used
+                Mat4::from_translation(Vec3::new(0.44, -0.34, -0.72) + anim)
+                    * Mat4::from_rotation_y(-lag.x * 0.6 + 0.4 * s1)
+                    * Mat4::from_rotation_x(-1.1 * s3 + lag.y * 0.5 - pl * 0.3)
+                    * Mat4::from_rotation_y(-1.0)
+                    * Mat4::from_rotation_z(0.55)
+                    * Mat4::from_translation(Vec3::new(0.0, 0.3, 0.0))
+                    * Mat4::from_scale(Vec3::splat(0.5))
+            };
             let mut hu = BlockU { mvp: mat(hproj * arm), ..bu };
             hu.cam = [0.0, -100.0, 0.0, t];
             hu.fogc = [0.0, 0.0, 0.0, 1.0e6];
@@ -2302,6 +2703,16 @@ impl EventHandler for Stage {
             }
             return;
         }
+        if self.screen == Screen::Inventory && self.survival && y != 0.0 {
+            let l = menu::surv_layout(self);
+            let n = survival::RECIPES.len().saturating_sub(l.vis);
+            if y < 0.0 {
+                self.craft_scroll = (self.craft_scroll + 1).min(n);
+            } else {
+                self.craft_scroll = self.craft_scroll.saturating_sub(1);
+            }
+            return;
+        }
         if self.screen != Screen::Playing || y == 0.0 {
             return;
         }
@@ -2310,8 +2721,8 @@ impl EventHandler for Stage {
         } else {
             self.slot = (self.slot + 8) % 9;
         }
-        let n = if self.hotbar[self.slot] == AIR { "Empty Hand" } else { def(self.hotbar[self.slot]).name };
-        self.say(n);
+        let it = self.held_item();
+        self.say(if it == 0 { "Empty Hand" } else { survival::name(it) });
     }
 
     fn mouse_button_down_event(&mut self, b: MouseButton, x: f32, y: f32) {
@@ -2325,8 +2736,13 @@ impl EventHandler for Stage {
                 match b {
                     MouseButton::Left => {
                         self.lmb = true;
-                        self.act(false);
-                        self.act_cd = 0.3;
+                        if self.survival {
+                            self.lmb_fresh = true;
+                            self.act_cd = 0.0;
+                        } else {
+                            self.act(false);
+                            self.act_cd = 0.3;
+                        }
                     }
                     MouseButton::Right => {
                         self.rmb = true;
@@ -2336,7 +2752,11 @@ impl EventHandler for Stage {
                     MouseButton::Middle => {
                         if let Some(hit) = &self.target {
                             let id = hit.block;
-                            if def(id).placeable && id != BEDROCK {
+                            if self.survival {
+                                if let Some(i) = self.hotbar.iter().position(|&h| h == id) {
+                                    self.slot = i;
+                                }
+                            } else if def(id).placeable && id != BEDROCK {
                                 if let Some(i) = self.hotbar.iter().position(|&h| h == id) {
                                     self.slot = i;
                                 } else {
@@ -2347,6 +2767,12 @@ impl EventHandler for Stage {
                         }
                     }
                     _ => {}
+                }
+            }
+            Screen::Inventory if self.survival => {
+                let shift = self.keys.contains(&KeyCode::LeftShift) || self.keys.contains(&KeyCode::RightShift);
+                if matches!(b, MouseButton::Left | MouseButton::Right) {
+                    menu::inv_click(self, x, y, b == MouseButton::Right, shift);
                 }
             }
             Screen::Inventory => {
@@ -2489,9 +2915,11 @@ impl EventHandler for Stage {
                     self.rmb = false;
                     self.click_sound();
                 }
-                Screen::Inventory | Screen::Paused => {
+                Screen::Inventory => self.close_inventory(),
+                Screen::Paused => {
                     self.start_playing();
                 }
+                Screen::Dead => {}
                 Screen::Settings(_) => {
                     self.apply_settings();
                     self.screen = self.settings_back;
@@ -2509,7 +2937,7 @@ impl EventHandler for Stage {
                     self.lmb = false;
                     self.rmb = false;
                 }
-                Screen::Inventory => self.start_playing(),
+                Screen::Inventory => self.close_inventory(),
                 _ => {}
             },
             KeyCode::F3 => self.show_debug = !self.show_debug,
@@ -2519,14 +2947,14 @@ impl EventHandler for Stage {
                 self.apply_settings();
             }
             KeyCode::F => {
-                if self.screen == Screen::Playing {
+                if self.screen == Screen::Playing && !self.survival {
                     self.player.flying = !self.player.flying;
                     self.player.vel = Vec3::ZERO;
                     self.audio.play(Sfx::Whoosh, 0.6);
                     self.say(if self.player.flying { "Flight on" } else { "Flight off" });
                 }
             }
-            KeyCode::T => self.time_fast = self.mp_role() != Some(mp::Role::Client),
+            KeyCode::T => self.time_fast = self.mp_role() != Some(mp::Role::Client) && !self.survival,
             KeyCode::Q => {
                 if self.screen == Screen::Playing {
                     self.drop_item();
@@ -2550,8 +2978,18 @@ impl EventHandler for Stage {
             let num = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8, KeyCode::Key9];
             if let Some(i) = num.iter().position(|&n| n == k) {
                 self.slot = i;
-                let n = if self.hotbar[i] == AIR { "Empty Hand" } else { def(self.hotbar[i]).name };
-                self.say(n);
+                let it = self.held_item();
+                self.say(if it == 0 { "Empty Hand" } else { survival::name(it) });
+            }
+        }
+        // survival inventory: number keys move the hovered stack into that hotbar slot
+        if self.screen == Screen::Inventory && self.survival {
+            let num = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8, KeyCode::Key9];
+            if let Some(i) = num.iter().position(|&n| n == k) {
+                if let Some(j) = menu::inv_slot_at(self, self.mouse.0, self.mouse.1) {
+                    self.inv.slots.swap(i, j);
+                    self.sync_hotbar();
+                }
             }
         }
     }
@@ -2634,6 +3072,70 @@ impl Stage {
     pub fn underwater_tint(&self) -> bool {
         self.player.head_in_water
     }
+}
+
+/// any item: blocks as small blocks, the rest as pixel sprites extruded into 3D
+pub fn item_geom_any(item: survival::Item, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    if survival::is_block(item) {
+        item_geom(item as BlockId, light, v, ix);
+        return;
+    }
+    let Some(tile) = survival::sprite_tile(item) else { return };
+    if tile < t::ITEM0 {
+        // a plant-like tile (wheat): crossed quads
+        item_geom(WHEAT, light, v, ix);
+        return;
+    }
+    let mask = &atlas::item_masks()[(tile - t::ITEM0) as usize];
+    let (tu, tv) = atlas::tile_uv(tile);
+    let ts = 1.0 / atlas::PER_ROW as f32;
+    let px = 1.0 / 16.0;
+    let th = 0.5 * px; // half thickness
+    let bl = light.1;
+    let mut quad = |p: [[f32; 3]; 4], u: f32, vv: f32, du: f32, dv: f32, sh: f32, face: f32| {
+        let b = (v.len() / 12) as u32;
+        let uvs = [(u, vv + dv), (u + du, vv + dv), (u + du, vv), (u, vv)];
+        for k in 0..4 {
+            v.extend_from_slice(&[p[k][0], p[k][1], p[k][2], tu + uvs[k].0 * ts, tv + uvs[k].1 * ts, light.0, sh, 0.0, face, bl, bl * 0.8, bl * 0.6]);
+        }
+        ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    };
+    // front and back faces: whole tile (transparent pixels are cut by the alpha test)
+    quad([[-0.5, -0.5, th], [0.5, -0.5, th], [0.5, 0.5, th], [-0.5, 0.5, th]], 0.0, 0.0, 1.0, 1.0, 1.0, 4.0);
+    quad([[0.5, -0.5, -th], [-0.5, -0.5, -th], [-0.5, 0.5, -th], [0.5, 0.5, -th]], 1.0, 0.0, -1.0, 1.0, 0.8, 5.0);
+    // edges where an opaque pixel meets a transparent one
+    let op = |x: i32, y: i32| x >= 0 && y >= 0 && x < 16 && y < 16 && mask[y as usize][x as usize];
+    for y in 0..16i32 {
+        for x in 0..16i32 {
+            if !op(x, y) {
+                continue;
+            }
+            let x0 = -0.5 + x as f32 * px;
+            let x1 = x0 + px;
+            let y1 = 0.5 - y as f32 * px;
+            let y0 = y1 - px;
+            let u = (x as f32 + 0.5) / 16.0;
+            let w = (y as f32 + 0.5) / 16.0;
+            let d = 0.0001;
+            if !op(x - 1, y) {
+                quad([[x0, y0, -th], [x0, y0, th], [x0, y1, th], [x0, y1, -th]], u, w, d, d, 0.75, 1.0);
+            }
+            if !op(x + 1, y) {
+                quad([[x1, y0, th], [x1, y0, -th], [x1, y1, -th], [x1, y1, th]], u, w, d, d, 0.75, 0.0);
+            }
+            if !op(x, y - 1) {
+                quad([[x0, y1, th], [x1, y1, th], [x1, y1, -th], [x0, y1, -th]], u, w, d, d, 1.0, 2.0);
+            }
+            if !op(x, y + 1) {
+                quad([[x0, y0, -th], [x1, y0, -th], [x1, y0, th], [x0, y0, th]], u, w, d, d, 0.6, 3.0);
+            }
+        }
+    }
+}
+
+/// grass-like plants that a placed block simply replaces
+fn replaceable(b: BlockId) -> bool {
+    matches!(b, AIR | TALL_GRASS | DEAD_BUSH) || (WATER_FLOW..=LAVA_FLOW + 2).contains(&b)
 }
 
 /// geometry of a block/item centred on the origin (unit size), appended to v/ix

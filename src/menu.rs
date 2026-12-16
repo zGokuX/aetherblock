@@ -71,6 +71,8 @@ pub enum Act {
     LookStep(usize, i32),
     LookRandom,
     LookDone,
+    ToggleMode,
+    Respawn,
 }
 
 pub enum Kind {
@@ -226,9 +228,11 @@ pub fn items(st: &Stage) -> Vec<Item> {
             v.push(Item { x: cx - fw * 0.5, y: y - 11.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("Seed".into(), u, [0.85, 0.85, 1.0, 1.0]) });
             v.push(Item { x: cx - fw * 0.5, y, w: fw, h: bh, kind: Kind::TextField(2, "Leave blank for a random seed".into(), st.new_seed.clone(), st.focus == 2) });
             y += bh + gap * 2.0;
-            v.push(Item { x: cx - fw * 0.5, y, w: fw, h: bh, kind: Kind::Button("Game Mode: Creative".into(), Act::CreateNew, false) });
+            let mode = if st.new_survival { "Game Mode: Survival" } else { "Game Mode: Creative" };
+            v.push(Item { x: cx - fw * 0.5, y, w: fw, h: bh, kind: Kind::Button(mode.into(), Act::ToggleMode, true) });
             y += bh + 4.0 * u;
-            v.push(Item { x: cx, y, w: 0.0, h: 0.0, kind: Kind::Label("Survival mode is coming soon".into(), u, [0.7, 0.7, 0.85, 0.8]) });
+            let hint = if st.new_survival { "Gather resources, craft tools and stay alive" } else { "Unlimited blocks, flight and no damage" };
+            v.push(Item { x: cx, y, w: 0.0, h: 0.0, kind: Kind::Label(hint.into(), u, [0.7, 0.7, 0.85, 0.8]) });
             y += 18.0 * u;
             let half = (fw - gap) * 0.5;
             v.push(Item { x: cx - fw * 0.5, y, w: half, h: bh, kind: Kind::Button("Create World".into(), Act::DoCreate, true) });
@@ -247,6 +251,17 @@ pub fn items(st: &Stage) -> Vec<Item> {
             v.push(Item { x: cx, y: h * 0.42 + 30.0 * u, w: 0.0, h: 0.0, kind: Kind::Label(status, u * 1.5, [1.0, 1.0, 1.0, 0.95]) });
             if st.mp.is_some() {
                 btn(&mut v, h * 0.42 + 60.0 * u, "Cancel", Act::QuitToTitle, true);
+            }
+        }
+        Screen::Dead => {
+            let y = h * 0.5;
+            v.push(Item { x: cx, y: h * 0.3, w: 0.0, h: 0.0, kind: Kind::Label("You Died!".into(), 4.0 * u, [1.0, 0.35, 0.3, 1.0]) });
+            v.push(Item { x: cx, y: h * 0.3 + 40.0 * u, w: 0.0, h: 0.0, kind: Kind::Label(st.death_msg.clone(), u, [1.0, 0.9, 0.9, 0.9]) });
+            btn(&mut v, y, "Respawn", Act::Respawn, true);
+            if st.mp_role() == Some(crate::mp::Role::Client) {
+                btn(&mut v, y + bh + gap, "Disconnect", Act::QuitToTitle, true);
+            } else {
+                btn(&mut v, y + bh + gap, "Save and Quit to Title", Act::SaveQuit, true);
             }
         }
         Screen::Paused => {
@@ -675,6 +690,8 @@ fn do_act(st: &mut Stage, a: Act) {
         Act::BackToTitle => st.screen = Screen::Title,
         Act::BackToWorlds => st.screen = Screen::Singleplayer,
         Act::QuitToTitle => st.quit_to_title(),
+        Act::ToggleMode => st.new_survival = !st.new_survival,
+        Act::Respawn => st.respawn(),
     }
 }
 
@@ -837,6 +854,22 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
         let th = (sc * 0.75).max(1.0);
         ui.rect(cx - l, cy - th * 0.5, l * 2.0, th, [1.0, 1.0, 1.0, 0.85]);
         ui.rect(cx - th * 0.5, cy - l, th, l * 2.0, [1.0, 1.0, 1.0, 0.85]);
+        if let Some((_, k)) = st.mine {
+            let bw = 24.0 * sc;
+            let by = cy + 10.0 * sc;
+            ui.rect(cx - bw * 0.5 - 1.0, by - 1.0, bw + 2.0, 3.0 * sc + 2.0, [0.0, 0.0, 0.0, 0.6]);
+            ui.rect(cx - bw * 0.5, by, bw * k.clamp(0.0, 1.0), 3.0 * sc, [1.0, 0.9, 0.5, 0.9]);
+        }
+    }
+    if st.survival && st.vit.hurt_flash > 0.0 {
+        // red pulse from the screen edges
+        let a = st.vit.hurt_flash * 0.45;
+        let e = w.min(h) * 0.12;
+        ui.rect(0.0, 0.0, w, h, [0.8, 0.0, 0.0, a * 0.25]);
+        ui.rect(0.0, 0.0, w, e, [0.7, 0.0, 0.0, a]);
+        ui.rect(0.0, h - e, w, e, [0.7, 0.0, 0.0, a]);
+        ui.rect(0.0, e, e, h - 2.0 * e, [0.7, 0.0, 0.0, a]);
+        ui.rect(w - e, e, e, h - 2.0 * e, [0.7, 0.0, 0.0, a]);
     }
     let (hotbar, sel) = st.hotbar();
     let slot = 20.0 * sc;
@@ -852,17 +885,27 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             ui.rect(x - pad, y0 - pad, slot + pad * 2.0, slot + pad * 2.0, [0.45, 0.95, 1.0, 0.95]);
         }
         ui.rect(x, y0, slot, slot, if s { [0.18, 0.16, 0.3, 0.95] } else { [0.12, 0.11, 0.2, 0.85] });
-        if hotbar[i] != AIR {
+        if st.survival {
+            if let Some(sk) = st.inv.slots[i] {
+                st.item_icon(icons, sk.item, x + slot * 0.5, y0 + slot * 0.5, slot * 0.36, 1.0);
+            }
+        } else if hotbar[i] != AIR {
             st.iso_icon(icons, hotbar[i], x + slot * 0.5, y0 + slot * 0.5, slot * 0.36, 1.0);
         }
         ui.text(&format!("{}", i + 1), x + pad, y0 + pad, (sc * 0.5).max(1.0), [1.0, 1.0, 1.0, 0.5]);
     }
-    draw_chat(st, ui, y0 - 30.0 * sc);
+    let mut chat_y = y0 - 30.0 * sc;
+    if st.survival {
+        draw_vitals(st, ui, x0, y0, total, sc);
+        chat_y -= 14.0 * sc;
+    }
+    draw_chat(st, ui, chat_y);
     let (m, since) = st.msg();
     if since < 2.5 && !m.is_empty() {
         let a = (2.5 - since).min(1.0);
         let s = m.to_uppercase();
-        centered(ui, &s, w * 0.5, y0 - 14.0 * sc, sc, [1.0, 1.0, 1.0, a]);
+        let my = if st.survival { y0 - 26.0 * sc } else { y0 - 14.0 * sc };
+        centered(ui, &s, w * 0.5, my, sc, [1.0, 1.0, 1.0, a]);
     }
     let (bn, bs) = st.banner();
     if bs < 4.0 && !bn.is_empty() && st.screen == Screen::Playing {
@@ -882,6 +925,14 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
     }
 
     match st.screen {
+        Screen::Dead => {
+            ui.rect(0.0, 0.0, w, h, [0.45, 0.02, 0.02, 0.45]);
+            draw_items(st, ui);
+        }
+        Screen::Inventory if st.survival => {
+            ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.5]);
+            draw_survival_inv(st, ui, icons);
+        }
         Screen::Paused | Screen::Settings(_) | Screen::Invite => {
             ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.55]);
             let its = items(st);
@@ -918,6 +969,23 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
 
 /// drawn after the icons (tooltips)
 pub fn draw_overlay(st: &Stage, b: &mut Batch) {
+    if st.survival && matches!(st.screen, Screen::Playing | Screen::Inventory | Screen::Paused) {
+        // stack counts and tool wear on the hotbar
+        let sc = ui_scale(st);
+        let (w, h) = st.screen_size;
+        let slot = 20.0 * sc;
+        let pad = 2.0 * sc;
+        let total = slot * 9.0 + pad * 8.0;
+        let x0 = w * 0.5 - total * 0.5;
+        let y0 = h - slot - 8.0 * sc;
+        for i in 0..9 {
+            stack_badge(b, st.inv.slots[i], x0 + i as f32 * (slot + pad), y0, slot, sc);
+        }
+    }
+    if st.screen == Screen::Inventory && st.survival {
+        survival_overlay(st, b);
+        return;
+    }
     if st.screen != Screen::Inventory {
         return;
     }
@@ -964,5 +1032,301 @@ fn draw_chat(st: &Stage, ui: &mut Batch, bottom: f32) {
     }
     if !open && st.mp.is_some() && st.screen == Screen::Playing && st.chat.iter().all(|l| (st.time - l.time) > 10.0) {
         ui.text_s("Press Enter to chat", x, bottom, (sc * 0.7).max(1.0), [1.0, 1.0, 1.0, 0.3]);
+    }
+}
+
+// ------------------------------------------------------------------ survival UI
+
+/// item count and durability bar drawn over an item icon
+fn stack_badge(b: &mut Batch, s: Option<crate::survival::Stack>, x: f32, y: f32, cell: f32, sc: f32) {
+    let Some(s) = s else { return };
+    if s.count > 1 {
+        let t = format!("{}", s.count);
+        let ts = (sc * 0.75).max(1.0);
+        let tw = Batch::text_width(&t, ts);
+        b.text(&t, x + cell - tw - 1.0 * sc, y + cell - 8.0 * ts, ts, [1.0, 1.0, 1.0, 1.0]);
+    }
+    let max = crate::survival::max_durability(s.item);
+    if max > 0 && s.dur < max {
+        let f = s.dur as f32 / max as f32;
+        let bw = cell - 4.0 * sc;
+        let bx = x + 2.0 * sc;
+        let by = y + cell - 3.0 * sc;
+        b.rect(bx, by, bw, 1.5 * sc, [0.0, 0.0, 0.0, 0.9]);
+        b.rect(bx, by, bw * f, 1.5 * sc, [1.0 - f, 0.25 + 0.7 * f, 0.2, 1.0]);
+    }
+}
+
+fn draw_vitals(st: &Stage, ui: &mut Batch, x0: f32, y0: f32, total: f32, sc: f32) {
+    let v = &st.vit;
+    let bw = total * 0.48;
+    let bh = 5.0 * sc;
+    let y = y0 - bh - 6.0 * sc;
+    // health
+    let f = (v.health / crate::survival::MAX_HEALTH).clamp(0.0, 1.0);
+    let low = f < 0.3;
+    let pulse = if low { 0.75 + 0.25 * ((st.time as f32) * 8.0).sin() } else { 1.0 };
+    ui.rect(x0 - 1.0 * sc, y - 1.0 * sc, bw + 2.0 * sc, bh + 2.0 * sc, [0.0, 0.0, 0.0, 0.7]);
+    ui.rect(x0, y, bw, bh, [0.25, 0.04, 0.05, 0.9]);
+    ui.rect(x0, y, bw * f, bh, [0.85 * pulse, 0.12, 0.14, 1.0]);
+    ui.rect(x0, y, bw * f, bh * 0.35, [1.0, 0.45, 0.45, 0.45]);
+    if v.since_hurt < 0.6 {
+        ui.rect(x0, y, bw, bh, [1.0, 1.0, 1.0, 0.25 * (1.0 - v.since_hurt / 0.6)]);
+    }
+    let ht = format!("{:.0} / {:.0}", v.health.ceil(), crate::survival::MAX_HEALTH);
+    let ts = (sc * 0.6).max(1.0);
+    ui.text_s(&ht, x0 + 2.0 * sc, y - 8.0 * ts - 1.0 * sc, ts, [1.0, 0.85, 0.85, 0.9]);
+    // air, only when it matters
+    if v.air < crate::survival::MAX_AIR - 0.01 || st.player.head_in_water {
+        let fa = (v.air / crate::survival::MAX_AIR).clamp(0.0, 1.0);
+        let ax = x0 + total - bw;
+        ui.rect(ax - 1.0 * sc, y - 1.0 * sc, bw + 2.0 * sc, bh + 2.0 * sc, [0.0, 0.0, 0.0, 0.7]);
+        ui.rect(ax, y, bw, bh, [0.04, 0.1, 0.25, 0.9]);
+        ui.rect(ax + bw * (1.0 - fa), y, bw * fa, bh, [0.3, 0.65, 1.0, 1.0]);
+        let t = "AIR";
+        ui.text_s(t, ax + bw - Batch::text_width(t, ts) - 2.0 * sc, y - 8.0 * ts - 1.0 * sc, ts, [0.8, 0.9, 1.0, 0.9]);
+    }
+}
+
+pub struct SurvLayout {
+    pub cell: f32,
+    pub ix: f32,
+    pub iy: f32,
+    pub hy: f32,
+    pub rx: f32,
+    pub ry: f32,
+    pub rw: f32,
+    pub row: f32,
+    pub vis: usize,
+    pub px: f32,
+    pub py: f32,
+    pub pw: f32,
+    pub ph: f32,
+}
+
+pub fn surv_layout(st: &Stage) -> SurvLayout {
+    let (w, h) = st.screen_size;
+    let sc = ui_scale(st);
+    let cell = 20.0 * sc;
+    let inv_w = cell * 9.0;
+    let rw = 128.0 * sc;
+    let gap = 12.0 * sc;
+    let pw = inv_w + gap + rw + 24.0 * sc;
+    let row = 15.0 * sc;
+    let ph = (cell * 4.0 + 4.0 * sc + 40.0 * sc).max(row * 9.0 + 44.0 * sc);
+    let px = w * 0.5 - pw * 0.5;
+    let py = h * 0.5 - ph * 0.5;
+    let ix = px + 12.0 * sc;
+    let iy = py + 26.0 * sc;
+    let hy = iy + cell * 3.0 + 4.0 * sc;
+    let rx = ix + inv_w + gap;
+    let ry = iy;
+    let vis = (((py + ph - 12.0 * sc) - ry) / row).floor().max(1.0) as usize;
+    SurvLayout { cell, ix, iy, hy, rx, ry, rw, row, vis, px, py, pw, ph }
+}
+
+/// slot under the mouse (0..36; 0..9 is the hotbar row at the bottom)
+pub fn inv_slot_at(st: &Stage, x: f32, y: f32) -> Option<usize> {
+    let l = surv_layout(st);
+    for i in 0..crate::survival::SLOTS {
+        let (sx, sy) = slot_pos(&l, i);
+        if x >= sx && x < sx + l.cell && y >= sy && y < sy + l.cell {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn slot_pos(l: &SurvLayout, i: usize) -> (f32, f32) {
+    if i < 9 {
+        (l.ix + i as f32 * l.cell, l.hy)
+    } else {
+        let k = i - 9;
+        (l.ix + (k % 9) as f32 * l.cell, l.iy + (k / 9) as f32 * l.cell)
+    }
+}
+
+/// recipes in display order: the ones you can make first
+pub fn recipe_order(st: &Stage) -> Vec<usize> {
+    let r = crate::survival::RECIPES;
+    let mut v: Vec<usize> = (0..r.len()).collect();
+    v.sort_by_key(|&i| !r[i].can(&st.inv));
+    v
+}
+
+pub fn recipe_at(st: &Stage, x: f32, y: f32) -> Option<usize> {
+    let l = surv_layout(st);
+    if x < l.rx || x >= l.rx + l.rw || y < l.ry {
+        return None;
+    }
+    let k = ((y - l.ry) / l.row).floor() as usize;
+    if k >= l.vis {
+        return None;
+    }
+    let order = recipe_order(st);
+    order.get(k + st.craft_scroll).copied()
+}
+
+pub fn inv_click(st: &mut Stage, x: f32, y: f32, right: bool, shift: bool) {
+    if let Some(i) = inv_slot_at(st, x, y) {
+        if shift && st.inv.cursor.is_none() {
+            // quick move between hotbar and the rest
+            if let Some(s) = st.inv.slots[i].take() {
+                let range: Vec<usize> = if i < 9 { (9..36).collect() } else { (0..9).collect() };
+                let mut left = s.count;
+                for j in range.iter().copied() {
+                    if let Some(t) = &mut st.inv.slots[j] {
+                        if t.item == s.item && t.count < crate::survival::stack_max(s.item) {
+                            let k = (crate::survival::stack_max(s.item) - t.count).min(left);
+                            t.count += k;
+                            left -= k;
+                        }
+                    }
+                }
+                if left > 0 {
+                    if let Some(j) = range.iter().copied().find(|&j| st.inv.slots[j].is_none()) {
+                        st.inv.slots[j] = Some(crate::survival::Stack { count: left, ..s });
+                        left = 0;
+                    }
+                }
+                if left > 0 {
+                    st.inv.slots[i] = Some(crate::survival::Stack { count: left, ..s });
+                }
+            }
+        } else {
+            st.inv.click(i, right);
+        }
+        st.click_sound();
+        st.sync_hotbar();
+        return;
+    }
+    if let Some(r) = recipe_at(st, x, y) {
+        let rec = &crate::survival::RECIPES[r];
+        let times = if shift { 64 } else { 1 };
+        let mut made = 0;
+        for _ in 0..times {
+            if !rec.craft(&mut st.inv) {
+                break;
+            }
+            made += 1;
+        }
+        if made > 0 {
+            st.audio_pop();
+            st.sync_hotbar();
+        }
+        return;
+    }
+    // clicking outside the panel throws the held stack away
+    let l = surv_layout(st);
+    let outside = x < l.px || x > l.px + l.pw || y < l.py || y > l.py + l.ph;
+    if outside {
+        if let Some(c) = st.inv.cursor.take() {
+            st.throw_stack(c);
+        }
+    }
+}
+
+fn draw_survival_inv(st: &Stage, ui: &mut Batch, icons: &mut Batch) {
+    let sc = ui_scale(st);
+    let l = surv_layout(st);
+    panel(ui, l.px, l.py, l.pw, l.ph, sc, 1.0);
+    ui.text_s("INVENTORY", l.ix, l.py + 10.0 * sc, sc, [0.6, 0.95, 1.0, 1.0]);
+    ui.text_s("CRAFTING", l.rx, l.py + 10.0 * sc, sc, [1.0, 0.85, 0.5, 1.0]);
+    let hover = inv_slot_at(st, st.mouse.0, st.mouse.1);
+    for i in 0..crate::survival::SLOTS {
+        let (x, y) = slot_pos(&l, i);
+        let hl = hover == Some(i);
+        let sel = i == st.slot;
+        if sel {
+            ui.rect(x, y, l.cell, l.cell, [0.45, 0.95, 1.0, 0.6]);
+        }
+        ui.rect(x + 1.0, y + 1.0, l.cell - 2.0, l.cell - 2.0, if hl { [0.35, 0.3, 0.55, 0.95] } else { [0.12, 0.11, 0.2, 0.9] });
+        if let Some(s) = st.inv.slots[i] {
+            st.item_icon(icons, s.item, x + l.cell * 0.5, y + l.cell * 0.5, l.cell * 0.34, 1.0);
+        }
+    }
+    // recipes
+    let order = recipe_order(st);
+    let rh = recipe_at(st, st.mouse.0, st.mouse.1);
+    for (k, &ri) in order.iter().skip(st.craft_scroll).take(l.vis).enumerate() {
+        let r = &crate::survival::RECIPES[ri];
+        let y = l.ry + k as f32 * l.row;
+        let can = r.can(&st.inv);
+        let bg = if rh == Some(ri) && can { [0.35, 0.3, 0.55, 0.95] } else if can { [0.16, 0.2, 0.16, 0.9] } else { [0.1, 0.09, 0.14, 0.75] };
+        ui.rect(l.rx, y + 1.0, l.rw, l.row - 2.0, bg);
+        let a = if can { 1.0 } else { 0.4 };
+        st.item_icon(icons, r.out, l.rx + l.row * 0.5, y + l.row * 0.5, l.row * 0.3, a);
+        let ts = (sc * 0.6).max(1.0);
+        let name = if r.count > 1 { format!("{} x{}", crate::survival::name(r.out), r.count) } else { crate::survival::name(r.out).to_string() };
+        ui.text_s(&name, l.rx + l.row + 2.0 * sc, y + 2.0 * sc, ts, [1.0, 1.0, 1.0, a]);
+        // ingredient icons, smaller, on the right
+        let mut ix = l.rx + l.rw - 2.0 * sc;
+        for (item, n) in r.inputs.iter().rev() {
+            let t = format!("{}", n);
+            let tw = Batch::text_width(&t, ts);
+            ix -= tw;
+            let enough = st.inv.count(*item) >= *n as u32;
+            ui.text_s(&t, ix, y + l.row - 8.0 * ts - 1.0 * sc, ts, if enough { [0.8, 1.0, 0.8, a] } else { [1.0, 0.5, 0.5, a] });
+            ix -= l.row * 0.36;
+            st.item_icon(icons, *item, ix, y + l.row * 0.62, l.row * 0.22, a);
+            ix -= l.row * 0.3;
+        }
+    }
+    if order.len() > l.vis {
+        let ts = (sc * 0.6).max(1.0);
+        ui.text_s("Scroll for more", l.rx, l.py + l.ph - 10.0 * sc, ts, [0.8, 0.8, 0.9, 0.6]);
+    }
+    let hint = "Click: pick/place  Right: half  Shift: move/craft all  1-9: to hotbar  E: close";
+    centered(ui, hint, st.screen_size.0 * 0.5, l.py + l.ph + 8.0 * sc, (sc * 0.75).max(1.0), [0.9, 0.9, 1.0, 0.75]);
+    // the stack on the mouse goes last so it sits on top
+    if let Some(c) = st.inv.cursor {
+        st.item_icon(icons, c.item, st.mouse.0, st.mouse.1, l.cell * 0.34, 1.0);
+    }
+}
+
+fn survival_overlay(st: &Stage, b: &mut Batch) {
+    let sc = ui_scale(st);
+    let l = surv_layout(st);
+    for i in 0..crate::survival::SLOTS {
+        let (x, y) = slot_pos(&l, i);
+        stack_badge(b, st.inv.slots[i], x, y, l.cell, sc);
+    }
+    if let Some(c) = st.inv.cursor {
+        stack_badge(b, Some(c), st.mouse.0 - l.cell * 0.5, st.mouse.1 - l.cell * 0.5, l.cell, sc);
+        return;
+    }
+    let tip = |b: &mut Batch, lines: &[(String, [f32; 4])]| {
+        let ts = (sc * 0.75).max(1.0);
+        let lh = 9.0 * ts;
+        let w = lines.iter().map(|(t, _)| Batch::text_width(t, ts)).fold(0.0, f32::max);
+        let x = st.mouse.0 + 12.0;
+        let y = st.mouse.1 + 4.0;
+        b.rect(x - 4.0, y - 3.0, w + 8.0, lh * lines.len() as f32 + 4.0, [0.03, 0.02, 0.08, 0.94]);
+        for (k, (t, c)) in lines.iter().enumerate() {
+            b.text_s(t, x, y + k as f32 * lh, ts, *c);
+        }
+    };
+    if let Some(i) = inv_slot_at(st, st.mouse.0, st.mouse.1) {
+        if let Some(s) = st.inv.slots[i] {
+            let mut lines = vec![(crate::survival::name(s.item).to_string(), [1.0, 1.0, 1.0, 1.0])];
+            let max = crate::survival::max_durability(s.item);
+            if max > 0 {
+                lines.push((format!("Durability {} / {}", s.dur, max), [0.75, 0.85, 1.0, 1.0]));
+            }
+            let f = crate::survival::food(s.item);
+            if f > 0.0 {
+                lines.push((format!("Right-click to eat (+{:.0} health)", f), [0.6, 1.0, 0.6, 1.0]));
+            }
+            tip(b, &lines);
+        }
+    } else if let Some(r) = recipe_at(st, st.mouse.0, st.mouse.1) {
+        let rec = &crate::survival::RECIPES[r];
+        let mut lines = vec![(format!("{} x{}", crate::survival::name(rec.out), rec.count), [1.0, 0.9, 0.6, 1.0])];
+        for (i, n) in rec.inputs {
+            let have = st.inv.count(*i);
+            let c = if have >= *n as u32 { [0.7, 1.0, 0.7, 1.0] } else { [1.0, 0.5, 0.5, 1.0] };
+            lines.push((format!("{} x{}  (have {})", crate::survival::name(*i), n, have), c));
+        }
+        tip(b, &lines);
     }
 }

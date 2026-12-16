@@ -122,6 +122,8 @@ pub struct Ent {
     stuck: f32,
     detour: f32,
     detour_sign: f32,
+    flee_dir: Vec3,
+    flee_t: f32,
     greet_cd: f32,
     surprise: f32,
     pub scale: f32,
@@ -291,6 +293,8 @@ impl Ent {
             stuck: 0.0,
             detour: 0.0,
             detour_sign: 1.0,
+            flee_dir: Vec3::X,
+            flee_t: 0.0,
             greet_cd: 0.0,
             surprise: 0.0,
             scale,
@@ -298,6 +302,10 @@ impl Ent {
             net_yaw: 0.0,
             net_seen: 0.0,
         }
+    }
+
+    pub fn debug(&self) -> String {
+        format!("{:?} pos=({:.2},{:.2},{:.2}) vel=({:.2},{:.2},{:.2}) fear={:.2} t={:.1} ground={} stuck={:.1} detour={:.1}", self.state, self.pos.x, self.pos.y, self.pos.z, self.vel.x, self.vel.y, self.vel.z, self.fear, self.timer, self.on_ground, self.stuck, self.detour)
     }
 
     pub fn height(&self) -> f32 {
@@ -375,6 +383,59 @@ impl Ent {
         self.vel.x += (d.x * speed - self.vel.x) * k;
         self.vel.z += (d.z * speed - self.vel.z) * k;
         false
+    }
+
+    /// best direction to run away: mostly away from the threat, avoiding water, cliffs and walls
+    fn pick_escape(&mut self, w: &World, rnd: f32) {
+        let away = Vec3::new(self.pos.x - self.threat.x, 0.0, self.pos.z - self.threat.z).normalize_or(Vec3::X);
+        let fy = self.pos.y.floor() as i32;
+        let mut best = (f32::MIN, away);
+        for k in 0..16 {
+            let a = k as f32 / 16.0 * std::f32::consts::TAU + rnd * 0.3;
+            let d = Vec3::new(a.cos(), 0.0, a.sin());
+            let mut score = d.dot(away) * 2.0;
+            let side = Vec3::new(-d.z, 0.0, d.x) * (self.half_width() * 0.9);
+            for (step, off) in [(0.8f32, 0.0f32), (0.8, 1.0), (0.8, -1.0), (1.5, 0.0), (3.0, 0.0), (5.0, 0.0)] {
+                let q = self.pos + d * step + side * off;
+                let (qx, qz) = (q.x.floor() as i32, q.z.floor() as i32);
+                let h1 = solid(w, qx, fy, qz);
+                let h2 = solid(w, qx, fy + 1, qz);
+                if h1 && h2 || (h1 && solid(w, qx, fy + 2, qz)) {
+                    score -= 6.0 / step; // wall or tree trunk: can't jump that
+                    break;
+                }
+                if h2 && !h1 {
+                    score -= 1.0 / step; // low branch / overhang
+                }
+                if is_water(w.block(qx, fy - 1, qz)) || is_water(w.block(qx, fy, qz)) {
+                    score -= 1.4 / step;
+                }
+                let mut depth = 0;
+                while depth < 6 && !solid(w, qx, fy - 1 - depth, qz) && !is_water(w.block(qx, fy - 1 - depth, qz)) {
+                    depth += 1;
+                }
+                if depth >= 4 {
+                    score -= 2.5 / step; // big drop
+                }
+            }
+            // keep the previous direction a bit, so they don't zig-zag (unless we're stuck on it)
+            if self.stuck > 0.3 {
+                score -= d.dot(self.flee_dir).max(0.0) * 4.0;
+            } else {
+                score += d.dot(self.flee_dir) * 0.4;
+            }
+            if score > best.0 {
+                best = (score, d);
+            }
+        }
+        self.flee_dir = best.1;
+    }
+
+    /// run along `flee_dir` (no ledge / water avoidance: a panicking animal jumps and swims)
+    fn run(&mut self, speed: f32, dt: f32) {
+        let k = (dt * 9.0).min(1.0);
+        self.vel.x += (self.flee_dir.x * speed - self.vel.x) * k;
+        self.vel.z += (self.flee_dir.z * speed - self.vel.z) * k;
     }
 
     fn physics(&mut self, w: &World, dt: f32) {
@@ -706,7 +767,7 @@ impl Ents {
             }
 
             match e.kind {
-                Kind::Animal(sp) => animal_ai(e, sp, dt, ctx, np, &snapshot, rr, &mut caught),
+                Kind::Animal(sp) => animal_ai(e, sp, dt, ctx, np, &snapshot, rr, &mut caught, &mut out),
                 Kind::Villager => villager_ai(e, dt, ctx, np, &snapshot, rr, &mut out),
             }
 
@@ -878,7 +939,7 @@ pub fn sleeping_pos(h: &Home) -> Vec3 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32)>, others: &[(u32, Kind, Vec3, f32, State, bool)], rr: [f32; 4], caught: &mut Vec<u32>) {
+fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32)>, others: &[(u32, Kind, Vec3, f32, State, bool)], rr: [f32; 4], caught: &mut Vec<u32>, out: &mut Vec<Out>) {
     let p = params(e.kind);
     let w = ctx.w;
     // ---- fear from players
@@ -924,13 +985,18 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
         e.state = State::Flee;
         e.timer = 3.0 + rr[0] * 3.0;
         e.lie = 0.0;
+        e.flee_t = 0.0;
+        e.flee_dir = Vec3::new(e.pos.x - e.threat.x, 0.0, e.pos.z - e.threat.z).normalize_or(Vec3::X);
     }
     e.timer -= dt;
     match e.state {
         State::Flee => {
-            let away = Vec3::new(e.pos.x - e.threat.x, 0.0, e.pos.z - e.threat.z).normalize_or(Vec3::X);
-            let tgt = e.pos + away * 6.0;
-            e.steer(w, tgt, p.run, dt, true);
+            e.flee_t -= dt;
+            if e.flee_t <= 0.0 || e.stuck > 0.4 {
+                e.flee_t = 0.45;
+                e.pick_escape(w, rr[3]);
+            }
+            e.run(p.run, dt);
             e.graze = 0.0;
             if sp == Species::Rabbit && e.on_ground && rr[1] < dt * 3.0 {
                 e.vel.y = 5.5;
@@ -946,6 +1012,8 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
                 e.steer(w, t, p.run, dt, true);
                 if (t - e.pos).length() < 1.3 && e.anger > 0.5 {
                     // ram!
+                    let dir = Vec3::new(t.x - e.pos.x, 0.0, t.z - e.pos.z).normalize_or(Vec3::X);
+                    out.push(Out::Push { by: e.partner.unwrap_or(0), vel: dir * 7.0 + Vec3::new(0.0, 4.5, 0.0) });
                     e.anger -= 0.6;
                     e.vel = -e.vel * 0.5 + Vec3::new(0.0, 4.0, 0.0);
                 }
@@ -1217,8 +1285,12 @@ fn villager_ai(e: &mut Ent, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32
             }
         }
         State::Flee => {
-            let away = Vec3::new(e.pos.x - e.threat.x, 0.0, e.pos.z - e.threat.z).normalize_or(Vec3::X);
-            e.steer(w, e.pos + away * 5.0, p.run, dt, true);
+            e.flee_t -= dt;
+            if e.flee_t <= 0.0 || e.stuck > 0.4 {
+                e.flee_t = 0.5;
+                e.pick_escape(w, rr[3]);
+            }
+            e.run(p.run, dt);
             if e.timer <= 0.0 {
                 e.state = State::Idle;
                 e.timer = 2.0;
