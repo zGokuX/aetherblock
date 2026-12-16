@@ -198,7 +198,7 @@ pub fn save_path() -> std::path::PathBuf {
     p
 }
 
-pub fn write_save(s: &SaveData) -> std::io::Result<()> {
+pub fn write_save(path: &std::path::Path, s: &SaveData) -> std::io::Result<()> {
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&s.seed.to_le_bytes());
@@ -230,7 +230,6 @@ pub fn write_save(s: &SaveData) -> std::io::Result<()> {
         out.extend_from_slice(&(rle.len() as u32).to_le_bytes());
         out.extend_from_slice(&rle);
     }
-    let path = save_path();
     let tmp = path.with_extension("tmp");
     let mut f = std::fs::File::create(&tmp)?;
     f.write_all(&out)?;
@@ -238,8 +237,8 @@ pub fn write_save(s: &SaveData) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-pub fn read_save() -> Option<SaveData> {
-    let mut f = std::fs::File::open(save_path()).ok()?;
+pub fn read_save(path: &std::path::Path) -> Option<SaveData> {
+    let mut f = std::fs::File::open(path).ok()?;
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
     let mut r = Reader { b: &buf, p: 0 };
@@ -292,4 +291,154 @@ impl<'a> Reader<'a> {
     fn f32(&mut self) -> Option<f32> {
         Some(f32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
+}
+
+// ---------- world list (one folder per world) ----------
+
+#[derive(Clone, Debug)]
+pub struct WorldInfo {
+    pub folder: std::path::PathBuf,
+    pub name: String,
+    pub seed: u64,
+    pub created: u64,
+    pub last_played: u64,
+    pub mode: String,
+}
+
+impl WorldInfo {
+    pub fn save_file(&self) -> std::path::PathBuf {
+        self.folder.join("world.dat")
+    }
+    pub fn write_info(&self) {
+        let txt = format!("name={}\nseed={}\ncreated={}\nlast_played={}\nmode={}\n", self.name.replace('\n', " "), self.seed, self.created, self.last_played, self.mode);
+        let _ = std::fs::write(self.folder.join("info.txt"), txt);
+    }
+}
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn worlds_dir() -> std::path::PathBuf {
+    let mut p = save_path();
+    p.set_file_name("worlds");
+    p
+}
+
+fn read_info(folder: &std::path::Path) -> Option<WorldInfo> {
+    let txt = std::fs::read_to_string(folder.join("info.txt")).ok()?;
+    let mut w = WorldInfo { folder: folder.to_path_buf(), name: String::new(), seed: 0, created: 0, last_played: 0, mode: "Creative".into() };
+    for line in txt.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            match k {
+                "name" => w.name = v.to_string(),
+                "seed" => w.seed = v.parse().unwrap_or(0),
+                "created" => w.created = v.parse().unwrap_or(0),
+                "last_played" => w.last_played = v.parse().unwrap_or(0),
+                "mode" => w.mode = v.to_string(),
+                _ => {}
+            }
+        }
+    }
+    if w.name.is_empty() {
+        w.name = folder.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    }
+    Some(w)
+}
+
+/// all worlds, most recently played first. Imports the old single-world save once.
+pub fn list_worlds() -> Vec<WorldInfo> {
+    let dir = worlds_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let legacy = save_path();
+    if legacy.exists() {
+        if let Some(s) = read_save(&legacy) {
+            let w = create_world("My World", s.seed);
+            let _ = std::fs::rename(&legacy, w.save_file());
+        } else {
+            let _ = std::fs::remove_file(&legacy);
+        }
+    }
+    let mut out: Vec<WorldInfo> = std::fs::read_dir(&dir)
+        .map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().is_dir()).filter_map(|e| read_info(&e.path())).collect())
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.last_played.cmp(&a.last_played).then(b.created.cmp(&a.created)));
+    out
+}
+
+pub fn create_world(name: &str, seed: u64) -> WorldInfo {
+    let dir = worlds_dir();
+    let mut slug: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    if slug.trim_matches('_').is_empty() {
+        slug = "world".into();
+    }
+    let mut folder = dir.join(&slug);
+    let mut n = 2;
+    while folder.exists() {
+        folder = dir.join(format!("{}_{}", slug, n));
+        n += 1;
+    }
+    let _ = std::fs::create_dir_all(&folder);
+    let t = now_secs();
+    let w = WorldInfo { folder, name: name.to_string(), seed, created: t, last_played: t, mode: "Creative".into() };
+    w.write_info();
+    w
+}
+
+pub fn delete_world(w: &WorldInfo) {
+    // only ever delete folders inside the worlds directory
+    if w.folder.parent() == Some(worlds_dir().as_path()) {
+        let _ = std::fs::remove_dir_all(&w.folder);
+    }
+}
+
+/// "YYYY-MM-DD HH:MM" (UTC) from unix seconds
+pub fn format_time(secs: u64) -> String {
+    let days = (secs / 86400) as i64;
+    let rem = secs % 86400;
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", y, m, d, rem / 3600, (rem % 3600) / 60)
+}
+
+/// seed from user text: numbers are used as-is, words are hashed
+pub fn seed_from_text(s: &str) -> Option<u64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(n) = s.parse::<u64>() {
+        return Some(n);
+    }
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    Some(h % 1_000_000_000_000)
+}
+
+/// "just now", "5 minutes ago", "3 days ago"...
+pub fn time_ago(secs: u64) -> String {
+    let d = now_secs().saturating_sub(secs);
+    let (n, unit) = if d < 60 {
+        return "just now".into();
+    } else if d < 3600 {
+        (d / 60, "minute")
+    } else if d < 86400 {
+        (d / 3600, "hour")
+    } else if d < 86400 * 30 {
+        (d / 86400, "day")
+    } else {
+        return format_time(secs)[..10].to_string();
+    };
+    format!("{} {}{} ago", n, unit, if n == 1 { "" } else { "s" })
 }

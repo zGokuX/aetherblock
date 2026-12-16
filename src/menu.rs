@@ -48,10 +48,21 @@ pub enum Act {
     Tab(Tab),
     CycleQuality,
     AutoDetect,
+    Singleplayer,
+    Multiplayer,
+    PlaySelected,
+    CreateNew,
+    DoCreate,
+    DeleteWorld,
+    BackToTitle,
+    BackToWorlds,
+    QuitToTitle,
 }
 
 pub enum Kind {
     Button(String, Act, bool),
+    TextField(u8, String, String, bool),
+    WorldEntry(usize, String, String, bool),
     Slider(SliderId, String, f32),
     Toggle(ToggleId, String, bool),
     Label(String, f32, [f32; 4]),
@@ -65,7 +76,7 @@ pub struct Item {
     pub kind: Kind,
 }
 
-static NEW_WORLD_CLICK: AtomicU64 = AtomicU64::new(0);
+static DELETE_CLICK: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     (miniquad::date::now() * 1000.0) as u64
@@ -152,31 +163,80 @@ pub fn items(st: &Stage) -> Vec<Item> {
     match st.screen {
         Screen::Title => {
             let mut y = h * 0.5;
-            let ready = st.spawned();
-            btn(&mut v, y, if ready { "Play" } else { "Generating World..." }, Act::Play, ready);
+            btn(&mut v, y, "Singleplayer", Act::Singleplayer, true);
             y += bh + gap;
-            btn(&mut v, y, "Settings", Act::OpenSettings, true);
+            btn(&mut v, y, "Multiplayer  (Coming Soon)", Act::Multiplayer, false);
             y += bh + gap;
-            let t0 = NEW_WORLD_CLICK.load(Ordering::Relaxed);
-            let confirm = t0 > 0 && now_ms().saturating_sub(t0) < 3000;
-            btn(&mut v, y, if confirm { "Click again to confirm" } else { "New World" }, Act::NewWorld, true);
+            btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
             btn(&mut v, y, "Quit Game", Act::Quit, true);
+        }
+        Screen::Singleplayer => {
+            let top = h * 0.1;
+            v.push(Item { x: cx, y: top, w: 0.0, h: 0.0, kind: Kind::Label("Select World".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            let lw = 240.0 * u;
+            let eh = 26.0 * u;
+            let list_top = top + 26.0 * u;
+            let bottom = h - 2.0 * (bh + gap) - 22.0 * u;
+            let max_rows = (((bottom - list_top) / (eh + gap)).floor() as usize).max(1);
+            if st.worlds.is_empty() {
+                v.push(Item { x: cx, y: list_top + 30.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("No worlds yet - create your first one!".into(), u, [0.85, 0.85, 1.0, 0.9]) });
+            }
+            for (row, i) in (st.world_scroll..st.worlds.len()).take(max_rows).enumerate() {
+                let w = &st.worlds[i];
+                let line2 = format!("Last played {}  -  {}  -  Seed {}", crate::world::time_ago(w.last_played), w.mode, w.seed);
+                v.push(Item { x: cx - lw * 0.5, y: list_top + row as f32 * (eh + gap), w: lw, h: eh, kind: Kind::WorldEntry(i, w.name.clone(), line2, st.sel_world == Some(i)) });
+            }
+            let sel = st.sel_world.is_some();
+            let half = (lw - gap) * 0.5;
+            let y1 = h - 2.0 * (bh + gap) - 12.0 * u;
+            v.push(Item { x: cx - lw * 0.5, y: y1, w: half, h: bh, kind: Kind::Button("Play Selected World".into(), Act::PlaySelected, sel) });
+            v.push(Item { x: cx + gap * 0.5, y: y1, w: half, h: bh, kind: Kind::Button("Create New World".into(), Act::CreateNew, true) });
+            let y2 = y1 + bh + gap;
+            let t0 = DELETE_CLICK.load(Ordering::Relaxed);
+            let confirm = t0 > 0 && now_ms().saturating_sub(t0) < 3000;
+            v.push(Item { x: cx - lw * 0.5, y: y2, w: half, h: bh, kind: Kind::Button(if confirm { "Click again to delete".into() } else { "Delete".into() }, Act::DeleteWorld, sel) });
+            v.push(Item { x: cx + gap * 0.5, y: y2, w: half, h: bh, kind: Kind::Button("Back".into(), Act::BackToTitle, true) });
+        }
+        Screen::CreateWorld => {
+            let top = h * 0.14;
+            v.push(Item { x: cx, y: top, w: 0.0, h: 0.0, kind: Kind::Label("Create New World".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            let fw = 250.0 * u;
+            let mut y = top + 36.0 * u;
+            v.push(Item { x: cx - fw * 0.5, y: y - 11.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("World Name".into(), u, [0.85, 0.85, 1.0, 1.0]) });
+            v.push(Item { x: cx - fw * 0.5, y, w: fw, h: bh, kind: Kind::TextField(1, "New World".into(), st.new_name.clone(), st.focus == 1) });
+            y += bh + 22.0 * u;
+            v.push(Item { x: cx - fw * 0.5, y: y - 11.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("Seed".into(), u, [0.85, 0.85, 1.0, 1.0]) });
+            v.push(Item { x: cx - fw * 0.5, y, w: fw, h: bh, kind: Kind::TextField(2, "Leave blank for a random seed".into(), st.new_seed.clone(), st.focus == 2) });
+            y += bh + gap * 2.0;
+            v.push(Item { x: cx - fw * 0.5, y, w: fw, h: bh, kind: Kind::Button("Game Mode: Creative".into(), Act::CreateNew, false) });
+            y += bh + 4.0 * u;
+            v.push(Item { x: cx, y, w: 0.0, h: 0.0, kind: Kind::Label("Survival mode is coming soon".into(), u, [0.7, 0.7, 0.85, 0.8]) });
+            y += 18.0 * u;
+            let half = (fw - gap) * 0.5;
+            v.push(Item { x: cx - fw * 0.5, y, w: half, h: bh, kind: Kind::Button("Create World".into(), Act::DoCreate, true) });
+            v.push(Item { x: cx + gap * 0.5, y, w: half, h: bh, kind: Kind::Button("Cancel".into(), Act::BackToWorlds, true) });
+        }
+        Screen::Loading => {
+            let dots = ".".repeat(((now_ms() / 400) % 4) as usize);
+            let name = st.current_world.as_ref().map(|w| w.name.clone()).unwrap_or_default();
+            v.push(Item { x: cx, y: h * 0.42, w: 0.0, h: 0.0, kind: Kind::Label(name, 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            v.push(Item { x: cx, y: h * 0.42 + 30.0 * u, w: 0.0, h: 0.0, kind: Kind::Label(format!("Generating terrain{}", dots), u * 1.5, [1.0, 1.0, 1.0, 0.95]) });
         }
         Screen::Paused => {
             let mut y = h * 0.34;
             v.push(Item { x: cx, y: y - 34.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("Game Paused".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
             btn(&mut v, y, "Back to Game", Act::Resume, true);
             y += bh + gap;
-            btn(&mut v, y, "Settings", Act::OpenSettings, true);
+            btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
             btn(&mut v, y, "Save World", Act::SaveWorld, true);
             y += bh + gap;
-            btn(&mut v, y, "Save & Quit", Act::SaveQuit, true);
+            btn(&mut v, y, "Save & Quit to Title", Act::QuitToTitle, true);
         }
         Screen::Settings(tab) => {
             let top = h * 0.12;
-            v.push(Item { x: cx, y: top, w: 0.0, h: 0.0, kind: Kind::Label("Settings".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            v.push(Item { x: cx, y: top, w: 0.0, h: 0.0, kind: Kind::Label("Options".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
             let tw = 70.0 * u;
             let ty = top + 26.0 * u;
             for (i, (t, name)) in [(Tab::Video, "Video"), (Tab::Audio, "Audio"), (Tab::Controls, "Controls")].iter().enumerate() {
@@ -295,10 +355,28 @@ pub fn click(st: &mut Stage, x: f32, y: f32) {
                 st.apply_settings();
                 return;
             }
+            Kind::TextField(id, ..) => {
+                st.focus = *id;
+                return;
+            }
+            Kind::WorldEntry(i, ..) => {
+                st.click_sound();
+                if st.sel_world == Some(*i) {
+                    do_act(st, Act::PlaySelected);
+                } else {
+                    st.sel_world = Some(*i);
+                    DELETE_CLICK.store(0, Ordering::Relaxed);
+                }
+                return;
+            }
             Kind::Label(..) => {}
         }
     }
+    if st.screen == Screen::CreateWorld {
+        st.focus = 0;
+    }
 }
+
 
 pub fn drag(st: &mut Stage) {
     let Some(id) = st.dragging else { return };
@@ -333,15 +411,39 @@ fn do_act(st: &mut Stage, a: Act) {
         Act::AutoDetect => st.start_autotune(),
         Act::SaveWorld => st.save_world_public(),
         Act::SaveQuit | Act::Quit => st.quit(),
-        Act::NewWorld => {
-            let t0 = NEW_WORLD_CLICK.load(Ordering::Relaxed);
-            if t0 > 0 && now_ms().saturating_sub(t0) < 3000 {
-                NEW_WORLD_CLICK.store(0, Ordering::Relaxed);
-                st.new_world();
-            } else {
-                NEW_WORLD_CLICK.store(now_ms(), Ordering::Relaxed);
+        Act::NewWorld => {}
+        Act::Singleplayer => {
+            st.refresh_worlds();
+            st.screen = Screen::Singleplayer;
+        }
+        Act::Multiplayer => {}
+        Act::PlaySelected => {
+            if let Some(w) = st.sel_world.and_then(|i| st.worlds.get(i).cloned()) {
+                st.enter_world(w);
             }
         }
+        Act::CreateNew => {
+            st.new_name = format!("World {}", st.worlds.len() + 1);
+            st.new_seed.clear();
+            st.focus = 1;
+            st.screen = Screen::CreateWorld;
+        }
+        Act::DoCreate => st.create_and_enter(),
+        Act::DeleteWorld => {
+            let t0 = DELETE_CLICK.load(Ordering::Relaxed);
+            if t0 > 0 && now_ms().saturating_sub(t0) < 3000 {
+                DELETE_CLICK.store(0, Ordering::Relaxed);
+                if let Some(w) = st.sel_world.and_then(|i| st.worlds.get(i).cloned()) {
+                    crate::world::delete_world(&w);
+                }
+                st.refresh_worlds();
+            } else {
+                DELETE_CLICK.store(now_ms(), Ordering::Relaxed);
+            }
+        }
+        Act::BackToTitle => st.screen = Screen::Title,
+        Act::BackToWorlds => st.screen = Screen::Singleplayer,
+        Act::QuitToTitle => st.quit_to_title(),
     }
 }
 
@@ -398,8 +500,42 @@ fn draw_items(st: &Stage, b: &mut Batch) {
                 let st_txt = if *on { "ON" } else { "OFF" };
                 b.text_s(st_txt, sx - Batch::text_width(st_txt, u) - 5.0 * u, it.y + (it.h - 7.0 * u) * 0.5, u, if *on { [0.5, 1.0, 0.8, 1.0] } else { [1.0, 0.6, 0.6, 1.0] });
             }
+            Kind::TextField(_, hint, value, focused) => {
+                b.rect(it.x, it.y, it.w, it.h, if *focused { [0.06, 0.06, 0.12, 0.98] } else { [0.08, 0.08, 0.16, 0.9] });
+                let t = u.max(1.0);
+                let bc = if *focused { [0.5, 0.95, 1.0, 1.0] } else if hover { [0.4, 0.6, 0.8, 1.0] } else { [0.3, 0.45, 0.6, 0.8] };
+                b.rect(it.x, it.y, it.w, t, bc);
+                b.rect(it.x, it.y + it.h - t, it.w, t, bc);
+                b.rect(it.x, it.y, t, it.h, bc);
+                b.rect(it.x + it.w - t, it.y, t, it.h, bc);
+                let ty = it.y + (it.h - 7.0 * u) * 0.5;
+                if value.is_empty() && !*focused {
+                    b.text_s(hint, it.x + 6.0 * u, ty, u, [0.6, 0.6, 0.7, 0.8]);
+                } else {
+                    b.text_s(value, it.x + 6.0 * u, ty, u, [1.0, 1.0, 1.0, 1.0]);
+                    if *focused && (now_ms() / 500) % 2 == 0 {
+                        let cx = it.x + 6.0 * u + Batch::text_width(value, u) + u;
+                        b.rect(cx, ty - u, u.max(1.0), 9.0 * u, [1.0, 1.0, 1.0, 1.0]);
+                    }
+                }
+            }
+            Kind::WorldEntry(_, name, line2, selected) => {
+                let base = if *selected { [0.2, 0.35, 0.5, 0.95] } else if hover { [0.14, 0.14, 0.26, 0.95] } else { [0.08, 0.08, 0.16, 0.9] };
+                b.rect(it.x, it.y, it.w, it.h, base);
+                if *selected {
+                    let t = u.max(1.0);
+                    let c = [0.5, 0.95, 1.0, 1.0];
+                    b.rect(it.x, it.y, it.w, t, c);
+                    b.rect(it.x, it.y + it.h - t, it.w, t, c);
+                    b.rect(it.x, it.y, t, it.h, c);
+                    b.rect(it.x + it.w - t, it.y, t, it.h, c);
+                }
+                b.text_s(name, it.x + 8.0 * u, it.y + 4.0 * u, u * 1.4, [1.0, 1.0, 1.0, 1.0]);
+                b.text_s(line2, it.x + 8.0 * u, it.y + 17.0 * u, (u * 0.75).max(1.0), [0.75, 0.75, 0.9, 0.9]);
+            }
             Kind::Label(s, scale, c) => {
                 if it.w < 0.0 {
+
                     b.text_s(s, it.x - Batch::text_width(s, *scale), it.y, *scale, *c);
                 } else if it.w > 0.0 {
                     b.text_s(s, it.x, it.y, *scale, *c);
@@ -419,9 +555,10 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
         ui.rect(0.0, 0.0, w, h, [0.05, 0.25, 0.45, 0.18]);
     }
 
-    match st.screen {
-        Screen::Title => {
-            ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.35]);
+    if st.in_menu() {
+        let dim = if st.screen == Screen::Title { 0.3 } else { 0.55 };
+        ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, dim]);
+        if st.screen == Screen::Title {
             let title = "AETHERBLOCK";
             let ts = sc * 5.0;
             let tw = Batch::text_width(title, ts);
@@ -430,13 +567,22 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             ui.text(title, w * 0.5 - tw * 0.5 + ts * 0.6, ty + ts * 0.6, ts, [0.08, 0.0, 0.2, 0.85]);
             ui.text(title, w * 0.5 - tw * 0.5, ty, ts, [0.45 * glow, 0.95 * glow, 1.0, 1.0]);
             centered(ui, "A new voxel world awaits", w * 0.5, ty + ts * 9.0, sc, [0.85, 0.75, 1.0, 1.0]);
-            draw_items(st, ui);
-            ui.text_s(&format!("Seed {}", st.seed()), 10.0, h - 10.0 * sc - 10.0, sc, [0.7, 0.7, 0.8, 0.8]);
-            let ver = concat!("v", env!("CARGO_PKG_VERSION"));
-            ui.text_s(ver, w - Batch::text_width(ver, sc) - 10.0, h - 10.0 * sc - 10.0, sc, [0.7, 0.7, 0.8, 0.8]);
-            return;
+            let ver = concat!("AetherBlock v", env!("CARGO_PKG_VERSION"));
+            ui.text_s(ver, 10.0, h - 10.0 * sc - 10.0, sc, [0.7, 0.7, 0.8, 0.8]);
+        } else if st.screen != Screen::Loading {
+            let its = items(st);
+            let boxes: Vec<&Item> = its.iter().filter(|i| i.w > 1.0).collect();
+            if !boxes.is_empty() {
+                let mnx = boxes.iter().map(|i| i.x).fold(f32::MAX, f32::min);
+                let mxx = boxes.iter().map(|i| i.x + i.w).fold(f32::MIN, f32::max);
+                let mxy = boxes.iter().map(|i| i.y + i.h).fold(f32::MIN, f32::max);
+                let top = its.iter().map(|i| i.y).fold(f32::MAX, f32::min);
+                let p = 14.0 * sc;
+                panel(ui, mnx - p, top - p, mxx - mnx + p * 2.0, mxy - top + p * 2.0, sc, 1.0);
+            }
         }
-        _ => {}
+        draw_items(st, ui);
+        return;
     }
 
     // ---- HUD ----

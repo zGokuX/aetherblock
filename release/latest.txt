@@ -1,7 +1,15 @@
-version=0.3.2
-file=AetherBlock-0.3.2.exe
-size=1337344
+version=0.4.0
+file=AetherBlock-0.4.0.exe
+size=1410560
 ---
+v0.4.0 - Main menu & worlds
+- New main menu: Singleplayer, Multiplayer (coming soon), Options, Quit Game
+- Singleplayer: list of your worlds with last played time, mode and seed
+- Create New World: choose the world name and a seed (numbers or any word), or leave it blank for a random one
+- Play, create and delete worlds (delete asks for confirmation); double-click a world to play it
+- Pause menu: Save & Quit to Title brings you back to the main menu
+- Each world is saved in its own folder; your old world is imported automatically as "My World"
+
 v0.3.2 - Hands & dropping items
 - Press Q to drop the block in your hand: it flies out, bounces, floats on water and spins on the ground
 - Walk over dropped blocks to pick them up into a free hotbar slot (with a little pop)

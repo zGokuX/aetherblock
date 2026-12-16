@@ -32,6 +32,7 @@ use worker::{Done, Job, Workers};
 use world::{chunk_of, Hit, World, CH, CW};
 
 pub const MAX_RD: i32 = 24;
+const MENU_SEED: u64 = 99;
 
 struct GpuMesh {
     opaque: Option<(BufferId, BufferId, i32)>,
@@ -94,6 +95,9 @@ impl DynBuf {
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Screen {
     Title,
+    Singleplayer,
+    CreateWorld,
+    Loading,
     Playing,
     Paused,
     Settings(menu::Tab),
@@ -168,6 +172,13 @@ pub struct Stage {
     fullscreen_state: bool,
     fluids: fluids::Fluids,
     items: Vec<ItemEnt>,
+    pub current_world: Option<world::WorldInfo>,
+    pub worlds: Vec<world::WorldInfo>,
+    pub sel_world: Option<usize>,
+    pub new_name: String,
+    pub new_seed: String,
+    pub focus: u8,
+    pub world_scroll: usize,
     item_buf: DynBuf,
     pub autotune: Option<AutoTune>,
 }
@@ -237,36 +248,14 @@ impl Stage {
         let item_buf = DynBuf::new(&mut *ctx, 128 * 120 * 12, 128 * 180);
 
         // --- world ---
-        let save = if std::env::var("AETHER_SEED").is_ok() { None } else { world::read_save() };
-        let seed = save
-            .as_ref()
-            .map(|s| s.seed)
-            .or_else(|| std::env::var("AETHER_SEED").ok().and_then(|v| v.parse().ok()))
-            .unwrap_or_else(Self::random_seed);
+        // the title screen shows a fixed, pretty background world (never saved)
+        let seed = std::env::var("AETHER_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(MENU_SEED);
         let tgen = Arc::new(Generator::new(seed));
-        let mut world = World::new(seed);
-        let mut player;
-        let mut hotbar = HOTBAR_DEFAULT;
-        let mut tod = 0.08;
-        if let Some(s) = save {
-            for (k, b) in s.chunks {
-                world.saved.insert(k, Arc::new(b));
-            }
-            player = Player::new(Vec3::from(s.pos));
-            player.yaw = s.yaw;
-            player.pitch = s.pitch;
-            player.flying = s.flying;
-            hotbar = s.hotbar;
-            for h in hotbar.iter_mut() {
-                if *h as usize >= NUM_BLOCKS || (*h != AIR && !def(*h).placeable) {
-                    *h = AIR;
-                }
-            }
-            tod = s.time;
-        } else {
-            let (x, y, z) = tgen.spawn_point();
-            player = Player::new(Vec3::new(x, y, z));
-        }
+        let world = World::new(seed);
+        let hotbar = HOTBAR_DEFAULT;
+        let tod = 0.12;
+        let (x, y, z) = tgen.spawn_point();
+        let mut player = Player::new(Vec3::new(x, y, z));
         Self::apply_test_spawn(&tgen, &mut player);
         let workers = Workers::new(tgen.clone());
 
@@ -352,6 +341,13 @@ impl Stage {
             fullscreen_state: false,
             fluids: fluids::Fluids::new(),
             items: Vec::new(),
+            current_world: None,
+            worlds: world::list_worlds(),
+            sel_world: None,
+            new_name: String::new(),
+            new_seed: String::new(),
+            focus: 0,
+            world_scroll: 0,
             item_buf,
             autotune: None,
         };
@@ -497,22 +493,79 @@ impl Stage {
         self.say(&msg);
     }
 
-    pub fn new_world(&mut self) {
-        let _ = std::fs::remove_file(world::save_path());
-        let seed = Self::random_seed();
+    fn reset_world(&mut self, seed: u64, save: Option<world::SaveData>) {
         for (_, m) in self.meshes.drain() {
             Self::free_mesh(&mut *self.ctx, m);
         }
         self.tgen = Arc::new(Generator::new(seed));
         self.world = World::new(seed);
         self.workers = Workers::new(self.tgen.clone());
-        let (x, y, z) = self.tgen.spawn_point();
-        self.player = Player::new(Vec3::new(x, y, z));
+        self.fluids = fluids::Fluids::new();
+        self.items.clear();
+        self.particles.clear();
         self.hotbar = HOTBAR_DEFAULT;
+        self.slot = 0;
         self.tod = 0.08;
         self.spawned = false;
-        self.particles.clear();
         self.rng = seed | 1;
+        if let Some(s) = save {
+            for (k, b) in s.chunks {
+                self.world.saved.insert(k, Arc::new(b));
+            }
+            self.player = Player::new(Vec3::from(s.pos));
+            self.player.yaw = s.yaw;
+            self.player.pitch = s.pitch;
+            self.player.flying = s.flying;
+            self.hotbar = s.hotbar;
+            for h in self.hotbar.iter_mut() {
+                if *h as usize >= NUM_BLOCKS || (*h != AIR && !def(*h).placeable) {
+                    *h = AIR;
+                }
+            }
+            self.tod = s.time;
+        } else {
+            let (x, y, z) = self.tgen.spawn_point();
+            self.player = Player::new(Vec3::new(x, y, z));
+        }
+    }
+
+    /// load (or start) a saved world and go to the loading screen
+    pub fn enter_world(&mut self, mut w: world::WorldInfo) {
+        let save = world::read_save(&w.save_file());
+        let seed = save.as_ref().map(|s| s.seed).unwrap_or(w.seed);
+        self.reset_world(seed, save);
+        w.last_played = world::now_secs();
+        w.write_info();
+        self.current_world = Some(w);
+        self.last_save = self.time;
+        self.screen = Screen::Loading;
+        self.grab(false);
+    }
+
+    pub fn create_and_enter(&mut self) {
+        let name = if self.new_name.trim().is_empty() { "New World".to_string() } else { self.new_name.trim().to_string() };
+        let seed = world::seed_from_text(&self.new_seed).unwrap_or_else(Self::random_seed);
+        let w = world::create_world(&name, seed);
+        self.new_name.clear();
+        self.new_seed.clear();
+        self.focus = 0;
+        self.enter_world(w);
+    }
+
+    pub fn refresh_worlds(&mut self) {
+        self.worlds = world::list_worlds();
+        self.sel_world = None;
+        self.world_scroll = 0;
+    }
+
+    pub fn quit_to_title(&mut self) {
+        self.save_now();
+        self.current_world = None;
+        self.reset_world(MENU_SEED, None);
+        self.tod = 0.12;
+        self.screen = Screen::Title;
+        self.grab(false);
+        self.refresh_worlds();
     }
 
     fn rand(&mut self) -> f32 {
@@ -1038,6 +1091,7 @@ impl Stage {
         if !self.spawned {
             return;
         }
+        let Some(mut info) = self.current_world.clone() else { return };
         let chunks: Vec<((i32, i32), Vec<u8>)> = self.world.saved.iter().map(|(k, v)| (*k, v.as_ref().clone())).collect();
         let s = world::SaveData {
             seed: self.world.seed,
@@ -1049,7 +1103,10 @@ impl Stage {
             flying: self.player.flying,
             chunks,
         };
-        if world::write_save(&s).is_ok() {
+        if world::write_save(&info.save_file(), &s).is_ok() {
+            info.last_played = world::now_secs();
+            info.write_info();
+            self.current_world = Some(info);
             self.say("World saved");
         }
     }
@@ -1234,8 +1291,11 @@ impl EventHandler for Stage {
             }
         }
 
+        if self.screen == Screen::Loading && self.spawned {
+            self.start_playing();
+        }
         let playing = self.screen == Screen::Playing;
-        if self.screen == Screen::Title {
+        if matches!(self.screen, Screen::Title | Screen::Singleplayer | Screen::CreateWorld) || (matches!(self.screen, Screen::Settings(_)) && self.settings_back == Screen::Title) {
             self.player.yaw += dt * 0.04;
         }
         let mut inp = Input::default();
@@ -1247,7 +1307,7 @@ impl EventHandler for Stage {
             inp.down = k(KeyCode::LeftShift);
             inp.sprint = k(KeyCode::LeftControl) || k(KeyCode::R);
         }
-        if self.spawned && self.screen != Screen::Title {
+        if self.spawned && self.current_world.is_some() || (self.spawned && std::env::var("AETHER_AUTOPLAY").is_ok()) {
             let before = self.player.pos;
             let impact = self.player.update(&self.world, inp, dt);
             // footsteps
@@ -1348,7 +1408,7 @@ impl EventHandler for Stage {
         if self.biome_t <= 0.0 {
             self.biome_t = 0.3;
             let nb = self.tgen.column(self.player.pos.x.floor() as i32, self.player.pos.z.floor() as i32).biome;
-            if nb != self.biome && self.spawned && self.cave < 0.5 && self.screen != Screen::Title {
+            if nb != self.biome && self.spawned && self.cave < 0.5 && !self.in_menu() {
                 self.banner = (nb.name().to_string(), self.time);
             }
             self.biome = nb;
@@ -1382,7 +1442,7 @@ impl EventHandler for Stage {
         self.update_particles(dt);
         self.update_audio(dt, day);
 
-        if self.time - self.last_save > 120.0 && self.spawned && self.screen != Screen::Title {
+        if self.time - self.last_save > 120.0 && self.spawned && self.current_world.is_some() {
             self.last_save = self.time;
             self.save_now();
         }
@@ -1492,7 +1552,7 @@ impl EventHandler for Stage {
         let held = self.hotbar[self.slot];
         let hl = def(held).light as f32 / 15.0;
         let hc = light_color(held);
-        let hand_strength = if self.screen != Screen::Title { hl * 1.3 } else { 0.0 };
+        let hand_strength = if !self.in_menu() { hl * 1.3 } else { 0.0 };
         let bu = BlockU {
             mvp: mat(vp),
             light_vp: mat(light_vp),
@@ -1669,7 +1729,7 @@ impl EventHandler for Stage {
         }
 
         // held item
-        if self.screen != Screen::Title {
+        if !self.in_menu() {
             let e = self.player.eye();
             let light = self.world.light(e.x.floor() as i32, e.y.floor() as i32, e.z.floor() as i32);
             let (na, nb) = self.build_held(light);
@@ -1820,6 +1880,14 @@ impl EventHandler for Stage {
     }
 
     fn mouse_wheel_event(&mut self, _x: f32, y: f32) {
+        if self.screen == Screen::Singleplayer && y != 0.0 {
+            if y < 0.0 {
+                self.world_scroll = (self.world_scroll + 1).min(self.worlds.len().saturating_sub(1));
+            } else {
+                self.world_scroll = self.world_scroll.saturating_sub(1);
+            }
+            return;
+        }
         if self.screen != Screen::Playing || y == 0.0 {
             return;
         }
@@ -1901,8 +1969,44 @@ impl EventHandler for Stage {
         }
     }
 
+    fn char_event(&mut self, c: char, _m: KeyMods, _repeat: bool) {
+        if self.screen != Screen::CreateWorld || c.is_control() {
+            return;
+        }
+        let field = match self.focus {
+            1 => &mut self.new_name,
+            2 => &mut self.new_seed,
+            _ => return,
+        };
+        if field.chars().count() < 28 && (c.is_ascii_graphic() || c == ' ') {
+            field.push(c);
+        }
+    }
+
     fn key_down_event(&mut self, k: KeyCode, _m: KeyMods, repeat: bool) {
         self.keys.insert(k);
+        if self.screen == Screen::CreateWorld {
+            match k {
+                KeyCode::Backspace => {
+                    match self.focus {
+                        1 => { self.new_name.pop(); }
+                        2 => { self.new_seed.pop(); }
+                        _ => {}
+                    }
+                    return;
+                }
+                KeyCode::Tab => {
+                    self.focus = if self.focus == 1 { 2 } else { 1 };
+                    return;
+                }
+                KeyCode::Enter | KeyCode::KpEnter => {
+                    self.click_sound();
+                    self.create_and_enter();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if repeat {
             return;
         }
@@ -1922,7 +2026,9 @@ impl EventHandler for Stage {
                     self.apply_settings();
                     self.screen = self.settings_back;
                 }
-                Screen::Title => {}
+                Screen::Singleplayer => self.screen = Screen::Title,
+                Screen::CreateWorld => self.screen = Screen::Singleplayer,
+                Screen::Title | Screen::Loading => {}
             },
             KeyCode::E => match self.screen {
                 Screen::Playing => {
@@ -2000,6 +2106,11 @@ impl EventHandler for Stage {
 }
 
 impl Stage {
+    /// main-menu screens (no HUD, background world only)
+    pub fn in_menu(&self) -> bool {
+        matches!(self.screen, Screen::Title | Screen::Singleplayer | Screen::CreateWorld | Screen::Loading)
+            || (matches!(self.screen, Screen::Settings(_)) && self.settings_back == Screen::Title)
+    }
     pub fn quit(&mut self) {
         self.save_now();
         self.cfg.save();
