@@ -1895,7 +1895,7 @@ impl EventHandler for Stage {
                     if std::env::var("AETHER_SURVIVAL").is_ok() {
                         self.set_mode(true);
                         self.spawn_pt = Some(self.player.pos);
-                        for (it, n) in [(OAK_LOG as u16, 5), (survival::STONE_PICK, 1), (PLANKS as u16, 7), (survival::STICK, 6), (COBBLE as u16, 40), (survival::APPLE, 3), (survival::COAL, 4), (survival::IRON_INGOT, 3), (TORCH as u16, 12), (survival::WOOD_SWORD, 1), (survival::BREAD, 2)] {
+                        for (it, n) in [(OAK_LOG as u16, 5), (survival::STONE_PICK, 1), (PLANKS as u16, 7), (survival::STICK, 6), (COBBLE as u16, 40), (survival::APPLE, 3), (survival::COAL, 4), (survival::IRON_INGOT, 3), (survival::STONE_AXE, 1), (TORCH as u16, 12), (survival::WOOD_SWORD, 1), (survival::BREAD, 2)] {
                             self.inv.add(it, n);
                         }
                         if let Some(s) = &mut self.inv.slots[1] {
@@ -2531,11 +2531,12 @@ impl EventHandler for Stage {
                     * Mat4::from_scale(Vec3::splat(if def(self.hotbar[self.slot]).shape == Shape::Cube { 0.44 } else { 0.62 }))
             } else {
                 // tools: gripped at the handle, head up and to the left, swinging down when used
-                Mat4::from_translation(Vec3::new(0.44, -0.34, -0.72) + anim)
+                Mat4::from_translation(Vec3::new(0.46, -0.4, -0.72) + anim)
                     * Mat4::from_rotation_y(-lag.x * 0.6 + 0.4 * s1)
                     * Mat4::from_rotation_x(-1.1 * s3 + lag.y * 0.5 - pl * 0.3)
-                    * Mat4::from_rotation_y(-1.0)
-                    * Mat4::from_rotation_z(0.55)
+                    * Mat4::from_rotation_y(-0.2)
+                    * Mat4::from_rotation_x(-0.35)
+                    * Mat4::from_rotation_z(0.3)
                     * Mat4::from_translation(Vec3::new(0.0, 0.3, 0.0))
                     * Mat4::from_scale(Vec3::splat(0.5))
             };
