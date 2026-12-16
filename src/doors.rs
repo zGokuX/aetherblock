@@ -59,6 +59,13 @@ impl Stage {
             return false;
         }
         let top = [bot[0], bot[1] + 1, bot[2]];
+        // never close a door onto the player standing in it
+        if !want && (self.player.intersects_door(bot, door_id(f, false, false)) || self.player.intersects_door(top, door_id(f, false, true))) {
+            if open.is_none() {
+                self.say("Something is in the way");
+            }
+            return false;
+        }
         let lo = door_id(f, want, false);
         let hi = door_id(f, want, true);
         if self.world.set(bot[0], bot[1], bot[2], lo) {

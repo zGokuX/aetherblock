@@ -1,7 +1,12 @@
-version=0.10.0
-file=AetherBlock-0.10.0.exe
-size=3367936
+version=0.10.1
+file=AetherBlock-0.10.1.exe
+size=3362304
 ---
+v0.10.1 - Door fix
+- Fixed getting stuck after closing a door while standing in the doorway
+- Doors only block where the door leaf actually is, so you can stand in the doorway like in a real house
+- A door won't close on you if you are standing in its way; if you are already stuck in one you can now walk out
+
 v0.10.0 - Doors
 - Wooden doors: every village house now has a real door
 - Right-click a door to open or close it: it swings smoothly on its hinges with a creak when it opens and a thud and latch click when it closes

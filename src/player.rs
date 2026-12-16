@@ -19,6 +19,8 @@ pub struct Player {
     pub in_lava: bool,
     /// bumped into a wall horizontally during the last update
     pub hit_wall: bool,
+    /// already overlapping a door leaf (e.g. it was closed on us): let us walk out
+    inside_door: bool,
     pub head_in_lava: bool,
     pub bob: f32,
     pub fall_start: f32,
@@ -55,6 +57,7 @@ impl Player {
             head_in_water: false,
             in_lava: false,
             hit_wall: false,
+            inside_door: false,
             head_in_lava: false,
             bob: 0.0,
             fall_start: pos.y,
@@ -81,6 +84,15 @@ impl Player {
         for y in y0..=y1 {
             for z in z0..=z1 {
                 for x in x0..=x1 {
+                    if let Some(b) = w.get(x, y, z) {
+                        if is_door(b) {
+                            // doors only block where the leaf actually is
+                            if def(b).solid && !self.inside_door && self.hits_box(p, [x, y, z], crate::models::bounds(b)) {
+                                return true;
+                            }
+                            continue;
+                        }
+                    }
                     if solid_at(w, x, y, z) {
                         return true;
                     }
@@ -88,6 +100,18 @@ impl Player {
             }
         }
         false
+    }
+
+    fn hits_box(&self, p: Vec3, c: [i32; 3], bx: ([f32; 3], [f32; 3])) -> bool {
+        let (mn, mx) = bx;
+        p.x + HALF_W > c[0] as f32 + mn[0] && p.x - HALF_W < c[0] as f32 + mx[0]
+            && p.y + HEIGHT > c[1] as f32 + mn[1] && p.y < c[1] as f32 + mx[1]
+            && p.z + HALF_W > c[2] as f32 + mn[2] && p.z - HALF_W < c[2] as f32 + mx[2]
+    }
+
+    /// would a door leaf in this state (closed) overlap the player?
+    pub fn intersects_door(&self, c: [i32; 3], closed_id: BlockId) -> bool {
+        self.hits_box(self.pos, c, crate::models::bounds(closed_id))
     }
 
     pub fn intersects_block(&self, b: [i32; 3]) -> bool {
@@ -99,6 +123,13 @@ impl Player {
 
     /// returns fall damage-ish landing intensity (for camera shake / particles)
     pub fn update(&mut self, w: &World, inp: Input, dt: f32) -> f32 {
+        self.inside_door = false;
+        if self.collides(w, self.pos) {
+            self.inside_door = true;
+            if self.collides(w, self.pos) {
+                self.inside_door = false; // stuck in something else, not a door
+            }
+        }
         let feet = w.block(self.pos.x.floor() as i32, (self.pos.y + 0.3).floor() as i32, self.pos.z.floor() as i32);
         let head = w.block(self.pos.x.floor() as i32, (self.pos.y + EYE).floor() as i32, self.pos.z.floor() as i32);
         self.in_lava = is_lava(feet);
@@ -252,6 +283,32 @@ mod tests {
             w.set(8, y, 8, WATER);
         }
         w
+    }
+
+    #[test]
+    fn walks_out_of_a_closed_door() {
+        let mut w = world_with_pool(0);
+        // closed door (leaf on the -Z side of the cell) with the player standing in the leaf
+        w.set(8, 10, 8, door_id(0, false, false));
+        w.set(8, 11, 8, door_id(0, false, true));
+        let mut p = Player::new(Vec3::new(8.5, 10.0, 8.1));
+        p.yaw = 0.0; // facing -Z, out through the door
+        let inp = Input { fwd: -1.0, right: 0.0, jump: false, down: false, sprint: false };
+        for _ in 0..120 {
+            p.update(&w, inp, 1.0 / 60.0);
+        }
+        assert!(p.pos.z > 8.9, "should be able to back out of the door: {:?}", p.pos);
+        // standing just inside the doorway (not in the leaf) is fine
+        let mut q = Player::new(Vec3::new(8.5, 10.0, 8.6));
+        q.update(&w, Input { fwd: 0.0, right: 0.0, jump: false, down: false, sprint: false }, 1.0 / 60.0);
+        assert!(!q.intersects_door([8, 10, 8], door_id(0, false, false)));
+        // walking into a closed door from outside is blocked
+        let mut r = Player::new(Vec3::new(8.5, 10.0, 7.0));
+        r.yaw = std::f32::consts::PI; // facing +Z
+        for _ in 0..120 {
+            r.update(&w, Input { fwd: 1.0, right: 0.0, jump: false, down: false, sprint: false }, 1.0 / 60.0);
+        }
+        assert!(r.pos.z < 8.0, "closed door should block: {:?}", r.pos);
     }
 
     #[test]
