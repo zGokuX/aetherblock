@@ -105,7 +105,23 @@ pub const ANCIENT_PILLAR: BlockId = 64;
 pub const ANCIENT_URN: BlockId = 65;
 pub const ANCIENT_CHEST: BlockId = 66;
 pub const GILDED: BlockId = 67;
-pub const NUM_BLOCKS: usize = 68;
+pub const ROOF_TILES: BlockId = 68;
+pub const THATCH: BlockId = 69;
+pub const PLASTER: BlockId = 70;
+pub const DARK_PLANKS: BlockId = 71;
+pub const BED_HEAD: BlockId = 72;
+pub const BED_FOOT: BlockId = 73;
+pub const TABLE: BlockId = 74;
+pub const CHAIR: BlockId = 75;
+pub const BARREL: BlockId = 76;
+pub const BOOKSHELF: BlockId = 77;
+pub const FLOWER_POT: BlockId = 78;
+pub const FENCE: BlockId = 79;
+pub const HAY: BlockId = 80;
+pub const WHEAT: BlockId = 81;
+pub const FARMLAND: BlockId = 82;
+pub const PATH: BlockId = 83;
+pub const NUM_BLOCKS: usize = 84;
 
 // texture tile indices (see atlas.rs)
 pub mod t {
@@ -189,7 +205,22 @@ pub mod t {
     pub const FACE: u8 = 77;
     pub const HAIR: u8 = 78;
     pub const PANTS: u8 = 79;
-    pub const NUM_TILES: usize = 80;
+    pub const ROOF: u8 = 80;
+    pub const THATCH: u8 = 81;
+    pub const PLASTER: u8 = 82;
+    pub const DARK_PLANKS: u8 = 83;
+    pub const WOOL: u8 = 84;
+    pub const SHEET: u8 = 85;
+    pub const BARREL_SIDE: u8 = 86;
+    pub const BARREL_TOP: u8 = 87;
+    pub const BOOKSHELF: u8 = 88;
+    pub const POT: u8 = 89;
+    pub const HAY_SIDE: u8 = 90;
+    pub const HAY_TOP: u8 = 91;
+    pub const WHEAT: u8 = 92;
+    pub const FARMLAND: u8 = 93;
+    pub const PATH_TOP: u8 = 94;
+    pub const NUM_TILES: usize = 95;
 }
 
 use Shape::*;
@@ -256,6 +287,22 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Ancient Urn", Model, [t::URN; 3], false, false, 0, 0, false),
     d("Ancient Chest", Cube, [t::CHEST_TOP, t::CHEST_SIDE, t::CHEST_TOP], true, true, 0, 0, false),
     d("Gilded Block", Cube, [t::GILDED; 3], true, true, 0, 0, false),
+    d("Roof Tiles", Cube, [t::ROOF; 3], true, true, 0, 0, false),
+    d("Thatch", Cube, [t::THATCH; 3], true, true, 0, 0, false),
+    d("Plaster", Cube, [t::PLASTER; 3], true, true, 0, 0, false),
+    d("Dark Planks", Cube, [t::DARK_PLANKS; 3], true, true, 0, 0, false),
+    d("Bed (Head)", Model, [t::SHEET; 3], false, false, 0, 0, false),
+    d("Bed (Foot)", Model, [t::WOOL; 3], false, false, 0, 0, false),
+    d("Table", Model, [t::PLANKS; 3], true, false, 0, 0, false),
+    d("Chair", Model, [t::PLANKS; 3], false, false, 0, 0, false),
+    d("Barrel", Cube, [t::BARREL_TOP, t::BARREL_SIDE, t::BARREL_TOP], true, true, 0, 0, false),
+    d("Bookshelf", Cube, [t::PLANKS, t::BOOKSHELF, t::PLANKS], true, true, 0, 0, false),
+    d("Flower Pot", Model, [t::POT; 3], false, false, 0, 0, false),
+    d("Fence", Model, [t::DARK_PLANKS; 3], true, false, 0, 0, false),
+    d("Hay Bale", Cube, [t::HAY_TOP, t::HAY_SIDE, t::HAY_TOP], true, true, 0, 0, false),
+    d("Wheat", Cross, [t::WHEAT; 3], false, false, 0, 0, true),
+    d("Farmland", Cube, [t::FARMLAND, t::DIRT, t::DIRT], true, true, 0, 0, false),
+    d("Dirt Path", Cube, [t::PATH_TOP, t::DIRT, t::DIRT], true, true, 0, 0, false),
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {

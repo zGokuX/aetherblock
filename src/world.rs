@@ -81,6 +81,11 @@ impl World {
         Some(b[idx(lx, y as usize, lz)])
     }
 
+    /// is the chunk containing this column generated and loaded?
+    pub fn is_loaded(&self, x: i32, z: i32) -> bool {
+        self.chunks.get(&chunk_of(x, z)).map(|c| c.blocks.is_some()).unwrap_or(false)
+    }
+
     pub fn block(&self, x: i32, y: i32, z: i32) -> BlockId {
         self.get(x, y, z).unwrap_or(AIR)
     }

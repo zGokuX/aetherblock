@@ -66,6 +66,8 @@ pub enum Act {
     InviteMenu,
     BackToPause,
     Character,
+    Kick(u32),
+    Ban(u32),
     LookStep(usize, i32),
     LookRandom,
     LookDone,
@@ -324,7 +326,23 @@ pub fn items(st: &Stage) -> Vec<Item> {
                 v.push(Item { x: cx, y: y + 10.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("No friends yet - add them in the launcher".into(), u, [0.85, 0.85, 1.0, 0.9]) });
                 y += 30.0 * u;
             }
-            let inside: Vec<String> = st.mp.as_ref().map(|m| m.players.values().map(|p| p.name.to_lowercase()).collect()).unwrap_or_default();
+            // players currently in the world: kick / ban
+            let mut here_list: Vec<(u32, String)> = st.mp.as_ref().map(|m| m.players.iter().map(|(id, p)| (*id, p.name.clone())).collect()).unwrap_or_default();
+            here_list.sort();
+            if !here_list.is_empty() {
+                v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label("In your world".into(), u, [0.6, 0.95, 1.0, 1.0]) });
+                y += 14.0 * u;
+                for (id, name) in here_list.iter().take(8) {
+                    v.push(Item { x: cx - lw * 0.5, y: y + 5.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(name.clone(), u * 1.1, [1.0, 1.0, 1.0, 1.0]) });
+                    v.push(Item { x: cx + lw * 0.5 - 104.0 * u, y, w: 50.0 * u, h: rh, kind: Kind::Button("Kick".into(), Act::Kick(*id), true) });
+                    v.push(Item { x: cx + lw * 0.5 - 50.0 * u, y, w: 50.0 * u, h: rh, kind: Kind::Button("Ban".into(), Act::Ban(*id), true) });
+                    y += rh + gap;
+                }
+                y += 6.0 * u;
+                v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label("Friends".into(), u, [0.6, 0.95, 1.0, 1.0]) });
+                y += 14.0 * u;
+            }
+            let inside: Vec<String> = here_list.iter().map(|p| p.1.to_lowercase()).collect();
             for (i, f) in st.social.friends.iter().enumerate().take(10) {
                 let here = inside.contains(&f.name.to_lowercase());
                 let status = if here { "In your world".to_string() } else if f.online { f.status.clone() } else { "Offline".to_string() };
@@ -617,6 +635,8 @@ fn do_act(st: &mut Stage, a: Act) {
         }
         Act::BackToPause => st.screen = Screen::Paused,
         Act::Character => st.screen = Screen::Character,
+        Act::Kick(id) => st.mp_kick(id, false),
+        Act::Ban(id) => st.mp_kick(id, true),
         Act::LookStep(f, d) => {
             st.look.step(f, d);
             st.look.save();

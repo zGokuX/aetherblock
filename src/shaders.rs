@@ -82,6 +82,15 @@ vec3 faceN(int f) {
     if (f == 5) return vec3(0.0, 0.0, -1.0);
     return vec3(0.0, 1.0, 0.0);
 }
+float h3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = h3(vec3(i, 0.0)), b = h3(vec3(i + vec2(1.0, 0.0), 0.0));
+    float c = h3(vec3(i + vec2(0.0, 1.0), 0.0)), d = h3(vec3(i + vec2(1.0, 1.0), 0.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float lumT(vec2 uv) { return dot(texture(tex, uv).rgb, vec3(0.3, 0.55, 0.15)); }
 float unpackD(vec4 c) { return dot(c, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0)); }
 
 float shadowAt(vec4 sp) {
@@ -111,10 +120,50 @@ void main() {
     float lod = clamp(max(fw.x, fw.y) - 0.8, 0.0, 1.0);
     c.rgb = mix(c.rgb, texture(avgtex, v_uv).rgb, lod * 0.8);
     vec3 albedo = pow(c.rgb, vec3(2.2));   // to linear
+    if ((int(v_l0.z + 0.5) & 66) == 0) {
+        // break up repetition: each block slightly different, plus large lush / dry patches on vegetation
+        vec3 cell = floor(v_wpos - faceN(int(v_l0.w + 0.5)) * 0.01);
+        albedo *= 0.9 + 0.16 * h3(cell);
+        if (c.g > c.r * 1.05 && c.g > c.b * 1.15) {
+            float m = vnoise(v_wpos.xz * 0.045) * 0.65 + vnoise(v_wpos.xz * 0.17) * 0.35;
+            albedo *= mix(vec3(0.7, 0.86, 0.78), vec3(1.18, 1.05, 0.7), smoothstep(0.2, 0.85, m));
+        }
+    }
 
     int fl = int(v_l0.z + 0.5);
     int face = int(v_l0.w + 0.5);
     vec3 N = faceN(face);
+
+    // ---- surface relief from the painted texture (bump + cavity), fades out with distance
+    vec3 Np = N;
+    float cavity = 1.0;
+    if (face < 6 && lod < 0.95 && (fl & 2) == 0) {
+        float ts = 1.0 / float(textureSize(tex, 0).x);
+        vec2 lo = v_uv - vec2(ts);
+        vec2 hi = v_uv + vec2(ts);
+        if ((fl & 64) == 0) {
+            // stay inside the 16x16 tile of the block atlas
+            vec2 tile = floor(v_uv * 16.0) / 16.0;
+            lo = max(lo, tile + vec2(ts * 0.5));
+            hi = min(hi, tile + vec2(1.0 / 16.0 - ts * 0.5));
+        }
+        float h0 = dot(c.rgb, vec3(0.3, 0.55, 0.15));
+        float hl = lumT(vec2(lo.x, v_uv.y)), hr = lumT(vec2(hi.x, v_uv.y));
+        float hu = lumT(vec2(v_uv.x, lo.y)), hd = lumT(vec2(v_uv.x, hi.y));
+        vec2 g = vec2(hr - hl, hd - hu);
+        // cotangent frame from screen derivatives (works for any face / rotated models)
+        vec3 dp1 = dFdx(v_wpos), dp2 = dFdy(v_wpos);
+        vec2 du1 = dFdx(v_uv), du2 = dFdy(v_uv);
+        vec3 dp2p = cross(dp2, N), dp1p = cross(N, dp1);
+        vec3 T = dp2p * du1.x + dp1p * du2.x;
+        vec3 B = dp2p * du1.y + dp1p * du2.y;
+        float im = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12));
+        float k = (fl & 1) != 0 ? 0.7 : 1.9;
+        Np = normalize(N - (T * g.x + B * g.y) * im * k * (1.0 - lod));
+        float avgL = dot(texture(avgtex, v_uv).rgb, vec3(0.3, 0.55, 0.15));
+        if ((fl & 64) != 0) avgL = h0;
+        cavity = mix(1.0, clamp(0.62 + 0.38 * h0 / max(avgL, 0.04), 0.6, 1.12), 1.0 - lod);
+    }
     float sky = v_l0.x;
     float ao = v_l0.y;
     vec3 L = normalize(ldir.xyz);
@@ -122,7 +171,7 @@ void main() {
 
     float ndl;
     if (face == 6) ndl = 0.55 + 0.45 * max(L.y, 0.0);
-    else ndl = max(dot(N, L), 0.0);
+    else ndl = max(dot(Np, L), 0.0) * smoothstep(-0.05, 0.15, dot(N, L));
     if ((fl & 8) != 0) ndl = max(ndl, 0.45);              // foliage lets light through
 
     float sh = ldir.w > 0.5 ? shadowAt(v_spos) : 1.0;
@@ -131,7 +180,9 @@ void main() {
 
     float day = sun.w;
     vec3 ambSky = mix(vec3(0.03, 0.04, 0.08), vec3(0.30, 0.38, 0.55), day) * lcol.w;
-    vec3 amb = ambSky * pow(sky, 1.8);
+    // hemispheric sky light: up-facing surfaces see more sky than walls and undersides
+    float hemi = 0.5 + 0.5 * Np.y;
+    vec3 amb = ambSky * pow(sky, 1.8) * (0.62 + 0.38 * hemi);
     // bounce light from the ground on downward faces
     amb += vec3(0.05, 0.045, 0.03) * day * pow(sky, 2.0) * (face == 3 ? 1.0 : 0.3);
 
@@ -145,9 +196,13 @@ void main() {
         hl = handc.rgb * a * a * hand.w * (0.92 + 0.08 * sin(t * 13.0));
     }
 
-    vec3 light = (amb + blk + hl) * ao + direct * (0.55 + 0.45 * ao);
+    vec3 light = (amb + blk + hl) * ao * cavity + direct * (0.55 + 0.45 * ao) * mix(1.0, cavity, 0.5);
     light += vec3(0.010, 0.010, 0.016);  // never fully black
     vec3 col = albedo * light;
+    // a hint of rough, dielectric sheen at grazing angles (stone, wood, skin) instead of a flat matte
+    vec3 Vv = normalize(cam.xyz - v_wpos);
+    float fres = pow(1.0 - max(dot(Np, Vv), 0.0), 5.0);
+    col += amb * fres * 0.08 * cavity;
 
     if ((fl & 2) != 0) {
         float lum = dot(c.rgb, vec3(0.3, 0.5, 0.2));
@@ -576,16 +631,19 @@ void main() {
     vec3 col = tm(c);
     // grading: gentle contrast & saturation, cool shadows / warm highlights
     float l = luma(col);
-    col = mix(vec3(l), col, 1.05);
-    col = col * mix(vec3(0.97, 0.99, 1.04), vec3(1.03, 1.0, 0.96), smoothstep(0.2, 0.8, l));
+    // natural colour: slightly less saturated, more in the shadows; soft filmic toe
+    col = mix(vec3(l), col, mix(0.86, 0.98, smoothstep(0.05, 0.5, l)));
+    col = col * mix(vec3(0.96, 0.99, 1.05), vec3(1.04, 1.0, 0.94), smoothstep(0.2, 0.8, l));
     col = pow(col, vec3(1.0 / 2.2));
+    col = mix(col, col * col * (3.0 - 2.0 * col), 0.18);
     // vignette
     vec2 q = v_uv - 0.5;
     col *= 1.0 - dot(q, q) * 0.55;
     if (params2.x > 0.5) col = mix(col, col * vec3(0.55, 0.85, 1.0), 0.5);
     // dither to avoid banding
     float n = fract(sin(dot(v_uv * 1000.0 + params.w, vec2(12.9898, 78.233))) * 43758.5453);
-    col += (n - 0.5) / 255.0;
+    // fine film grain (stronger in the darks) breaks up perfectly smooth gradients
+    col += (n - 0.5) * (1.2 / 255.0 + 0.018 * (1.0 - smoothstep(0.0, 0.6, l)));
     frag = vec4(col, 1.0);
 }
 "#;

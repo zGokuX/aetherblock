@@ -699,6 +699,7 @@ impl Generator {
             }
         }
 
+        let villages = self.villages_near(bx - 12, bz - 12, bx + CW as i32 + 12, bz + CW as i32 + 12);
         // ---- trees: one candidate per 7x7 cell, may cross chunk borders ----
         let cell = 7;
         for gz in (bz - 9).div_euclid(cell)..=(bz + CW as i32 + 9).div_euclid(cell) {
@@ -730,12 +731,18 @@ impl Generator {
                 if steep {
                     continue;
                 }
+                if villages.iter().any(|v| (v.cx - tx).abs() < 34 && (v.cz - tz).abs() < 34) {
+                    continue;
+                }
                 if self.cave_kind(tx, col.height, tz, col.height) {
                     continue;
                 }
                 let r2 = hash2(gx, gz, s + 302);
                 self.place_tree(&mut b, cx, cz, tx, col.height + 1, tz, col.biome, r2);
             }
+        }
+        for v in &villages {
+            self.stamp_village(&mut b, cx, cz, v);
         }
         b
     }
@@ -1225,5 +1232,445 @@ mod perf {
         let t2 = std::time::Instant::now();
         let (m, _) = crate::mesh::build(&arr, 0, 0);
         println!("gen per chunk {:?}, mesh {:?}, verts {}", tg, t2.elapsed(), m.opaque_v.len() / 12);
+    }
+}
+
+// ======================================================================= villages
+
+#[derive(Clone, Debug)]
+pub struct House {
+    pub id: u32,
+    pub x0: i32,
+    pub z0: i32,
+    pub w: i32,
+    pub d: i32,
+    /// floor level (the floor blocks are at y, people stand at y + 1)
+    pub y: i32,
+    /// 0 = door on -Z, 1 = +Z, 2 = -X, 3 = +X
+    pub door_side: u8,
+    pub style: u8,
+    /// head block of the bed (the foot is at x + 1)
+    pub bed: [i32; 3],
+    pub residents: u8,
+}
+
+impl House {
+    /// block cell just inside and just outside the door (at standing height)
+    pub fn door_cells(&self) -> ([i32; 3], [i32; 3]) {
+        let y = self.y + 1;
+        match self.door_side {
+            0 => {
+                let x = self.x0 + self.w / 2;
+                ([x, y, self.z0 + 1], [x, y, self.z0 - 1])
+            }
+            1 => {
+                let x = self.x0 + self.w / 2;
+                ([x, y, self.z0 + self.d - 2], [x, y, self.z0 + self.d])
+            }
+            2 => {
+                let z = self.z0 + self.d / 2;
+                ([self.x0 + 1, y, z], [self.x0 - 1, y, z])
+            }
+            _ => {
+                let z = self.z0 + self.d / 2;
+                ([self.x0 + self.w - 2, y, z], [self.x0 + self.w, y, z])
+            }
+        }
+    }
+    pub fn contains(&self, x: i32, y: i32, z: i32) -> bool {
+        x >= self.x0 - 1 && x <= self.x0 + self.w && z >= self.z0 - 1 && z <= self.z0 + self.d && y >= self.y && y <= self.y + 6 + self.d / 2
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Village {
+    pub id: u32,
+    pub cx: i32,
+    pub cz: i32,
+    pub y: i32,
+    pub biome: Biome,
+    pub houses: Vec<House>,
+    /// small wheat field (x0, z0, w, d, y)
+    pub farm: Option<(i32, i32, i32, i32, i32)>,
+}
+
+pub const VILLAGE_CELL: i32 = 176;
+
+impl Generator {
+    /// the village whose cell is (gx, gz), if there is one
+    pub fn village_at(&self, gx: i32, gz: i32) -> Option<Village> {
+        let s = self.seed as u32;
+        let hh = hash2(gx, gz, s + 2100);
+        if rnd(hh) > 0.55 {
+            return None;
+        }
+        let r = |k: i32| rnd(hash2(gx * 31 + k, gz * 17 - k * 3, s + 2101));
+        let cx = gx * VILLAGE_CELL + 40 + (r(1) * (VILLAGE_CELL - 80) as f32) as i32;
+        let cz = gz * VILLAGE_CELL + 40 + (r(2) * (VILLAGE_CELL - 80) as f32) as i32;
+        let c = self.column(cx, cz);
+        let style = match c.biome {
+            Biome::Plains | Biome::Forest => 0,
+            Biome::Taiga | Biome::Tundra => 1,
+            Biome::Desert => 2,
+            _ => return None,
+        };
+        if c.height <= SEA + 1 || c.height > 130 {
+            return None;
+        }
+        // the middle must be fairly flat
+        for (dx, dz) in [(6, 0), (-6, 0), (0, 6), (0, -6)] {
+            if (self.column(cx + dx, cz + dz).height - c.height).abs() > 3 {
+                return None;
+            }
+        }
+        let id = hash2(gx, gz, s + 2102);
+        let n = 4 + (r(3) * 4.0) as usize;
+        let mut houses: Vec<House> = Vec::new();
+        for i in 0..n {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU + r(10 + i as i32) * 0.6;
+            let rad = 12.0 + r(20 + i as i32) * 9.0;
+            let w = 7 + (r(30 + i as i32) * 3.0) as i32;
+            let d = 6 + (r(40 + i as i32) * 2.0) as i32;
+            let hx = cx + (a.cos() * rad) as i32 - w / 2;
+            let hz = cz + (a.sin() * rad) as i32 - d / 2;
+            // door faces the village centre
+            let (dx, dz) = ((cx - (hx + w / 2)) as f32, (cz - (hz + d / 2)) as f32);
+            let door_side = if dx.abs() > dz.abs() {
+                if dx < 0.0 { 2 } else { 3 }
+            } else if dz < 0.0 {
+                0
+            } else {
+                1
+            };
+            // flat enough and dry?
+            let mut hs = Vec::new();
+            for (sx, sz) in [(0, 0), (w - 1, 0), (0, d - 1), (w - 1, d - 1), (w / 2, d / 2)] {
+                let col = self.column(hx + sx, hz + sz);
+                hs.push(col.height);
+                if col.biome == Biome::River || col.biome == Biome::Ocean {
+                    hs.push(-999);
+                }
+            }
+            let lo = *hs.iter().min().unwrap();
+            let hi = *hs.iter().max().unwrap();
+            if lo <= SEA || hi - lo > 4 {
+                continue;
+            }
+            let overlap = houses.iter().any(|o| hx < o.x0 + o.w + 3 && hx + w + 3 > o.x0 && hz < o.z0 + o.d + 3 && hz + d + 3 > o.z0);
+            if overlap {
+                continue;
+            }
+            let y = hs[4].max(lo + 1).min(hi);
+            let bz = if door_side == 0 { hz + d - 2 } else { hz + 1 };
+            let bed = [hx + 1, y + 1, bz];
+            let residents = if r(50 + i as i32) < 0.35 { 2 } else { 1 };
+            houses.push(House { id: hash2(hx, hz, s + 2103), x0: hx, z0: hz, w, d, y, door_side, style, bed, residents });
+        }
+        if houses.len() < 3 {
+            return None;
+        }
+        let farm = if r(60) < 0.8 {
+            let a = r(61) * std::f32::consts::TAU;
+            let fx = cx + (a.cos() * 9.0) as i32 - 3;
+            let fz = cz + (a.sin() * 9.0) as i32 - 3;
+            let ok = !houses.iter().any(|o| fx < o.x0 + o.w + 2 && fx + 9 > o.x0 && fz < o.z0 + o.d + 2 && fz + 7 > o.z0);
+            let fy = self.column(fx + 3, fz + 2).height;
+            if ok && fy > SEA && (fx - cx).abs() > 3 { Some((fx, fz, 7, 5, fy)) } else { None }
+        } else {
+            None
+        };
+        Some(Village { id, cx, cz, y: c.height, biome: c.biome, houses, farm })
+    }
+
+    /// debug helper: centre of the nearest village
+    pub fn find_village(&self) -> Option<(f32, f32, f32)> {
+        for rr in 0i32..10 {
+            for gz in -rr..=rr {
+                for gx in -rr..=rr {
+                    if gx.abs().max(gz.abs()) != rr {
+                        continue;
+                    }
+                    if let Some(v) = self.village_at(gx, gz) {
+                        return Some((v.cx as f32 + 0.5, v.y as f32 + 1.0, v.cz as f32 + 3.5));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// villages whose area touches the rectangle
+    pub fn villages_near(&self, x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<Village> {
+        let mut out = Vec::new();
+        for gz in (z0 - 48).div_euclid(VILLAGE_CELL)..=(z1 + 48).div_euclid(VILLAGE_CELL) {
+            for gx in (x0 - 48).div_euclid(VILLAGE_CELL)..=(x1 + 48).div_euclid(VILLAGE_CELL) {
+                if let Some(v) = self.village_at(gx, gz) {
+                    if v.cx + 40 >= x0 && v.cx - 40 <= x1 && v.cz + 40 >= z0 && v.cz - 40 <= z1 {
+                        out.push(v);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn stamp_village(&self, b: &mut [u8], cx: i32, cz: i32, v: &Village) {
+        let bx = cx * CW as i32;
+        let bz = cz * CW as i32;
+        let inside = |x: i32, z: i32| x >= bx && x < bx + CW as i32 && z >= bz && z < bz + CW as i32;
+        let get = |b: &[u8], x: i32, y: i32, z: i32| -> u8 {
+            let (lx, lz) = (x - bx, z - bz);
+            if lx < 0 || lz < 0 || lx >= CW as i32 || lz >= CW as i32 || y < 0 || y >= CH as i32 {
+                return AIR;
+            }
+            b[idx(lx as usize, y as usize, lz as usize)]
+        };
+        let surface = |b: &[u8], x: i32, z: i32| -> i32 {
+            let mut y = 200;
+            while y > 1 && matches!(get(b, x, y, z), AIR | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | OAK_LOG | BIRCH_LOG | PINE_LOG | SNOW) {
+                y -= 1;
+            }
+            y
+        };
+        let s = self.seed as u32;
+        // ---- paths from the well to every door
+        for h in &v.houses {
+            let (_, out) = h.door_cells();
+            let (mut x, mut z) = (v.cx, v.cz);
+            let mut steps = 0;
+            while (x, z) != (out[0], out[2]) && steps < 80 {
+                steps += 1;
+                if (out[0] - x).abs() > (out[2] - z).abs() {
+                    x += (out[0] - x).signum();
+                } else {
+                    z += (out[2] - z).signum();
+                }
+                for (ox, oz) in [(0, 0), (1, 0), (0, 1)] {
+                    let (px, pz) = (x + ox, z + oz);
+                    if inside(px, pz) {
+                        let y = surface(b, px, pz);
+                        if matches!(get(b, px, y, pz), GRASS | DIRT | SNOW_GRASS | SAND) && rnd(hash2(px, pz, s + 2110)) < 0.85 {
+                            Self::put(b, cx, cz, px, y, pz, if v.biome == Biome::Desert { SANDSTONE } else { PATH });
+                            Self::put(b, cx, cz, px, y + 1, pz, AIR);
+                        }
+                    }
+                }
+            }
+        }
+        // ---- well
+        let wy = v.y;
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                let (x, z) = (v.cx + dx, v.cz + dz);
+                if !inside(x, z) {
+                    continue;
+                }
+                for y in (wy - 6)..=wy + 4 {
+                    Self::put(b, cx, cz, x, y, z, AIR);
+                }
+                let ring = dx.abs() == 2 || dz.abs() == 2;
+                for y in (wy - 5)..=wy {
+                    Self::put(b, cx, cz, x, y, z, if ring { COBBLE } else if y < wy { WATER } else { AIR });
+                }
+                Self::put(b, cx, cz, x, wy - 6, z, COBBLE);
+                if ring {
+                    Self::put(b, cx, cz, x, wy + 1, z, if (dx + dz) % 2 == 0 { COBBLE } else { AIR });
+                    if dx.abs() == 2 && dz.abs() == 2 {
+                        Self::put(b, cx, cz, x, wy + 1, z, FENCE);
+                        Self::put(b, cx, cz, x, wy + 2, z, FENCE);
+                        Self::put(b, cx, cz, x, wy + 3, z, FENCE);
+                    }
+                }
+                if dx.abs() <= 2 && dz.abs() <= 2 {
+                    Self::put(b, cx, cz, x, wy + 4, z, if v.biome == Biome::Desert { SANDSTONE } else { DARK_PLANKS });
+                }
+            }
+        }
+        if inside(v.cx, v.cz) {
+            Self::put(b, cx, cz, v.cx, wy + 3, v.cz, LANTERN);
+        }
+        // ---- farm
+        if let Some((fx, fz, fw, fd, fy)) = v.farm {
+            for z in fz - 1..=fz + fd {
+                for x in fx - 1..=fx + fw {
+                    if !inside(x, z) {
+                        continue;
+                    }
+                    let edge = x == fx - 1 || x == fx + fw || z == fz - 1 || z == fz + fd;
+                    for y in fy + 1..fy + 4 {
+                        Self::put(b, cx, cz, x, y, z, AIR);
+                    }
+                    let mut y = fy - 1;
+                    while y > fy - 6 && get(b, x, y, z) == AIR {
+                        Self::put(b, cx, cz, x, y, z, DIRT);
+                        y -= 1;
+                    }
+                    if edge {
+                        Self::put(b, cx, cz, x, fy, z, if v.biome == Biome::Desert { SANDSTONE } else { GRASS });
+                        let gate = z == fz - 1 && x == fx + fw / 2;
+                        if !gate {
+                            Self::put(b, cx, cz, x, fy + 1, z, FENCE);
+                        }
+                    } else if z == fz + fd / 2 {
+                        Self::put(b, cx, cz, x, fy, z, WATER);
+                    } else {
+                        Self::put(b, cx, cz, x, fy, z, FARMLAND);
+                        if rnd(hash2(x, z, s + 2120)) < 0.92 {
+                            Self::put(b, cx, cz, x, fy + 1, z, WHEAT);
+                        }
+                    }
+                }
+            }
+        }
+        for h in &v.houses {
+            self.stamp_house(b, cx, cz, h, v);
+        }
+    }
+
+    fn stamp_house(&self, b: &mut [u8], cx: i32, cz: i32, h: &House, v: &Village) {
+        let bx = cx * CW as i32;
+        let bz = cz * CW as i32;
+        if h.x0 - 2 > bx + CW as i32 || h.x0 + h.w + 2 < bx || h.z0 - 2 > bz + CW as i32 || h.z0 + h.d + 2 < bz {
+            return;
+        }
+        let s = self.seed as u32;
+        let r = |k: i32| rnd(hash2(h.x0 * 13 + k, h.z0 * 7 - k, s + 2130));
+        let (wall, post, roof, floor) = match h.style {
+            1 => (DARK_PLANKS, PINE_LOG, if r(1) < 0.5 { DARK_PLANKS } else { ROOF_TILES }, PLANKS),
+            2 => (SANDSTONE, SANDSTONE, SANDSTONE, SANDSTONE),
+            _ => (if r(1) < 0.75 { PLASTER } else { PLANKS }, OAK_LOG, if r(2) < 0.55 { ROOF_TILES } else { THATCH }, DARK_PLANKS),
+        };
+        let (x0, z0, w, d, y) = (h.x0, h.z0, h.w, h.d, h.y);
+        let put = |b: &mut [u8], x: i32, yy: i32, z: i32, id: u8| Self::put(b, cx, cz, x, yy, z, id);
+        let flat_roof = h.style == 2;
+        let roof_h = if flat_roof { 1 } else { d / 2 + 2 };
+        // clear the volume and build a foundation
+        for z in z0 - 1..=z0 + d {
+            for x in x0 - 1..=x0 + w {
+                for yy in y + 1..=y + 5 + roof_h {
+                    put(b, x, yy, z, AIR);
+                }
+                let on = x >= x0 && x < x0 + w && z >= z0 && z < z0 + d;
+                if on {
+                    for yy in (y - 8)..y {
+                        let lx = x - bx;
+                        let lz = z - bz;
+                        if lx >= 0 && lz >= 0 && lx < CW as i32 && lz < CW as i32 && yy > 0 {
+                            let i = idx(lx as usize, yy as usize, lz as usize);
+                            if matches!(b[i], AIR | WATER | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW) || yy == y - 1 {
+                                b[i] = if yy == y - 1 { COBBLE } else { DIRT };
+                            }
+                        }
+                    }
+                    put(b, x, y, z, floor);
+                }
+            }
+        }
+        // walls
+        for z in z0..z0 + d {
+            for x in x0..x0 + w {
+                let ex = x == x0 || x == x0 + w - 1;
+                let ez = z == z0 || z == z0 + d - 1;
+                if !(ex || ez) {
+                    continue;
+                }
+                let corner = ex && ez;
+                for yy in y + 1..=y + 4 {
+                    let mut id = if corner { post } else { wall };
+                    if yy == y + 4 && h.style != 2 {
+                        id = post; // top beam
+                    }
+                    if yy == y + 1 && !corner && h.style == 0 {
+                        id = COBBLE; // stone footing
+                    }
+                    // windows
+                    let along = if ez { x - x0 } else { z - z0 };
+                    let len = if ez { w } else { d };
+                    if !corner && (yy == y + 2 || yy == y + 3) && along % 3 == 1 && along > 0 && along < len - 1 {
+                        id = GLASS;
+                    }
+                    put(b, x, yy, z, id);
+                }
+            }
+        }
+        // door opening (2 high) with a lantern beside it
+        let (din, dout) = h.door_cells();
+        let (dx, dz) = (din[0] + (dout[0] - din[0]) / 2, din[2] + (dout[2] - din[2]) / 2);
+        put(b, dx, y + 1, dz, AIR);
+        put(b, dx, y + 2, dz, AIR);
+        put(b, dx, y + 3, dz, post);
+        put(b, dout[0], y, dout[2], if h.style == 2 { SANDSTONE } else { PATH });
+        // roof
+        if flat_roof {
+            for z in z0 - 1..=z0 + d {
+                for x in x0 - 1..=x0 + w {
+                    put(b, x, y + 5, z, SANDSTONE);
+                    let rim = x == x0 - 1 || x == x0 + w || z == z0 - 1 || z == z0 + d;
+                    if rim && (x + z) % 2 == 0 {
+                        put(b, x, y + 6, z, SANDSTONE);
+                    }
+                }
+            }
+        } else {
+            // gable roof, ridge along X
+            let mut k = 0;
+            loop {
+                let za = z0 - 1 + k;
+                let zb = z0 + d - k;
+                if za > zb {
+                    break;
+                }
+                let yy = y + 5 + k;
+                for x in x0 - 1..=x0 + w {
+                    put(b, x, yy, za, roof);
+                    put(b, x, yy, zb, roof);
+                    // gable end walls
+                    if (x == x0 || x == x0 + w - 1) && za + 1 < zb {
+                        for z in za + 1..zb {
+                            put(b, x, yy, z, wall);
+                        }
+                    }
+                }
+                k += 1;
+            }
+            // chimney
+            let chx = x0 + w - 2;
+            let chz = z0 + 1;
+            for yy in y + 1..=y + 6 + roof_h {
+                if yy > y + 4 || r(3) < 0.5 {
+                    put(b, chx, yy, chz, if yy > y + 4 { BRICKS } else { COBBLE });
+                }
+            }
+        }
+        // ---- furniture
+        put(b, h.bed[0], y + 1, h.bed[2], BED_HEAD);
+        put(b, h.bed[0] + 1, y + 1, h.bed[2], BED_FOOT);
+        if h.residents > 1 {
+            let z2 = if h.door_side == 0 { h.bed[2] - 2 } else { h.bed[2] + 2 };
+            if z2 > z0 && z2 < z0 + d - 1 {
+                put(b, h.bed[0], y + 1, z2, BED_HEAD);
+                put(b, h.bed[0] + 1, y + 1, z2, BED_FOOT);
+            }
+        }
+        let tx = x0 + w - 3;
+        let tz = z0 + d / 2;
+        if (tx, tz) != (din[0], din[2]) {
+            put(b, tx, y + 1, tz, TABLE);
+            put(b, tx, y + 2, tz, FLOWER_POT);
+            if tx - 1 > x0 + 2 {
+                put(b, tx - 1, y + 1, tz, CHAIR);
+            }
+        }
+        put(b, x0 + w - 2, y + 1, z0 + d - 2, if r(5) < 0.5 { BARREL } else { BOOKSHELF });
+        if r(6) < 0.6 {
+            put(b, x0 + w - 2, y + 1, z0 + 1, BARREL);
+        }
+        // light inside
+        put(b, x0 + w / 2, y + 4, z0 + d / 2, LANTERN);
+        // a barrel or hay bale outside, by the door
+        let side = if dout[0] != din[0] { [dout[0], 0, dout[2] + 2] } else { [dout[0] + 2, 0, dout[2]] };
+        if r(7) < 0.5 {
+            put(b, side[0], y + 1, side[2], if v.biome == Biome::Desert { BARREL } else { HAY });
+        }
     }
 }

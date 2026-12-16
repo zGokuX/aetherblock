@@ -1,3 +1,20 @@
+v0.8.0 - A living world
+- Villages: small hamlets of real homes with plaster or timber walls, tiled or thatched roofs, chimneys, windows, a well, dirt paths and a fenced wheat field
+- Homes are furnished: beds, table and chairs, flower pots, barrels, bookshelves and a lantern
+- Villagers: people with their own names, faces and clothes who live in those homes
+  - they walk around the village, chat with each other, tend the fields and go home in the evening and when it rains
+  - at night they sleep in their beds
+  - they look at you, wave and greet you; right-click to talk to them
+  - they get scared if you hit them, angry if you keep doing it or break their house
+- Animals: deer (with stags and fawns), rabbits, boars, foxes and hens
+  - they graze, drink at rivers, sleep at night and run away when you get too close or make noise
+  - deer warn each other and flee as a herd, foxes hunt rabbits, angry boars charge
+- Faces come alive: everyone blinks, and expressions change - happy, talking, surprised, angry, sad, scared, asleep
+- Chimney smoke over the villages and leaves drifting down from the trees
+- Graphics: surfaces now have relief and depth from their textures, softer natural colours, light that depends on where a surface faces, subtle colour variation between blocks and fine film grain - much less "plastic"
+- Multiplayer security: only the host's friends can join; one-minute join tickets (your login never travels in a link); encrypted connections only; limits against spam and floods; the host checks every action; the host can Kick or Ban players from the Invite Friends screen
+- Animals and villagers are shared in multiplayer
+
 v0.7.1 - Hand-painted characters
 - Characters are now hand-painted: every character gets its own shaded texture instead of flat colours
 - Bigger, expressive eyes with coloured irises, pupils, highlights and lashes; thick brows, nose, mouth and a little blush

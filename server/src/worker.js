@@ -57,11 +57,22 @@ async function readSession(env, token) {
   return data;
 }
 
+// Short-lived, single-room join tickets: the long-lived session token never travels in a URL.
+async function makeTicket(env, data) {
+  const body = b64urlEncode(enc.encode(JSON.stringify({ ...data, exp: now() + 60, n: b64urlEncode(crypto.getRandomValues(new Uint8Array(9))), k: "ticket" })));
+  const sig = await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode(body));
+  return body + "." + b64urlEncode(sig);
+}
+async function readTicket(env, t) {
+  const d = await readSession(env, t);
+  return d && d.k === "ticket" ? d : null;
+}
+
 async function authUser(req, env, url) {
   const h = req.headers.get("authorization") || "";
-  const token = h.startsWith("Bearer ") ? h.slice(7) : url.searchParams.get("token");
+  const token = h.startsWith("Bearer ") ? h.slice(7) : null;
   const s = await readSession(env, token);
-  if (!s) return null;
+  if (!s || s.k) return null;
   const u = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(s.uid).first();
   if (!u) return null;
   return { id: u.id, name: u.name, expires: s.exp };
@@ -182,6 +193,23 @@ export default {
         return login(env, "dev:" + id);
       }
 
+      // ---- joining a room: verified with a one-minute ticket
+      const wsm = p.match(/^\/rooms\/([A-Z0-9]{6})\/ws$/);
+      if (wsm) {
+        if (req.headers.get("upgrade") !== "websocket") return err("expected websocket", 426);
+        const t = await readTicket(env, url.searchParams.get("ticket"));
+        if (!t || t.room !== wsm[1]) return err("invalid or expired ticket", 401);
+        const room = await env.DB.prepare("SELECT host FROM rooms WHERE code = ?").bind(wsm[1]).first();
+        if (!room) return err("This world is no longer open", 404);
+        const stub = env.ROOMS.get(env.ROOMS.idFromName(wsm[1]));
+        const h = new Headers();
+        h.set("upgrade", "websocket");
+        h.set("x-role", room.host === t.uid ? "host" : "client");
+        h.set("x-name", t.name);
+        h.set("x-uid", t.uid);
+        return stub.fetch(new Request("https://room.internal/ws", { headers: h }));
+      }
+
       const me = await authUser(req, env, url);
       if (!me) return err("not signed in", 401);
 
@@ -286,17 +314,16 @@ export default {
         return json({ ok: true });
       }
 
-      const m = p.match(/^\/rooms\/([A-Z0-9]{6})\/ws$/);
-      if (m) {
-        if (req.headers.get("upgrade") !== "websocket") return err("expected websocket", 426);
-        const room = await env.DB.prepare("SELECT host FROM rooms WHERE code = ?").bind(m[1]).first();
+      const tm = p.match(/^\/rooms\/([A-Z0-9]{6})\/ticket$/);
+      if (tm && req.method === "POST") {
+        const room = await env.DB.prepare("SELECT host FROM rooms WHERE code = ?").bind(tm[1]).first();
         if (!room) return err("This world is no longer open", 404);
-        const role = room.host === me.id ? "host" : "client";
-        const stub = env.ROOMS.get(env.ROOMS.idFromName(m[1]));
-        const h = new Headers(req.headers);
-        h.set("x-role", role);
-        h.set("x-name", me.name);
-        return stub.fetch(new Request(req.url, { headers: h }));
+        if (room.host !== me.id) {
+          // only friends of the host, or people the host invited, may join
+          const invited = await env.DB.prepare("SELECT 1 FROM invites WHERE to_user = ? AND from_user = ? AND room = ?").bind(me.id, room.host, tm[1]).first();
+          if (!invited && !(await areFriends(env, me.id, room.host))) return err("Only the host's friends can join this world", 403);
+        }
+        return json({ ticket: await makeTicket(env, { uid: me.id, name: me.name, room: tm[1] }) });
       }
       return err("not found", 404);
     } catch (e) {
@@ -308,9 +335,16 @@ export default {
 // One relay room per hosted world. The host is authoritative; this object only
 // forwards messages: client -> host is prefixed with the client's id (u32 LE),
 // host -> clients starts with the target id (0 = everyone).
+const MAX_CLIENTS = 8;
+const CLIENT_MAX_BYTES = 8 * 1024; // a client never needs to send more than this at once
+const HOST_MAX_BYTES = 1024 * 1024;
+const CLIENT_RATE = 80; // messages per second (burst bucket)
+const HOST_RATE = 400;
+
 export class Room {
   constructor(state, env) {
     this.state = state;
+    this.buckets = new Map();
   }
 
   sockets(role) {
@@ -320,39 +354,92 @@ export class Room {
     });
   }
 
+  // token bucket per socket: true if the message may pass
+  allow(ws, a, rate) {
+    const key = a.role + ":" + a.id;
+    const t = Date.now() / 1000;
+    let b = this.buckets.get(key);
+    if (!b) b = { tokens: rate, t };
+    b.tokens = Math.min(rate, b.tokens + (t - b.t) * rate);
+    b.t = t;
+    b.tokens -= 1;
+    this.buckets.set(key, b);
+    if (b.tokens < -rate) {
+      ws.close(4008, "Too many messages");
+      return false;
+    }
+    return b.tokens >= 0;
+  }
+
   async fetch(req) {
     const role = req.headers.get("x-role");
     const name = req.headers.get("x-name");
+    const uid = req.headers.get("x-uid");
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
+    const refuse = (msg) => {
+      this.state.acceptWebSocket(server);
+      server.serializeAttachment({ role: "dead", name, id: -1 });
+      server.send(JSON.stringify({ t: "error", msg }));
+      server.close(4004, msg);
+      return new Response(null, { status: 101, webSocket: client });
+    };
     if (role === "host") {
       for (const old of this.sockets("host")) old.close(4001, "host reconnected");
       this.state.acceptWebSocket(server);
-      server.serializeAttachment({ role, name, id: 0 });
+      server.serializeAttachment({ role, name, uid, id: 0 });
       server.send(JSON.stringify({ t: "hosting" }));
     } else {
       const hosts = this.sockets("host");
+      const banned = (await this.state.storage.get("banned")) || [];
+      if (banned.includes(uid)) return refuse("You were removed from this world");
+      if (hosts.length === 0) return refuse("The host is offline");
+      // one connection per account
+      for (const c of this.sockets("client")) if (c.deserializeAttachment().uid === uid) c.close(4002, "Joined from another place");
+      if (this.sockets("client").length >= MAX_CLIENTS) return refuse("This world is full");
       this.state.acceptWebSocket(server);
-      if (hosts.length === 0) {
-        server.serializeAttachment({ role: "dead", name, id: -1 });
-        server.send(JSON.stringify({ t: "error", msg: "The host is offline" }));
-        server.close(4004, "host offline");
-      } else {
-        const next = ((await this.state.storage.get("next")) || 0) + 1;
-        await this.state.storage.put("next", next);
-        server.serializeAttachment({ role: "client", name, id: next });
-        server.send(JSON.stringify({ t: "joined", id: next }));
-        hosts[0].send(JSON.stringify({ t: "join", id: next, name }));
-      }
+      const next = ((await this.state.storage.get("next")) || 0) + 1;
+      await this.state.storage.put("next", next);
+      server.serializeAttachment({ role: "client", name, uid, id: next });
+      server.send(JSON.stringify({ t: "joined", id: next }));
+      hosts[0].send(JSON.stringify({ t: "join", id: next, name }));
     }
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  webSocketMessage(ws, msg) {
+  async webSocketMessage(ws, msg) {
     const a = ws.deserializeAttachment();
-    if (!a || typeof msg === "string") return;
+    if (!a) return;
+    if (typeof msg === "string") {
+      // the host can remove a player from its world
+      if (a.role !== "host" || msg.length > 200) return;
+      let m;
+      try {
+        m = JSON.parse(msg);
+      } catch (e) {
+        return;
+      }
+      if (m.t === "kick") {
+        for (const c of this.sockets("client")) {
+          const ca = c.deserializeAttachment();
+          if (ca.id === m.id) {
+            if (m.ban) {
+              const banned = (await this.state.storage.get("banned")) || [];
+              banned.push(ca.uid);
+              await this.state.storage.put("banned", banned.slice(-100));
+            }
+            try {
+              c.send(JSON.stringify({ t: "error", msg: m.ban ? "You were banned from this world" : "You were kicked from this world" }));
+            } catch (e) {}
+            c.close(4003, "kicked");
+          }
+        }
+      }
+      return;
+    }
     const data = new Uint8Array(msg);
     if (a.role === "client") {
+      if (data.length > CLIENT_MAX_BYTES || !this.allow(ws, a, CLIENT_RATE)) return;
       const host = this.sockets("host")[0];
       if (!host) return;
       const out = new Uint8Array(data.length + 4);
@@ -360,7 +447,7 @@ export class Room {
       out.set(data, 4);
       host.send(out);
     } else if (a.role === "host") {
-      if (data.length < 4) return;
+      if (data.length < 4 || data.length > HOST_MAX_BYTES || !this.allow(ws, a, HOST_RATE)) return;
       const target = new DataView(data.buffer, data.byteOffset, 4).getUint32(0, true);
       const payload = data.subarray(4);
       for (const c of this.sockets("client")) {
@@ -379,6 +466,7 @@ export class Room {
   left(ws) {
     const a = ws.deserializeAttachment();
     if (!a) return;
+    this.buckets.delete(a.role + ":" + a.id);
     if (a.role === "client") {
       for (const h of this.sockets("host")) h.send(JSON.stringify({ t: "leave", id: a.id }));
     } else if (a.role === "host") {

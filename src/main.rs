@@ -5,6 +5,8 @@ mod atlas;
 mod audio;
 mod blocks;
 mod character;
+mod entities;
+mod life;
 mod http;
 mod menu;
 mod mp;
@@ -112,7 +114,13 @@ pub enum Screen {
     Inventory,
 }
 
-pub struct Stage {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum SkinKey {
+    Look(character::Look),
+    Animal(u8, u8),
+}
+
+struct Stage {
     ctx: Box<dyn RenderingBackend>,
     pipes: Pipes,
     targets: Targets,
@@ -204,7 +212,11 @@ pub struct Stage {
     pub test_built: bool,
     pub look: character::Look,
     pub look_spin: f32,
-    skins: HashMap<character::Look, (TextureId, Arc<character::Skin>)>,
+    skins: HashMap<SkinKey, (TextureId, Arc<character::Skin>)>,
+    pub ents: entities::Ents,
+    ent_clean_t: f32,
+    vill_cache: (f64, Vec<terrain::Village>),
+    smoke_t: f32,
     avatar_buf: DynBuf,
     rain: f32,
     hand_lag: Vec2,
@@ -286,7 +298,7 @@ impl Stage {
         let icon_buf = DynBuf::new(&mut *ctx, 800 * 4 * 8, 800 * 6);
         let held_buf = DynBuf::new(&mut *ctx, 2400 * 12, 3600);
         let item_buf = DynBuf::new(&mut *ctx, 128 * 120 * 12, 128 * 180);
-        let avatar_buf = DynBuf::new(&mut *ctx, 33 * 2600 * 12, 33 * 3900);
+        let avatar_buf = DynBuf::new(&mut *ctx, 120_000 * 12, 180_000);
         let (mp_tx, mp_rx) = std::sync::mpsc::channel();
 
         // --- world ---
@@ -412,6 +424,10 @@ impl Stage {
             }),
             look_spin: 0.0,
             skins: HashMap::new(),
+            ents: entities::Ents::new(),
+            ent_clean_t: 0.0,
+            vill_cache: (-100.0, Vec::new()),
+            smoke_t: 0.0,
             avatar_buf,
             rain: 0.0,
             hand_lag: Vec2::ZERO,
@@ -452,6 +468,11 @@ impl Stage {
             let z: f32 = z.parse().unwrap_or(0.0);
             let c = tgen.column(x as i32, z as i32);
             player.pos = Vec3::new(x, c.height as f32 + 1.5, z);
+        }
+        if std::env::var("AETHER_VILLAGE").is_ok() {
+            if let Some((x, y, z)) = tgen.find_village() {
+                player.pos = Vec3::new(x, y, z);
+            }
         }
         if std::env::var("AETHER_HALL").is_ok() {
             if let Some((x, y, z)) = tgen.find_hall() {
@@ -587,6 +608,7 @@ impl Stage {
         self.world = World::new(seed);
         self.workers = Workers::new(self.tgen.clone());
         self.fluids = fluids::Fluids::new();
+        self.ents.clear();
         self.items.clear();
         self.particles.clear();
         self.hotbar = HOTBAR_DEFAULT;
@@ -646,7 +668,11 @@ impl Stage {
 
     /// textured model for a look (cached, the texture is created on first use)
     fn skin_for(&mut self, look: character::Look) -> (TextureId, Arc<character::Skin>) {
-        if let Some(s) = self.skins.get(&look) {
+        self.skin_key(SkinKey::Look(look))
+    }
+
+    fn skin_key(&mut self, key: SkinKey) -> (TextureId, Arc<character::Skin>) {
+        if let Some(s) = self.skins.get(&key) {
             return s.clone();
         }
         if self.skins.len() > 48 {
@@ -654,11 +680,14 @@ impl Stage {
                 self.ctx.delete_texture(t);
             }
         }
-        let sk = character::make_skin(&look);
+        let sk = match key {
+            SkinKey::Look(look) => character::make_skin(&look),
+            SkinKey::Animal(sp, v) => character::make_animal(character::Species::from_u8(sp), v),
+        };
         let tex = self.ctx.new_texture_from_rgba8(sk.w as u16, sk.h as u16, &sk.rgba);
         self.ctx.texture_set_filter(tex, FilterMode::Nearest, MipmapFilterMode::None);
         let e = (tex, Arc::new(sk));
-        self.skins.insert(look, e.clone());
+        self.skins.insert(key, e.clone());
         e
     }
 
@@ -851,6 +880,15 @@ impl Stage {
     fn lin_color(&self, tile: u8) -> [f32; 3] {
         let c = atlas::tile_color(&self.avg, tile);
         [c[0].powf(2.2), c[1].powf(2.2), c[2].powf(2.2)]
+    }
+
+    pub fn spawn_puff(&mut self, pos: Vec3, vel: Vec3, c: [f32; 4]) {
+        let life = 0.4 + self.rand() * 0.5;
+        let size = 0.05 + self.rand() * 0.05;
+        let mut pt = Particle::new(pos, vel, life, size, c);
+        pt.gravity = 6.0;
+        pt.collide = true;
+        self.particles.push(pt);
     }
 
     pub fn spawn_break_particles(&mut self, p: [i32; 3], b: BlockId) {
@@ -1104,6 +1142,9 @@ impl Stage {
     }
 
     fn act(&mut self, place: bool) {
+        if self.ent_interact(place) {
+            return;
+        }
         let Some(hit) = self.target.take() else { return };
         self.swing = 1.0;
         if !place {
@@ -1640,6 +1681,10 @@ impl EventHandler for Stage {
 
         // flowing liquids
         self.mp_update(dt);
+        self.update_entities(dt);
+        if self.spawned && self.cfg.particles {
+            self.ambient_life(dt);
+        }
         if self.spawned && self.mp_role() != Some(mp::Role::Client) {
             let mut ev = Vec::new();
             self.fluids.tick(&mut self.world, (dt * 1000.0) as u64, &mut ev);
@@ -1910,7 +1955,7 @@ impl EventHandler for Stage {
 
         // other players (and the character preview in the editor), one texture per character
         let preview = self.screen == Screen::Character;
-        if preview || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
+        if preview || !self.ents.list.is_empty() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
             let mut v: Vec<f32> = Vec::new();
             let mut ix: Vec<u32> = Vec::new();
             let mut draws: Vec<(TextureId, i32, i32)> = Vec::new();
@@ -1922,7 +1967,7 @@ impl EventHandler for Stage {
                 let feet = eye + dh * 3.3 - rh * 1.05 - Vec3::Y * 1.12;
                 let face = (-dh.x).atan2(dh.z);
                 let ang = face + (t * 0.45).sin() * 0.7 + self.look_spin;
-                let pose = character::Pose { walk: 0.0, amount: 0.0, swing: 0.0, pitch: 0.0, time: t };
+                let pose = character::Pose { time: t, expr: character::blink_expr(t, 0), ..Default::default() };
                 let start = ix.len() as i32;
                 character::build(&sk, &pose, Mat4::from_translation(feet) * Mat4::from_rotation_y(-ang), (1.0, 0.0), &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
@@ -1942,6 +1987,9 @@ impl EventHandler for Stage {
                 let start = ix.len() as i32;
                 mp::avatar_geom(r, &sk, t, l, &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
+            }
+            if !preview {
+                self.entity_geometry(eye, &mut v, &mut ix, &mut draws);
             }
             let n = self.avatar_buf.upload(&mut *self.ctx, &v, &ix, 12);
             if n > 0 {
@@ -2192,6 +2240,10 @@ impl EventHandler for Stage {
                 uib.rect(sx - tw * 0.5 - 4.0, sy - 3.0, tw + 8.0, 7.0 * s + 6.0, [0.0, 0.0, 0.0, 0.45]);
                 uib.text(&r.name, sx - tw * 0.5, sy, s, [1.0, 1.0, 1.0, 0.95]);
             }
+        }
+        {
+            let sc = menu::ui_scale(self);
+            self.entity_labels(&mut uib, vp, w, h, sc);
         }
         menu::draw_ui(self, &mut uib, &mut icons, t);
         let uu = UiU { screen: [w, h, 0.0, 0.0] };
@@ -2556,6 +2608,7 @@ impl Stage {
             format!("RENDER DIST {}", self.cfg.render_distance),
             format!("TIME {:02}:{:02}", hours, mins),
             format!("PARTICLES {}", self.particles.len()),
+            self.entity_debug().to_uppercase(),
             format!("FLY {}", if self.player.flying { "ON" } else { "OFF" }),
             format!("WEATHER {} {:.0}% (outside {:.0}%)", if self.rain_target > 0.0 { if self.storm { "STORM" } else { "RAIN" } } else { "CLEAR" }, self.rain_local * 100.0, self.exposure * 100.0),
         ]

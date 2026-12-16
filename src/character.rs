@@ -5,6 +5,20 @@ use glam::{Mat4, Vec3};
 
 pub const LOOK_LEN: usize = 13;
 
+/// facial expressions (each has its own painted face)
+pub mod expr {
+    pub const NEUTRAL: u8 = 0;
+    pub const BLINK: u8 = 1;
+    pub const HAPPY: u8 = 2;
+    pub const TALK: u8 = 3;
+    pub const SURPRISED: u8 = 4;
+    pub const ANGRY: u8 = 5;
+    pub const SAD: u8 = 6;
+    pub const SCARED: u8 = 7;
+    pub const SLEEP: u8 = 8;
+}
+pub const NEXPR: usize = 9;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Look {
     pub skin: u8,
@@ -232,6 +246,7 @@ enum Kind {
     Leather,
     Metal,
     Plain,
+    Fur,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -250,6 +265,12 @@ enum Deco {
     Pants,
     Sole,
     Bangs,
+    /// animal eyes: on the side faces (or both on the front face when `front`)
+    AnimalEye { u: f32, v: f32, size: u8, front: bool },
+    /// lighter underside (belly) colour
+    Belly(u32),
+    /// fur seen from the front of a snout: dark nose / nostrils
+    Nose(u32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -272,6 +293,8 @@ pub struct Part {
     mn: [f32; 3],
     mx: [f32; 3],
     uv: [[f32; 4]; 6],
+    /// faces whose texture depends on the expression: (face, uv per expression)
+    expr: Vec<(usize, [[f32; 4]; NEXPR])>,
 }
 
 pub struct Skin {
@@ -294,6 +317,7 @@ struct Builder<'a> {
     row: usize,
     parts: Vec<Part>,
     seed: u32,
+    expr: u8,
 }
 
 /// face order: 0 +X, 1 -X, 2 +Y (top), 3 -Y (bottom), 4 +Z (back), 5 -Z (front)
@@ -321,22 +345,38 @@ impl Builder<'_> {
 
     fn part(&mut self, bone: Bone, local: Mat4, mn: [f32; 3], mx: [f32; 3], kind: Kind, col: Rgb, deco: Deco) {
         let mut uv = [[0.0; 4]; 6];
+        let mut exprs = Vec::new();
         self.seed = self.seed.wrapping_add(97);
         for f in 0..6 {
             let (fw, fh) = face_dims(mn, mx, f);
             let w = ((fw * D).round() as usize).max(1);
             let h = ((fh * D).round() as usize).max(1);
-            let (x0, y0) = self.alloc(w, h);
-            for y in 0..h {
-                for x in 0..w {
-                    let c = self.paint(kind, col, deco, f, x, y, w, h);
-                    self.img[(y0 + y) * TW + x0 + x] = c;
+            let varies = match deco {
+                Deco::Face => f == 5,
+                Deco::AnimalEye { front, .. } => if front { f == 5 } else { f == 0 || f == 1 },
+                _ => false,
+            };
+            let n = if varies { NEXPR } else { 1 };
+            let mut rects = [[0.0f32; 4]; NEXPR];
+            for e in 0..n {
+                self.expr = e as u8;
+                let (x0, y0) = self.alloc(w, h);
+                for y in 0..h {
+                    for x in 0..w {
+                        let c = self.paint(kind, col, deco, f, x, y, w, h);
+                        self.img[(y0 + y) * TW + x0 + x] = c;
+                    }
                 }
+                let eps = 0.02;
+                rects[e] = [(x0 as f32 + eps) / TW as f32, (y0 as f32 + eps) / TH as f32, ((x0 + w) as f32 - eps) / TW as f32, ((y0 + h) as f32 - eps) / TH as f32];
             }
-            let e = 0.02;
-            uv[f] = [(x0 as f32 + e) / TW as f32, (y0 as f32 + e) / TH as f32, ((x0 + w) as f32 - e) / TW as f32, ((y0 + h) as f32 - e) / TH as f32];
+            self.expr = 0;
+            uv[f] = rects[0];
+            if varies {
+                exprs.push((f, rects));
+            }
         }
-        self.parts.push(Part { bone, local, mn, mx, uv });
+        self.parts.push(Part { bone, local, mn, mx, uv, expr: exprs });
     }
 
     fn bx(&mut self, bone: Bone, mn: [f32; 3], mx: [f32; 3], kind: Kind, col: Rgb, deco: Deco) {
@@ -388,6 +428,12 @@ impl Builder<'_> {
                 }
             }
             Kind::Plain => v += (n - 0.5) * 0.02,
+            Kind::Fur => {
+                v *= 0.93 + 0.1 * hash(xi, yi / 2, s);
+                if (x + y * 2 + (s as usize % 5)) % 7 == 0 {
+                    v *= 0.9;
+                }
+            }
         }
         if edge && kind != Kind::Metal {
             v *= if kind == Kind::Flesh { 0.93 } else { 0.86 };
@@ -396,73 +442,12 @@ impl Builder<'_> {
 
         let look = self.look;
         let skin = rgb(SKINS[look.skin as usize].1);
-        let hair = rgb(HAIR_COLORS[look.hair_col as usize].1);
         let dark = |c: Rgb, k: f32| shade(c, k);
         let cx = w as f32 * 0.5;
         let front = f == 5;
         match deco {
             Deco::Face if front => {
-                // 20 x 20 texels; eyes, brows, nose, mouth, blush, facial hair
-                let eye = rgb(EYE_COLORS[look.eyes as usize].1);
-                for (ex, inner_right) in [(4usize, true), (11usize, false)] {
-                    // eye box: 5 wide, rows 9..13; the iris sits towards the nose
-                    if (9..=13).contains(&y) && x >= ex && x < ex + 5 {
-                        let lx = x - ex;
-                        let iris = (1..=3).contains(&lx);
-                        c = [0.96, 0.95, 0.93];
-                        if iris {
-                            let k = [0.62, 0.85, 1.0, 1.12, 1.25][y - 9];
-                            c = shade(eye, k);
-                            let pupil_x = ex + 2;
-                            if x == pupil_x && (10..=11).contains(&y) {
-                                c = [0.06, 0.05, 0.08];
-                            }
-                            let hi_x = if inner_right { ex + 1 } else { ex + 3 };
-                            if x == hi_x && y == 10 {
-                                c = [1.0, 1.0, 1.0];
-                            }
-                        }
-                        if y == 13 && !iris {
-                            c = mix(c, skin, 0.4);
-                        }
-                    }
-                    // upper lash line with a small wing on the outside
-                    let wing_x = if inner_right { ex as i32 - 1 } else { ex as i32 + 5 };
-                    if (y == 8 && x >= ex && x < ex + 5) || (y == 9 && xi == wing_x) {
-                        c = mix(hair, [0.08, 0.06, 0.07], 0.75);
-                    }
-                    // brows: thick, a little lower towards the nose
-                    let bx0 = if inner_right { ex as i32 - 1 } else { ex as i32 };
-                    if xi >= bx0 && xi < bx0 + 6 {
-                        let k = xi - bx0;
-                        let low = if inner_right { k >= 3 } else { k <= 2 };
-                        let by = if low { 6 } else { 5 };
-                        if yi == by || yi == by - 1 {
-                            c = dark(hair, 0.75);
-                        }
-                    }
-                }
-                // nose: soft shadow + highlight
-                if (x == 9 || x == 10) && y == 15 {
-                    c = mix(skin, [0.55, 0.32, 0.25], 0.35);
-                }
-                if x == 9 && y == 14 {
-                    c = shade(skin, 1.12);
-                }
-                // mouth
-                if y == 17 && (8..=11).contains(&x) {
-                    c = mix(skin, [0.5, 0.18, 0.16], if x == 8 || x == 11 { 0.35 } else { 0.6 });
-                }
-                // blush
-                if (15..=16).contains(&y) && ((3..=5).contains(&x) || (14..=16).contains(&x)) {
-                    c = mix(c, [1.0, 0.55, 0.55], 0.12);
-                }
-                match look.facial {
-                    1 if y >= 15 && (x + y) % 2 == 0 && !(y == 17 && (8..=11).contains(&x)) => c = mix(c, dark(hair, 0.7), 0.45),
-                    2 if y == 16 && (6..=13).contains(&x) => c = dark(hair, 0.9),
-                    3 if y >= 15 && !(y == 17 && (8..=11).contains(&x)) => c = dark(hair, 0.85 + n * 0.15),
-                    _ => {}
-                }
+                c = self.paint_face(c, x, y, n);
             }
             Deco::Tunic if front => {
                 // V collar showing skin, laced with a cord
@@ -574,6 +559,244 @@ impl Builder<'_> {
                     c = dark(c, 0.8);
                 }
             }
+            Deco::Belly(bc) => {
+                let bcol = rgb(bc);
+                if f == 3 {
+                    c = shade(bcol, 0.85 + n * 0.1);
+                } else if f != 2 && t > 0.62 {
+                    c = shade(mix(col, bcol, ((t - 0.62) * 4.0).min(1.0)), v);
+                }
+            }
+            Deco::Nose(nc) if front => {
+                let d = (x as f32 + 0.5 - cx).abs();
+                if y < (h / 3).max(1) && d < (w as f32 * 0.22).max(1.0) {
+                    c = shade(rgb(nc), 0.9 + n * 0.1);
+                }
+                if y + 2 == h && d < 0.6 {
+                    c = mix(c, rgb(nc), 0.5);
+                }
+            }
+            Deco::AnimalEye { u, v: ev, size, front: fr } => {
+                let sz = size as i32;
+                let ey = (ev * h as f32) as i32;
+                let centres: Vec<i32> = if fr {
+                    if f == 5 {
+                        let g = (u * w as f32) as i32;
+                        vec![w as i32 / 2 - g - sz, w as i32 / 2 + g]
+                    } else {
+                        vec![]
+                    }
+                } else if f == 0 {
+                    vec![w as i32 - 1 - (u * w as f32) as i32 - (sz - 1)]
+                } else if f == 1 {
+                    vec![(u * w as f32) as i32]
+                } else {
+                    vec![]
+                };
+                for ex in centres {
+                    c = self.paint_animal_eye(c, xi, yi, ex, ey, sz, f, fr);
+                }
+            }
+            _ => {}
+        }
+        c
+    }
+
+    /// one animal eye (top-left texel at ex, ey, size sz) for the current expression
+    #[allow(clippy::too_many_arguments)]
+    fn paint_animal_eye(&self, c: Rgb, x: i32, y: i32, ex: i32, ey: i32, sz: i32, f: usize, front: bool) -> Rgb {
+        let e = self.expr;
+        let black = [0.07, 0.05, 0.05];
+        let inside = x >= ex && x < ex + sz && y >= ey && y < ey + sz;
+        let closed = e == expr::BLINK || e == expr::SLEEP;
+        if closed {
+            if y == ey + sz - 1 && x >= ex && x < ex + sz {
+                return mix(c, black, 0.8);
+            }
+            return c;
+        }
+        let wide = e == expr::SCARED || e == expr::SURPRISED;
+        if wide && !inside && x >= ex - 1 && x <= ex + sz && y >= ey - 1 && y <= ey + sz {
+            return [0.95, 0.93, 0.9];
+        }
+        if e == expr::ANGRY && y == ey - 1 && x >= ex - 1 && x <= ex + sz {
+            return mix(c, black, 0.7);
+        }
+        if inside {
+            // highlight towards the front-top
+            let hx = if front { ex } else if f == 0 { ex + sz - 1 } else { ex };
+            if sz > 1 && x == hx && y == ey && !wide {
+                return [0.95, 0.95, 0.95];
+            }
+            return black;
+        }
+        c
+    }
+
+    /// human face, 20 x 20 texels, for the current expression
+    fn paint_face(&self, base: Rgb, x: usize, y: usize, n: f32) -> Rgb {
+        let look = self.look;
+        let e = self.expr;
+        let skin = rgb(SKINS[look.skin as usize].1);
+        let hair = rgb(HAIR_COLORS[look.hair_col as usize].1);
+        let eye = rgb(EYE_COLORS[look.eyes as usize].1);
+        let lash = mix(hair, [0.08, 0.06, 0.07], 0.75);
+        let mut c = base;
+        let (xi, yi) = (x as i32, y as i32);
+        // per-expression parameters
+        let closed = e == expr::BLINK || e == expr::SLEEP;
+        let wide = e == expr::SURPRISED || e == expr::SCARED;
+        let lid = e == expr::ANGRY; // heavy upper lid
+        let squint = e == expr::HAPPY; // cheeks push the lower lid up
+        let (brow_in, brow_out) = match e {
+            expr::SURPRISED => (3, 3),
+            expr::SCARED => (3, 5),
+            expr::ANGRY => (7, 4),
+            expr::SAD => (3, 6),
+            expr::HAPPY => (5, 4),
+            expr::SLEEP => (6, 6),
+            _ => (6, 5),
+        };
+        let pupil_dy = match e {
+            expr::SAD => 1,
+            _ => 0,
+        };
+        for (ex, inner_right) in [(4usize, true), (11usize, false)] {
+            let (top, bot) = if wide { (8usize, 14usize) } else { (9usize, 13usize) };
+            if !closed && y >= top && y <= bot && x >= ex && x < ex + 5 {
+                let lx = x - ex;
+                let ly = y - top;
+                let iris = (1..=3).contains(&lx) && ly >= if wide { 1 } else { 0 } && y + if wide { 1 } else { 0 } <= bot;
+                c = [0.96, 0.95, 0.93];
+                if iris {
+                    let k = [0.62, 0.85, 1.0, 1.12, 1.25, 1.3, 1.3][ly.min(6)];
+                    c = shade(eye, k);
+                    let pupil_x = ex + 2;
+                    let py = 10 + pupil_dy + if wide { 1 } else { 0 };
+                    let small = e == expr::SCARED;
+                    if x == pupil_x && (y as i32 == py as i32 || (!small && y as i32 == py as i32 + 1)) {
+                        c = [0.06, 0.05, 0.08];
+                    }
+                    let hi_x = if inner_right { ex + 1 } else { ex + 3 };
+                    if x == hi_x && y == top + if wide { 2 } else { 1 } {
+                        c = [1.0, 1.0, 1.0];
+                    }
+                }
+                if y == bot && !iris {
+                    c = mix(c, skin, 0.4);
+                }
+                if lid && y <= 10 {
+                    c = shade(skin, 0.82);
+                }
+                if squint && y == bot {
+                    c = shade(skin, 1.02);
+                }
+            }
+            // lash line
+            let lash_y = if lid { 11 } else if wide { 7 } else { 8 };
+            let wing_x = if inner_right { ex as i32 - 1 } else { ex as i32 + 5 };
+            if !closed && ((y == lash_y && x >= ex && x < ex + 5) || (y == lash_y + 1 && xi == wing_x)) {
+                c = lash;
+            }
+            if closed {
+                // closed eye: a soft curve (sleep curves down, blink is straight)
+                let mid = (2..=2).contains(&(x as i32 - ex as i32));
+                let row = if e == expr::SLEEP && !mid { 10 } else { 11 };
+                if x >= ex && x < ex + 5 && y == row {
+                    c = lash;
+                }
+                if e == expr::SLEEP && x >= ex + 1 && x < ex + 4 && y == 11 {
+                    c = lash;
+                }
+            }
+            // brows: thick, sloped by the expression
+            let bx0 = if inner_right { ex as i32 - 1 } else { ex as i32 };
+            if xi >= bx0 && xi < bx0 + 6 {
+                let k = (xi - bx0) as f32 / 5.0;
+                let tin = if inner_right { k } else { 1.0 - k }; // 1 at the inner end
+                let by = (brow_out as f32 + (brow_in - brow_out) as f32 * tin).round() as i32;
+                if yi == by || yi == by - 1 {
+                    c = shade(hair, 0.75);
+                }
+            }
+        }
+        // nose
+        if (x == 9 || x == 10) && y == 15 {
+            c = mix(skin, [0.55, 0.32, 0.25], 0.35);
+        }
+        if x == 9 && y == 14 {
+            c = shade(skin, 1.12);
+        }
+        // mouth
+        let lip = [0.5, 0.18, 0.16];
+        let dark = [0.32, 0.08, 0.1];
+        match e {
+            expr::HAPPY => {
+                if (y == 17 && (9..=10).contains(&x)) || (y == 16 && (x == 8 || x == 11)) {
+                    c = mix(skin, lip, 0.7);
+                }
+                if y == 16 && (x == 7 || x == 12) {
+                    c = mix(skin, lip, 0.3);
+                }
+            }
+            expr::TALK => {
+                if (16..=18).contains(&y) && (8..=11).contains(&x) {
+                    c = dark;
+                    if y == 18 && (9..=10).contains(&x) {
+                        c = [0.85, 0.42, 0.45];
+                    }
+                    if y == 16 && (9..=10).contains(&x) {
+                        c = [0.95, 0.93, 0.9];
+                    }
+                }
+            }
+            expr::SURPRISED => {
+                if (16..=18).contains(&y) && (9..=10).contains(&x) {
+                    c = dark;
+                }
+                if y == 17 && (x == 8 || x == 11) {
+                    c = mix(skin, lip, 0.6);
+                }
+            }
+            expr::ANGRY | expr::SAD => {
+                if (y == 16 && (9..=10).contains(&x)) || (y == 17 && (x == 8 || x == 11)) {
+                    c = mix(skin, lip, 0.7);
+                }
+            }
+            expr::SCARED => {
+                if (y == 17 && (x == 8 || x == 10)) || (y == 16 && (x == 9 || x == 11)) {
+                    c = mix(skin, dark, 0.7);
+                }
+            }
+            expr::SLEEP => {
+                if y == 17 && (9..=10).contains(&x) {
+                    c = mix(skin, lip, 0.45);
+                }
+            }
+            _ => {
+                if y == 17 && (8..=11).contains(&x) {
+                    c = mix(skin, lip, if x == 8 || x == 11 { 0.35 } else { 0.6 });
+                }
+            }
+        }
+        // blush (stronger when happy, none when scared)
+        let blush = match e {
+            expr::HAPPY => 0.25,
+            expr::SCARED | expr::ANGRY => 0.0,
+            expr::SLEEP => 0.16,
+            _ => 0.12,
+        };
+        if (15..=16).contains(&y) && ((3..=5).contains(&x) || (14..=16).contains(&x)) {
+            c = mix(c, [1.0, 0.55, 0.55], blush);
+        }
+        if e == expr::ANGRY && (y == 15) && ((3..=5).contains(&x) || (14..=16).contains(&x)) {
+            c = mix(c, [0.9, 0.3, 0.3], 0.18);
+        }
+        let mouth_rows = |y: usize, x: usize| (16..=18).contains(&y) && (7..=12).contains(&x);
+        match look.facial {
+            1 if y >= 15 && (x + y) % 2 == 0 && !mouth_rows(y, x) => c = mix(c, shade(hair, 0.7), 0.45),
+            2 if y == 15 && (6..=13).contains(&x) => c = shade(hair, 0.9),
+            3 if y >= 15 && !mouth_rows(y, x) => c = shade(hair, 0.85 + n * 0.15),
             _ => {}
         }
         c
@@ -582,7 +805,7 @@ impl Builder<'_> {
 
 /// builds the textured model for a look (done once per look, then posed every frame)
 pub fn make_skin(look: &Look) -> Skin {
-    let mut b = Builder { look, img: vec![[0.0, 0.0, 0.0]; TW * TH], x: 0, y: 0, row: 0, parts: Vec::new(), seed: 7 };
+    let mut b = Builder { look, img: vec![[0.0, 0.0, 0.0]; TW * TH], x: 0, y: 0, row: 0, parts: Vec::new(), seed: 7, expr: 0 };
     let skin = rgb(SKINS[look.skin as usize].1);
     let hair = rgb(HAIR_COLORS[look.hair_col as usize].1);
     let top = rgb(CLOTH[look.top_col as usize].1);
@@ -785,6 +1008,22 @@ pub fn make_skin(look: &Look) -> Skin {
     Skin { w: TW, h: TH, rgba, parts: b.parts, used }
 }
 
+/// natural blinking on top of an expression: closes the eyes for ~0.12 s every few seconds
+pub fn blink_expr(t: f32, e: u8) -> u8 {
+    if e == expr::SLEEP || e == expr::BLINK {
+        return e;
+    }
+    let period = 3.7;
+    let k = (t / period).floor();
+    let off = hash(k as i32, 0, 77) * 1.8;
+    let ph = t - k * period;
+    if ph > off && ph < off + 0.13 {
+        expr::BLINK
+    } else {
+        e
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Pose {
     pub walk: f32,   // walk cycle phase
@@ -792,6 +1031,12 @@ pub struct Pose {
     pub swing: f32,  // right arm punch 0..1
     pub pitch: f32,  // head pitch (radians, + = looking up)
     pub time: f32,   // idle breathing
+    pub expr: u8,
+    pub head_yaw: f32, // head turn relative to the body (radians)
+    pub graze: f32,    // 0..1 head lowered to the ground
+    pub lie: f32,      // 0..1 lying down (animals)
+    pub alert: f32,    // 0..1 tail up / ears up
+    pub wave: f32,     // 0..1 waving hand
 }
 
 fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
@@ -807,16 +1052,21 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
             rot -= s * 1.5;
             out -= s * 0.25;
         }
+        if side > 0.0 && pose.wave > 0.0 {
+            rot = -2.6 * pose.wave;
+            out += (pose.time * 9.0).sin() * 0.35 * pose.wave;
+        }
+        rot -= pose.graze * 0.7;
         body * Mat4::from_translation(Vec3::new(side * 5.6, 18.6, 0.0)) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot)
     };
-    let head = body * Mat4::from_translation(Vec3::new(0.0, 20.2, 0.0)) * Mat4::from_rotation_x(pose.pitch.clamp(-1.2, 1.2) * 0.85);
+    let head = body * Mat4::from_translation(Vec3::new(0.0, 20.2, 0.0)) * Mat4::from_rotation_y(pose.head_yaw.clamp(-1.2, 1.2)) * Mat4::from_rotation_x(pose.pitch.clamp(-1.2, 1.2) * 0.85 - pose.graze * 0.6);
     let cape = body * Mat4::from_translation(Vec3::new(0.0, 19.4, 2.4)) * Mat4::from_rotation_x(0.08 + pose.amount * 0.35);
     let tail = head * Mat4::from_translation(Vec3::new(0.0, 6.6, 5.6)) * Mat4::from_rotation_x(0.35 + pose.amount * 0.3);
     // Body, LegL, LegR, ArmL, ArmR, Head, Cape, Tail, FpExt
     [body, leg(-1.0), leg(1.0), arm(-1.0), arm(1.0), head, cape, tail, Mat4::ZERO]
 }
 
-fn emit_part(p: &Part, m: &Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+fn emit_part(p: &Part, m: &Mat4, light: (f32, f32), ex: u8, v: &mut Vec<f32>, ix: &mut Vec<u32>) {
     let m = *m * p.local;
     let (a, b) = (p.mn, p.mx);
     let q = |x: f32, y: f32, z: f32| m.transform_point3(Vec3::new(x, y, z));
@@ -841,11 +1091,16 @@ fn emit_part(p: &Part, m: &Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut V
         } else {
             5.0
         };
-        let uv = p.uv[fi];
+        let mut uv = p.uv[fi];
+        if ex != 0 {
+            if let Some((_, r)) = p.expr.iter().find(|(f, _)| *f == fi) {
+                uv = r[(ex as usize).min(NEXPR - 1)];
+            }
+        }
         let uvs = [(uv[0], uv[3]), (uv[2], uv[3]), (uv[2], uv[1]), (uv[0], uv[1])];
         let base = (v.len() / 12) as u32;
         for k in 0..4 {
-            v.extend_from_slice(&[c[k].x, c[k].y, c[k].z, uvs[k].0, uvs[k].1, light.0, 1.0, 0.0, face, bl, bl * 0.8, bl * 0.6]);
+            v.extend_from_slice(&[c[k].x, c[k].y, c[k].z, uvs[k].0, uvs[k].1, light.0, 1.0, 64.0, face, bl, bl * 0.8, bl * 0.6]);
         }
         ix.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
@@ -872,7 +1127,7 @@ pub fn build(skin: &Skin, pose: &Pose, base: Mat4, light: (f32, f32), v: &mut Ve
         if p.bone == Bone::FpExt {
             continue;
         }
-        emit_part(p, &mats[bone_index(p.bone)], light, v, ix);
+        emit_part(p, &mats[bone_index(p.bone)], light, pose.expr, v, ix);
     }
 }
 
@@ -881,7 +1136,7 @@ pub fn fp_arm(skin: &Skin, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32
     let m = Mat4::from_scale(Vec3::splat(1.0 / 16.0)) * Mat4::from_translation(Vec3::new(0.0, -7.6, 0.0)) * Mat4::from_rotation_z(std::f32::consts::PI);
     for p in &skin.parts {
         if p.bone == Bone::ArmR || p.bone == Bone::FpExt {
-            emit_part(p, &m, light, v, ix);
+            emit_part(p, &m, light, 0, v, ix);
         }
     }
 }
@@ -896,5 +1151,233 @@ mod tests {
             assert!(!s.parts.is_empty());
             assert!(s.used <= super::TH, "texture overflow {}", s.used);
         }
+    }
+}
+
+// ======================================================================= animals
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Species {
+    Deer,
+    Rabbit,
+    Boar,
+    Fox,
+    Hen,
+}
+
+impl Species {
+    pub fn from_u8(v: u8) -> Species {
+        match v {
+            0 => Species::Deer,
+            1 => Species::Rabbit,
+            2 => Species::Boar,
+            3 => Species::Fox,
+            _ => Species::Hen,
+        }
+    }
+    pub fn to_u8(self) -> u8 {
+        self as u8
+    }
+}
+
+struct Rig {
+    back: [f32; 3],
+    front: [f32; 3],
+    head: [f32; 3],
+    tail: [f32; 3],
+    leg: f32,
+}
+
+fn rig(sp: Species) -> Rig {
+    match sp {
+        Species::Deer => Rig { back: [2.0, 10.0, 5.2], front: [2.0, 10.0, -5.2], head: [0.0, 15.0, -6.0], tail: [0.0, 15.0, 7.0], leg: 10.0 },
+        Species::Rabbit => Rig { back: [1.4, 3.0, 2.6], front: [1.1, 3.0, -1.8], head: [0.0, 4.5, -2.5], tail: [0.0, 4.2, 3.5], leg: 3.0 },
+        Species::Boar => Rig { back: [2.3, 5.0, 4.2], front: [2.3, 5.0, -4.2], head: [0.0, 8.5, -6.0], tail: [0.0, 10.0, 6.0], leg: 5.0 },
+        Species::Fox => Rig { back: [1.3, 4.5, 3.6], front: [1.3, 4.5, -3.6], head: [0.0, 7.5, -5.0], tail: [0.0, 7.0, 5.0], leg: 4.5 },
+        Species::Hen => Rig { back: [0.9, 2.5, 0.5], front: [2.0, 6.0, 0.0], head: [0.0, 6.0, -2.0], tail: [0.0, 5.5, 3.0], leg: 2.5 },
+    }
+}
+
+/// textured model of an animal (variant picks colours / antlers)
+pub fn make_animal(sp: Species, variant: u8) -> Skin {
+    let dl = Look::default_look();
+    let mut b = Builder { look: &dl, img: vec![[0.0, 0.0, 0.0]; TW * TH], x: 0, y: 0, row: 0, parts: Vec::new(), seed: 11 + variant as u32 * 31, expr: 0 };
+    use Bone::*;
+    use Deco as Dc;
+    use Kind::*;
+    let id = Mat4::IDENTITY;
+    let eye = |u: f32, v: f32, size: u8| Dc::AnimalEye { u, v, size, front: false };
+    match sp {
+        Species::Deer => {
+            let fur = rgb([0x9a6a3e, 0x8a5c34, 0xb07a48][variant as usize % 3]);
+            let belly = 0xe8d8bc;
+            b.bx(Body, [-3.0, 10.0, -7.0], [3.0, 16.0, 7.0], Fur, fur, Dc::Belly(belly));
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.9, -9.2, -0.9], [0.9, 0.6, 0.9], Fur, fur, Dc::None);
+                b.bx(bone, [-1.0, -10.0, -1.0], [1.0, -9.0, 1.0], Plain, rgb(0x2e2420), Dc::None);
+            }
+            // neck + head
+            let neck = Mat4::from_rotation_x(-0.35);
+            b.part(Head, neck, [-1.5, -1.0, -2.2], [1.5, 7.0, 1.0], Fur, fur, Dc::Belly(belly));
+            let hm = Mat4::from_translation(Vec3::new(0.0, 7.0, -3.4));
+            b.part(Head, hm, [-2.0, -1.0, -4.5], [2.0, 3.2, 0.5], Fur, fur, eye(0.32, 0.28, 2));
+            b.part(Head, hm, [-1.3, -0.9, -7.0], [1.3, 1.6, -4.4], Fur, shade(fur, 1.15), Dc::Nose(0x2a2020));
+            for side in [-1.0f32, 1.0] {
+                let em = hm * Mat4::from_translation(Vec3::new(side * 1.8, 2.6, -0.6)) * Mat4::from_rotation_z(side * 0.45);
+                let (a, c) = if side < 0.0 { ([-3.0, -0.5, -0.4], [0.0, 0.7, 0.7]) } else { ([0.0, -0.5, -0.4], [3.0, 0.7, 0.7]) };
+                b.part(Head, em, a, c, Fur, fur, Dc::None);
+            }
+            if variant == 1 {
+                // stag antlers
+                let ant = rgb(0xd8c8a8);
+                for side in [-1.0f32, 1.0] {
+                    let am = hm * Mat4::from_translation(Vec3::new(side * 1.1, 3.0, -1.2)) * Mat4::from_rotation_z(side * -0.3);
+                    b.part(Head, am, [-0.35, 0.0, -0.35], [0.35, 5.0, 0.35], Plain, ant, Dc::None);
+                    let br = am * Mat4::from_translation(Vec3::new(0.0, 2.2, 0.0)) * Mat4::from_rotation_x(-0.9);
+                    b.part(Head, br, [-0.3, 0.0, -0.3], [0.3, 2.4, 0.3], Plain, ant, Dc::None);
+                    let br2 = am * Mat4::from_translation(Vec3::new(0.0, 4.2, 0.0)) * Mat4::from_rotation_z(side * -0.8);
+                    b.part(Head, br2, [-0.3, 0.0, -0.3], [0.3, 2.0, 0.3], Plain, ant, Dc::None);
+                }
+            }
+            b.bx(Tail, [-1.0, -2.6, -0.2], [1.0, 0.4, 1.2], Fur, rgb(0xf0ece4), Dc::None);
+        }
+        Species::Rabbit => {
+            let fur = rgb([0x8a6a4c, 0x8a8a8c, 0xf2f0ec, 0xc9a878][variant as usize % 4]);
+            b.bx(Body, [-2.0, 1.4, -2.4], [2.0, 5.4, 3.4], Fur, fur, Dc::Belly(0xf0e8dc));
+            b.bx(Head, [-1.9, -0.2, -3.4], [1.9, 3.2, 0.3], Fur, fur, eye(0.28, 0.25, 2));
+            b.bx(Head, [-1.0, 0.0, -4.0], [1.0, 1.4, -3.3], Fur, rgb(0xf2ece4), Dc::Nose(0xd88a8a));
+            for side in [-1.0f32, 1.0] {
+                let em = Mat4::from_translation(Vec3::new(side * 0.9, 2.9, -0.9)) * Mat4::from_rotation_x(0.3) * Mat4::from_rotation_z(side * -0.12);
+                b.part(Head, em, [-0.6, 0.0, -0.4], [0.6, 5.2, 0.4], Fur, fur, Dc::None);
+                b.part(Head, em, [-0.35, 0.6, -0.45], [0.35, 4.6, -0.38], Plain, rgb(0xe8a8a8), Dc::None);
+            }
+            for bone in [LegL, LegR] {
+                b.bx(bone, [-0.8, -3.0, -2.6], [0.8, 0.2, 0.6], Fur, fur, Dc::None);
+            }
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.5, -3.0, -0.5], [0.5, 0.2, 0.5], Fur, fur, Dc::None);
+            }
+            b.bx(Tail, [-0.9, -0.9, -0.2], [0.9, 0.9, 1.3], Fur, rgb(0xfaf8f4), Dc::None);
+        }
+        Species::Boar => {
+            let fur = rgb(0x5a3e2c);
+            b.bx(Body, [-3.5, 5.0, -6.0], [3.5, 11.5, 6.0], Fur, fur, Dc::Belly(0x7a5a44));
+            b.bx(Body, [-1.0, 11.2, -5.5], [1.0, 12.8, 3.0], Hair, rgb(0x2e2018), Dc::Bangs);
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-1.1, -5.0, -1.1], [1.1, 0.6, 1.1], Fur, shade(fur, 0.85), Dc::None);
+            }
+            b.bx(Head, [-2.8, -3.2, -5.0], [2.8, 2.6, 0.5], Fur, fur, eye(0.3, 0.3, 2));
+            b.bx(Head, [-1.7, -3.0, -7.2], [1.7, 0.0, -5.0], Fur, rgb(0xa8786a), Dc::Nose(0x5a3a34));
+            for side in [-1.0f32, 1.0] {
+                let x = side * 1.5;
+                b.bx(Head, [x - 0.3, -1.6, -6.6], [x + 0.3, 0.6, -6.0], Plain, rgb(0xf0e8d8), Dc::None);
+                let em = Mat4::from_translation(Vec3::new(side * 2.0, 2.4, -1.0)) * Mat4::from_rotation_z(side * -0.4);
+                b.part(Head, em, [-0.7, 0.0, -0.4], [0.7, 1.8, 0.6], Fur, fur, Dc::None);
+            }
+            b.bx(Tail, [-0.3, -3.0, 0.0], [0.3, 0.0, 0.5], Fur, fur, Dc::None);
+        }
+        Species::Fox => {
+            let (fur, white) = if variant == 1 { (rgb(0xeeeef0), rgb(0xffffff)) } else { (rgb(0xd8692c), rgb(0xf4ece0)) };
+            let dark = if variant == 1 { rgb(0x9aa0a8) } else { rgb(0x2a1e1a) };
+            b.bx(Body, [-2.0, 4.5, -5.0], [2.0, 8.5, 5.0], Fur, fur, Dc::Belly(0xf4ece0));
+            b.bx(Body, [-1.7, 4.4, -5.3], [1.7, 7.6, -3.2], Fur, white, Dc::None);
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.7, -4.5, -0.7], [0.7, 0.6, 0.7], Fur, dark, Dc::None);
+            }
+            b.bx(Head, [-2.3, -1.5, -3.8], [2.3, 2.5, 0.3], Fur, fur, Dc::AnimalEye { u: 0.12, v: 0.3, size: 2, front: true });
+            b.bx(Head, [-2.4, -1.6, -3.0], [2.4, -0.2, 0.2], Fur, white, Dc::None);
+            b.bx(Head, [-1.0, -1.4, -6.0], [1.0, 0.4, -3.8], Fur, white, Dc::Nose(0x1a1414));
+            for side in [-1.0f32, 1.0] {
+                let em = Mat4::from_translation(Vec3::new(side * 1.4, 2.4, -1.4));
+                b.part(Head, em, [-0.8, 0.0, -0.4], [0.8, 2.2, 0.5], Fur, fur, Dc::None);
+                b.part(Head, em, [-0.8, 2.0, -0.45], [0.8, 2.8, 0.55], Fur, dark, Dc::None);
+            }
+            b.bx(Tail, [-1.5, -1.5, 0.0], [1.5, 1.5, 6.5], Fur, fur, Dc::None);
+            b.bx(Tail, [-1.5, -1.5, 6.5], [1.5, 1.5, 8.6], Fur, white, Dc::None);
+        }
+        Species::Hen => {
+            let feather = rgb(if variant == 1 { 0xa8683a } else { 0xf2eee4 });
+            b.bx(Body, [-2.0, 2.5, -2.5], [2.0, 6.5, 3.0], Fur, feather, Dc::None);
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.45, -3.0, -2.0], [0.45, 0.2, 2.6], Fur, shade(feather, 0.92), Dc::Bangs);
+            }
+            for bone in [LegL, LegR] {
+                b.bx(bone, [-0.3, -2.5, -0.3], [0.3, 0.2, 0.3], Plain, rgb(0xe8b030), Dc::None);
+                b.bx(bone, [-0.6, -2.5, -1.1], [0.6, -2.2, 0.4], Plain, rgb(0xe8b030), Dc::None);
+            }
+            b.bx(Head, [-1.2, 0.0, -1.7], [1.2, 3.0, 0.8], Fur, feather, eye(0.3, 0.3, 1));
+            b.bx(Head, [-0.35, 3.0, -1.4], [0.35, 4.3, 0.5], Plain, rgb(0xd8302a), Dc::None);
+            b.bx(Head, [-0.5, 1.3, -2.6], [0.5, 2.1, -1.7], Plain, rgb(0xf0b030), Dc::None);
+            b.bx(Head, [-0.4, 0.3, -2.0], [0.4, 1.3, -1.6], Plain, rgb(0xd8302a), Dc::None);
+            let tm = Mat4::from_rotation_x(-0.5);
+            b.part(Tail, tm, [-1.3, 0.0, -0.5], [1.3, 3.5, 1.0], Fur, shade(feather, 0.9), Dc::Bangs);
+        }
+    }
+    let _ = id;
+    let mut rgba = vec![0u8; TW * TH * 4];
+    for (i, c) in b.img.iter().enumerate() {
+        let lin = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+        rgba[i * 4] = lin(c[0]);
+        rgba[i * 4 + 1] = lin(c[1]);
+        rgba[i * 4 + 2] = lin(c[2]);
+        rgba[i * 4 + 3] = 255;
+    }
+    let used = b.y + b.row;
+    Skin { w: TW, h: TH, rgba, parts: b.parts, used }
+}
+
+fn animal_mats(sp: Species, pose: &Pose, root: Mat4) -> [Mat4; 9] {
+    let r = rig(sp);
+    let t = pose.time;
+    let amt = pose.amount;
+    let lie = pose.lie;
+    let mut body = root * Mat4::from_translation(Vec3::new(0.0, -lie * r.leg * 0.75, 0.0));
+    let stride = pose.walk.sin() * amt;
+    if sp == Species::Rabbit {
+        // hopping: the whole body arcs
+        let hop = pose.walk.sin().abs() * amt;
+        body = body * Mat4::from_translation(Vec3::new(0.0, hop * 3.0, 0.0)) * Mat4::from_rotation_x(pose.walk.cos() * 0.3 * amt);
+    }
+    let fold = lie * 1.35;
+    let leg = |p: [f32; 3], side: f32, phase: f32, front: bool| {
+        let swing = if sp == Species::Rabbit { -pose.walk.cos() * amt * 0.9 } else { stride * phase * 0.75 };
+        let f = if front { -fold } else { fold };
+        body * Mat4::from_translation(Vec3::new(side * p[0], p[1], p[2])) * Mat4::from_rotation_x(swing + f)
+    };
+    let (bl, br, fl, fr);
+    if sp == Species::Hen {
+        bl = leg(r.back, -1.0, 1.0, false);
+        br = leg(r.back, 1.0, -1.0, false);
+        // wings flap when scared
+        let flap = pose.alert * (t * 22.0).sin().abs() * 0.9;
+        fl = body * Mat4::from_translation(Vec3::new(-r.front[0], r.front[1], r.front[2])) * Mat4::from_rotation_z(-flap);
+        fr = body * Mat4::from_translation(Vec3::new(r.front[0], r.front[1], r.front[2])) * Mat4::from_rotation_z(flap);
+    } else {
+        bl = leg(r.back, -1.0, 1.0, false);
+        br = leg(r.back, 1.0, -1.0, false);
+        fl = leg(r.front, -1.0, -1.0, true);
+        fr = leg(r.front, 1.0, 1.0, true);
+    }
+    let bob = (t * 2.2).sin() * 0.04;
+    let head = body * Mat4::from_translation(Vec3::from(r.head)) * Mat4::from_rotation_y(pose.head_yaw.clamp(-1.1, 1.1)) * Mat4::from_rotation_x(pose.pitch * 0.6 - pose.graze * 1.15 + bob - lie * 0.25);
+    let wag = match sp {
+        Species::Fox => (t * 7.0).sin() * (0.15 + 0.25 * pose.alert) - 0.5 + pose.alert * 0.4,
+        Species::Deer => -pose.alert * 1.1 + (t * 5.0).sin() * 0.06,
+        _ => (t * 4.0).sin() * 0.08,
+    };
+    let tail = body * Mat4::from_translation(Vec3::from(r.tail)) * Mat4::from_rotation_x(wag);
+    // Body, LegL, LegR, ArmL, ArmR, Head, Cape, Tail, FpExt
+    [body, bl, br, fl, fr, head, Mat4::ZERO, tail, Mat4::ZERO]
+}
+
+/// posed animal. `base` maps model space (feet at origin, facing -Z, 1 unit = 1 block) into the world
+pub fn build_animal(skin: &Skin, sp: Species, pose: &Pose, base: Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    let mats = animal_mats(sp, pose, base * Mat4::from_scale(Vec3::splat(1.0 / 16.0)));
+    for p in &skin.parts {
+        let m = mats[bone_index(p.bone)];
+        if m == Mat4::ZERO {
+            continue;
+        }
+        emit_part(p, &m, light, pose.expr, v, ix);
     }
 }

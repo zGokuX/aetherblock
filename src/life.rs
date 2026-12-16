@@ -1,0 +1,361 @@
+// Glue between the living-world simulation (entities.rs) and the game: spawning around the
+// players, hitting / talking, speech bubbles, sounds, particles and multiplayer sync.
+use crate::audio::Sfx;
+use crate::entities::{self, Ctx, Ev, Kind, Out};
+use crate::mp::Role;
+use crate::net::{self, W};
+use crate::ui::Batch;
+use crate::{Screen, Stage};
+use glam::{Mat4, Vec3};
+
+impl Stage {
+    pub fn update_entities(&mut self, dt: f32) {
+        if !self.spawned || self.current_world.is_none() && self.mp.is_none() && std::env::var("AETHER_AUTOPLAY").is_err() {
+            return;
+        }
+        let role = self.mp_role();
+        if role == Some(Role::Client) {
+            self.ents.client_update(dt, self.time);
+            return;
+        }
+        // players that animals and villagers react to
+        let mut players: Vec<(u32, Vec3, Vec3)> = vec![(0, self.player.pos, self.player.vel)];
+        if let Some(m) = &self.mp {
+            for (id, r) in &m.players {
+                players.push((*id, r.pos, Vec3::new(r.speed, 0.0, 0.0)));
+            }
+        }
+        // populate chunks that just appeared (a couple per frame)
+        let mut n = 0;
+        let rd = 6;
+        let keys: Vec<(i32, i32)> = self
+            .world
+            .chunks
+            .iter()
+            .filter(|(k, c)| c.blocks.is_some() && !self.ents.spawned.contains(k))
+            .map(|(k, _)| *k)
+            .filter(|k| players.iter().any(|p| ((p.1.x / 16.0).floor() as i32 - k.0).abs() <= rd && ((p.1.z / 16.0).floor() as i32 - k.1).abs() <= rd))
+            .collect();
+        for (cx, cz) in keys {
+            // only once the neighbours exist too, so spawns don't fall through the floor
+            let ready = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(dx, dz)| self.world.chunks.get(&(cx + dx, cz + dz)).map(|c| c.blocks.is_some()).unwrap_or(false));
+            if !ready {
+                continue;
+            }
+            self.ents.spawn_chunk(&self.world, &self.tgen, cx, cz, self.tod);
+            n += 1;
+            if n >= 2 {
+                break;
+            }
+        }
+        let ctx = Ctx { w: &self.world, players: &players, tod: self.tod, rain: self.rain, time: self.time };
+        self.ents.update(dt.min(0.05), &ctx);
+        self.ent_clean_t -= dt;
+        if self.ent_clean_t <= 0.0 {
+            self.ent_clean_t = 2.0;
+            let keep = (self.cfg.render_distance as f32 + 2.0) * 16.0;
+            let ps: Vec<Vec3> = players.iter().map(|p| p.1).collect();
+            self.ents.cleanup(&self.world, &ps, keep);
+        }
+        // test hook: follow a creature with the camera
+        if let Ok(k) = std::env::var("AETHER_WATCH") {
+            let start: f64 = std::env::var("AETHER_WATCH_T").ok().and_then(|v| v.parse().ok()).unwrap_or(20.0);
+            if self.time > start {
+                let want = match k.as_str() {
+                    "deer" => Some(Kind::Animal(crate::character::Species::Deer)),
+                    "rabbit" => Some(Kind::Animal(crate::character::Species::Rabbit)),
+                    "boar" => Some(Kind::Animal(crate::character::Species::Boar)),
+                    "fox" => Some(Kind::Animal(crate::character::Species::Fox)),
+                    "hen" => Some(Kind::Animal(crate::character::Species::Hen)),
+                    _ => Some(Kind::Villager),
+                };
+                let me = self.player.pos;
+                let pick = self.ents.list.iter().filter(|e| Some(e.kind) == want).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()).map(|e| (e.pos, e.height(), e.yaw));
+                if std::env::var("AETHER_DBG").is_ok() { eprintln!("watch t={:.1} n={} pick={:?}", self.time, self.ents.list.len(), pick.map(|q| q.0)); }
+                if let Some((p, h, yaw)) = pick {
+                    let dist: f32 = std::env::var("AETHER_WATCH_D").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0);
+                    // stand in front of it
+                    let fwd = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
+                    let eye_h = 1.62;
+                    let cam = p + fwd * dist + Vec3::new(0.0, h * 0.6 + 0.3 - eye_h, 0.0);
+                    self.player.pos = cam;
+                    self.player.flying = true;
+                    self.player.vel = Vec3::ZERO;
+                    let to = p + Vec3::new(0.0, h * 0.6, 0.0) - (cam + Vec3::new(0.0, eye_h, 0.0));
+                    self.player.yaw = to.x.atan2(-to.z);
+                    self.player.pitch = (to.y / to.length()).asin();
+                }
+            }
+        }
+        // results: speech, particles, pushes
+        let outs = std::mem::take(&mut self.ents.out);
+        for o in outs {
+            match o {
+                Out::Say { id, text } => {
+                    self.ent_said(id, &text);
+                    if let Some(m) = &self.mp {
+                        if m.role == Role::Host {
+                            let mut w = W::new();
+                            w.u32(0).u8(net::M_ENT_SAY).u32(id).str(&text);
+                            m.conn.send(w.b);
+                        }
+                    }
+                }
+                Out::Poof(p, c) => self.poof(p, c),
+                Out::Push { by, vel } => {
+                    if by == 0 {
+                        self.player.vel += vel;
+                    }
+                }
+            }
+        }
+        // host: stream the creatures to the other players
+        if let Some(m) = &self.mp {
+            if m.role == Role::Host {
+                let near: Vec<Vec3> = m.players.values().map(|r| r.pos).collect();
+                if let Some(b) = self.ents.encode(dt, &near) {
+                    let mut w = W::new();
+                    w.u32(0).u8(net::M_ENTS);
+                    w.b.extend_from_slice(&b);
+                    m.conn.send(w.b);
+                }
+            }
+        }
+    }
+
+    /// a creature said something: bubble + chat line when close
+    pub fn ent_said(&mut self, id: u32, text: &str) {
+        let eye = self.player.eye();
+        let mut info = None;
+        if let Some(e) = self.ents.list.iter_mut().find(|e| e.id == id) {
+            e.say = Some((text.to_string(), 4.5));
+            e.talk = e.talk.max(2.0);
+            info = Some((e.name.clone(), (e.pos - eye).length()));
+        }
+        if let Some((name, d)) = info {
+            if d < 14.0 {
+                self.chat_add(format!("<{}> {}", name, text), [0.85, 1.0, 0.85, 1.0]);
+            }
+        }
+    }
+
+    fn poof(&mut self, p: Vec3, c: [f32; 3]) {
+        if !self.cfg.particles {
+            return;
+        }
+        for _ in 0..10 {
+            let v = Vec3::new(self.rand() - 0.5, self.rand() * 0.8, self.rand() - 0.5) * 3.0;
+            self.spawn_puff(p, v, [c[0], c[1], c[2], 0.9]);
+        }
+    }
+
+    /// left click (hit) / right click (talk) on a creature. true if one was targeted
+    pub fn ent_interact(&mut self, talk: bool) -> bool {
+        let eye = self.player.eye();
+        let dir = self.player.look_dir();
+        let Some((id, d)) = self.ents.pick(eye, dir, 4.5) else { return false };
+        // a block in the way?
+        if let Some(h) = self.world.raycast(eye.to_array(), dir.to_array(), d) {
+            let c = Vec3::new(h.pos[0] as f32 + 0.5, h.pos[1] as f32 + 0.5, h.pos[2] as f32 + 0.5);
+            if (c - eye).length() + 0.4 < d {
+                return false;
+            }
+        }
+        let kind = self.ents.get(id).map(|e| e.kind);
+        if talk && kind != Some(Kind::Villager) {
+            return false;
+        }
+        self.swing = 1.0;
+        let from = self.player.pos;
+        match self.mp_role() {
+            Some(Role::Client) => {
+                if let Some(m) = &self.mp {
+                    let mut w = W::new();
+                    w.u8(net::M_ENT_ACT).u32(id).u8(if talk { 1 } else { 0 });
+                    m.conn.send(w.b);
+                }
+            }
+            _ => {
+                self.ents.events.push(if talk { Ev::Talk { id, from } } else { Ev::Hit { id, from, by: 0 } });
+            }
+        }
+        if !talk {
+            self.audio.play(Sfx::Pop, 0.7);
+        }
+        true
+    }
+
+    /// host: a client hit or talked to a creature
+    pub fn ent_remote_act(&mut self, by: u32, id: u32, act: u8, from: Vec3) {
+        self.ents.events.push(if act == 1 { Ev::Talk { id, from } } else { Ev::Hit { id, from, by } });
+    }
+
+    /// geometry for all visible creatures: (texture, first index, count)
+    pub fn entity_geometry(&mut self, eye: Vec3, v: &mut Vec<f32>, ix: &mut Vec<u32>, draws: &mut Vec<(miniquad::TextureId, i32, i32)>) {
+        let maxd = (self.cfg.render_distance as f32 * 16.0).min(128.0);
+        let t = self.time as f32;
+        let ids: Vec<(u32, Kind, u8)> = self.ents.list.iter().filter(|e| (e.pos - eye).length_squared() < maxd * maxd).map(|e| (e.id, e.kind, e.variant)).collect();
+        for (id, kind, variant) in ids {
+            let key = match kind {
+                Kind::Villager => match self.ents.get(id).and_then(|e| e.look) {
+                    Some(l) => crate::SkinKey::Look(l),
+                    None => continue,
+                },
+                Kind::Animal(sp) => crate::SkinKey::Animal(sp.to_u8(), variant),
+            };
+            let (tex, sk) = self.skin_key(key);
+            let Some(e) = self.ents.get(id) else { continue };
+            let lp = e.pos + Vec3::new(0.0, 0.5, 0.0);
+            let light = self.world.light(lp.x.floor() as i32, lp.y.floor() as i32, lp.z.floor() as i32);
+            let (pose, base) = e.pose(t);
+            let start = ix.len() as i32;
+            match kind {
+                Kind::Villager => crate::character::build(&sk, &pose, base, light, v, ix),
+                Kind::Animal(sp) => crate::character::build_animal(&sk, sp, &pose, base, light, v, ix),
+            }
+            draws.push((tex, start, ix.len() as i32 - start));
+        }
+    }
+
+    /// speech bubbles and names above villagers
+    pub fn entity_labels(&self, ui: &mut Batch, vp: Mat4, w: f32, h: f32, sc: f32) {
+        if self.screen != Screen::Playing && self.screen != Screen::Paused {
+            return;
+        }
+        let eye = self.player.eye();
+        for e in &self.ents.list {
+            if e.kind != Kind::Villager {
+                continue;
+            }
+            let d = (e.pos - eye).length();
+            let show_name = d < 7.0;
+            if e.say.is_none() && !show_name {
+                continue;
+            }
+            let top = if e.sleeping { e.pos + Vec3::new(-1.0, 0.9, 0.0) } else { e.pos + Vec3::new(0.0, e.height() + 0.55, 0.0) };
+            let c = vp * top.extend(1.0);
+            if c.w <= 0.1 || d > 24.0 {
+                continue;
+            }
+            let sx = (c.x / c.w * 0.5 + 0.5) * w;
+            let mut sy = (1.0 - (c.y / c.w * 0.5 + 0.5)) * h;
+            let s = (sc * 0.85).max(1.0);
+            if let Some((text, t)) = &e.say {
+                let a = t.min(1.0);
+                let lines = wrap_text(text, 30);
+                let lh = 9.0 * s;
+                let bw = lines.iter().map(|l| Batch::text_width(l, s)).fold(0.0, f32::max) + 12.0;
+                let bh = lines.len() as f32 * lh + 8.0;
+                let by = sy - bh - 10.0;
+                ui.rect(sx - bw * 0.5, by, bw, bh, [0.97, 0.96, 0.92, 0.92 * a]);
+                ui.rect(sx - 3.0, by + bh, 6.0, 5.0, [0.97, 0.96, 0.92, 0.92 * a]);
+                for (i, l) in lines.iter().enumerate() {
+                    let lw = Batch::text_width(l, s);
+                    ui.text_s(l, sx - lw * 0.5, by + 4.0 + i as f32 * lh, s, [0.12, 0.1, 0.14, a]);
+                }
+                sy = by - 4.0;
+            }
+            if show_name {
+                let tw = Batch::text_width(&e.name, s);
+                ui.rect(sx - tw * 0.5 - 4.0, sy - 7.0 * s - 6.0, tw + 8.0, 7.0 * s + 6.0, [0.0, 0.0, 0.0, 0.4]);
+                ui.text(&e.name, sx - tw * 0.5, sy - 7.0 * s - 3.0, s, [1.0, 0.95, 0.8, 0.95]);
+            }
+        }
+    }
+
+    /// chimney smoke over the villages and leaves drifting down from the trees
+    pub fn ambient_life(&mut self, dt: f32) {
+        let me = self.player.pos;
+        if self.time - self.vill_cache.0 > 6.0 {
+            let (x, z) = (me.x as i32, me.z as i32);
+            self.vill_cache = (self.time, self.tgen.villages_near(x - 80, z - 80, x + 80, z + 80));
+        }
+        self.smoke_t -= dt;
+        if self.smoke_t <= 0.0 {
+            self.smoke_t = 0.18;
+            let cold = matches!(self.biome, crate::terrain::Biome::Taiga | crate::terrain::Biome::Tundra | crate::terrain::Biome::SnowyPeaks);
+            let evening = self.tod > 0.5 || self.tod < 0.05;
+            let mut tops = Vec::new();
+            for v in &self.vill_cache.1 {
+                for h in &v.houses {
+                    if h.style == 2 {
+                        continue;
+                    }
+                    let (cx, cz) = (h.x0 + h.w - 2, h.z0 + 1);
+                    let top = h.y + 6 + h.d / 2 + 2;
+                    if (Vec3::new(cx as f32, top as f32, cz as f32) - me).length() < 90.0 && self.world.block(cx, top, cz) == crate::blocks::BRICKS {
+                        // not every house has a fire going all day
+                        let lit = cold || evening || (h.id % 3 == 0);
+                        if lit {
+                            tops.push(Vec3::new(cx as f32 + 0.5, top as f32 + 1.1, cz as f32 + 0.5));
+                        }
+                    }
+                }
+            }
+            for p in tops {
+                let g = 0.55 + self.rand() * 0.2;
+                let wind = Vec3::new(0.35, 0.0, 0.15);
+                let v = Vec3::new((self.rand() - 0.5) * 0.25, 0.9 + self.rand() * 0.4, (self.rand() - 0.5) * 0.25) + wind;
+                let life = 4.0 + self.rand() * 2.5;
+                let mut pt = crate::Particle::new(p, v, life, 0.16 + self.rand() * 0.12, [g, g, g * 1.02, 0.45]);
+                pt.gravity = -0.05;
+                pt.round = true;
+                self.particles.push(pt);
+            }
+        }
+        // falling leaves near the player
+        if self.rand() < dt * 6.0 && self.particles.len() < 1800 {
+            let x = me.x + (self.rand() - 0.5) * 24.0;
+            let z = me.z + (self.rand() - 0.5) * 24.0;
+            let y0 = me.y + 2.0 + self.rand() * 10.0;
+            let (xi, zi) = (x.floor() as i32, z.floor() as i32);
+            for dy in 0..8 {
+                let y = y0.floor() as i32 + dy;
+                let b = self.world.block(xi, y, zi);
+                let col = match b {
+                    crate::blocks::OAK_LEAVES => Some([0.35, 0.55, 0.18]),
+                    crate::blocks::BIRCH_LEAVES => Some([0.75, 0.68, 0.25]),
+                    crate::blocks::AETHER_LEAVES => Some([0.55, 0.3, 0.7]),
+                    _ => None,
+                };
+                if let Some(c) = col {
+                    if self.world.block(xi, y - 1, zi) == crate::blocks::AIR {
+                        let k = 0.8 + self.rand() * 0.4;
+                        let v = Vec3::new((self.rand() - 0.5) * 0.8 + 0.3, -0.5, (self.rand() - 0.5) * 0.8);
+                        let mut pt = crate::Particle::new(Vec3::new(x, y as f32 - 0.05, z), v, 6.0, 0.05, [c[0] * k, c[1] * k, c[2] * k, 1.0]);
+                        pt.gravity = 0.15;
+                        pt.collide = true;
+                        pt.round = false;
+                        self.particles.push(pt);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn entity_debug(&self) -> String {
+        let c = entities::kind_counts(&self.ents.list);
+        let mut v: Vec<String> = c.iter().map(|(k, n)| format!("{} {}", n, k)).collect();
+        v.sort();
+        format!("Life: {}", v.join(", "))
+    }
+}
+
+fn wrap_text(s: &str, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in s.split_whitespace() {
+        if !line.is_empty() && line.len() + word.len() + 1 > max {
+            out.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}

@@ -310,13 +310,21 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         s
     };
     let grass_top = {
-        let mut g = noisy(0x5fae3a, 0.2, 31);
-        speckle(&mut g, 0x4a9330, 0.15, 32, false);
-        speckle(&mut g, 0x7cc84d, 0.08, 33, false);
+        let mut g = noisy(0x4f9036, 0.2, 31);
+        speckle(&mut g, 0x3f7d2c, 0.16, 32, false);
+        speckle(&mut g, 0x79b04c, 0.1, 33, false);
+        speckle(&mut g, 0x8a9442, 0.04, 35, false); // a few dry blades
+        // short blade strokes: a dark root with a light tip
+        for k in 0..22 {
+            let x = (hash(k, 0, 36) * 16.0) as usize % TILE;
+            let y = (hash(k, 1, 36) * 15.0) as usize % (TILE - 1);
+            g[y][x] = px(rgb(0x8cc05a), 255);
+            g[y + 1][x] = px(rgb(0x356a26), 255);
+        }
         g
     };
     tiles[t::GRASS_TOP as usize] = grass_top;
-    tiles[t::GRASS_SIDE as usize] = side_with_top(&dirt, 0x5fae3a, 34, 0.15);
+    tiles[t::GRASS_SIDE as usize] = side_with_top(&dirt, 0x4f9036, 34, 0.15);
     tiles[t::DIRT as usize] = dirt;
     tiles[t::STONE as usize] = stone;
     tiles[t::SAND as usize] = {
@@ -866,6 +874,170 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
             f[11][x] = px(rgb(0x9a5a48), 255);
         }
         f
+    };
+    tiles[t::ROOF as usize] = {
+        // overlapping clay tiles: rows of rounded shingles
+        let mut r = noisy(0xa5452f, 0.08, 601);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let row = y / 4;
+                let off = if row % 2 == 0 { 0 } else { 2 };
+                let lx = (x + off) % 4;
+                let ly = y % 4;
+                let mut k = 1.0 - ly as f32 * 0.07;
+                if ly == 3 {
+                    k = 0.55;
+                }
+                if lx == 3 {
+                    k *= 0.72;
+                }
+                if ly == 0 && lx == 1 {
+                    k = 1.15;
+                }
+                let base = lerp(rgb(0xb24c32), rgb(0x8c3a26), hash((x + off) as i32 / 4, row as i32, 602));
+                r[y][x] = px(mul(base, k * (0.94 + hash(x as i32, y as i32, 603) * 0.12)), 255);
+            }
+        }
+        r
+    };
+    tiles[t::THATCH as usize] = {
+        let mut th = noisy(0xc9a95a, 0.1, 611);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let streak = hash(x as i32, y as i32 / 5, 612);
+                let k = 0.8 + streak * 0.35 - if y % 5 == 4 { 0.25 } else { 0.0 };
+                th[y][x] = px(mul(lerp(rgb(0xd6b765), rgb(0xa8853f), hash(x as i32, 0, 613)), k), 255);
+            }
+        }
+        th
+    };
+    tiles[t::PLASTER as usize] = {
+        let mut p = noisy(0xe9e0cc, 0.04, 621);
+        speckle(&mut p, 0xd8cdb4, 0.12, 622, true);
+        p
+    };
+    tiles[t::DARK_PLANKS as usize] = bricks(0x3e2a1a, 0x6a4a2c, 16, 4, 631);
+    tiles[t::WOOL as usize] = {
+        let mut w = noisy(0xb33a3a, 0.06, 641);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if (x + y) % 8 == 0 || (x as i32 - y as i32).rem_euclid(8) == 0 {
+                    w[y][x] = px(rgb(0xd9b25a), 255); // quilt stitching
+                }
+            }
+        }
+        w
+    };
+    tiles[t::SHEET as usize] = noisy(0xeeeae0, 0.03, 651);
+    tiles[t::BARREL_SIDE as usize] = {
+        let mut b = bricks(0x4a3220, 0x8a6038, 4, 16, 661);
+        for x in 0..TILE {
+            for y in [2usize, 3, 12, 13] {
+                b[y][x] = px(rgb(0x55555c), 255);
+            }
+        }
+        b
+    };
+    tiles[t::BARREL_TOP as usize] = {
+        let mut b = noisy(0x8a6038, 0.08, 671);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let d = ((x as f32 - 7.5).powi(2) + (y as f32 - 7.5).powi(2)).sqrt();
+                if d > 6.8 {
+                    b[y][x] = px(rgb(0x55555c), 255);
+                } else if (d * 1.4) as i32 % 3 == 0 {
+                    b[y][x] = px(rgb(0x6e4c2c), 255);
+                }
+            }
+        }
+        b
+    };
+    tiles[t::BOOKSHELF as usize] = {
+        let mut b = noisy(0x6a4a2c, 0.05, 681);
+        let cols = [0x8e2f2f, 0x2f5a8e, 0x3d7a3a, 0xc9a23a, 0x6a3f8e, 0x8a5a2a];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let shelf = y == 0 || y == 7 || y == 8 || y == 15;
+                if !shelf && x > 0 && x < 15 {
+                    let book = (x as i32 + if y < 8 { 0 } else { 7 }) / 2;
+                    let c = cols[(hash(book, (y / 8) as i32, 682) * 6.0) as usize % 6];
+                    let top = if y < 8 { 1 + (hash(book, 0, 683) * 2.0) as usize } else { 9 + (hash(book, 1, 683) * 2.0) as usize };
+                    if y >= top {
+                        b[y][x] = px(mul(rgb(c), if x % 2 == 0 { 0.85 } else { 1.0 }), 255);
+                    } else {
+                        b[y][x] = px(rgb(0x2a1c12), 255);
+                    }
+                }
+            }
+        }
+        b
+    };
+    tiles[t::POT as usize] = {
+        let mut p = noisy(0xb5643c, 0.06, 691);
+        for x in 0..TILE {
+            p[0][x] = px(rgb(0xd07a4c), 255);
+            p[1][x] = px(rgb(0xd07a4c), 255);
+            p[2][x] = px(rgb(0x8a4a2c), 255);
+        }
+        p
+    };
+    tiles[t::HAY_SIDE as usize] = {
+        let mut h = noisy(0xc9ad4e, 0.12, 701);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if hash(x as i32, y as i32 / 3, 702) < 0.25 {
+                    h[y][x] = px(rgb(0xa88a34), 255);
+                }
+                if y == 4 || y == 11 {
+                    h[y][x] = px(rgb(0x7a5a2a), 255);
+                }
+            }
+        }
+        h
+    };
+    tiles[t::HAY_TOP as usize] = {
+        let mut h = noisy(0xc9ad4e, 0.12, 711);
+        speckle(&mut h, 0xa88a34, 0.3, 712, false);
+        for i in 0..TILE {
+            h[4][i] = px(rgb(0x7a5a2a), 255);
+            h[11][i] = px(rgb(0x7a5a2a), 255);
+        }
+        h
+    };
+    tiles[t::WHEAT as usize] = {
+        let mut w = [[[0u8; 4]; TILE]; TILE];
+        for k in 0..5 {
+            let x = 1 + k * 3;
+            let top = 2 + (hash(k as i32, 0, 721) * 4.0) as usize;
+            for y in top..TILE {
+                w[y][x] = px(lerp(rgb(0xd9b84a), rgb(0x8aa040), (y - top) as f32 / 14.0), 255);
+            }
+            for y in top..(top + 5).min(TILE) {
+                for dx in [x.saturating_sub(1), x + 1] {
+                    if dx < TILE && (y + dx) % 2 == 0 {
+                        w[y][dx] = px(rgb(0xe6c45a), 255);
+                    }
+                }
+            }
+        }
+        w
+    };
+    tiles[t::FARMLAND as usize] = {
+        let mut f = noisy(0x5a3c24, 0.1, 731);
+        for y in 0..TILE {
+            if y % 4 == 0 {
+                for x in 0..TILE {
+                    f[y][x] = px(rgb(0x3e2818), 255);
+                }
+            }
+        }
+        f
+    };
+    tiles[t::PATH_TOP as usize] = {
+        let mut p = noisy(0x9a7a50, 0.12, 741);
+        speckle(&mut p, 0x7a6040, 0.2, 742, true);
+        speckle(&mut p, 0xb8a080, 0.08, 743, false);
+        p
     };
     tiles[t::PANTS as usize] = {
         let mut p = noisy(0x2c3550, 0.1, 495);

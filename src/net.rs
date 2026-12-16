@@ -37,24 +37,56 @@ pub enum NetIn {
     Closed(String),
 }
 
+enum Outgoing {
+    Bin(Vec<u8>),
+    Text(String),
+}
+
 pub struct Conn {
-    tx: Sender<Vec<u8>>,
+    tx: Sender<Outgoing>,
     pub rx: Receiver<NetIn>,
 }
 
 impl Conn {
     pub fn send(&self, data: Vec<u8>) {
-        let _ = self.tx.send(data);
+        let _ = self.tx.send(Outgoing::Bin(data));
+    }
+    /// control message to the relay (host only: kick / ban)
+    pub fn send_text(&self, text: String) {
+        let _ = self.tx.send(Outgoing::Text(text));
     }
 }
 
 pub fn connect(api: &str, token: &str, code: &str) -> Conn {
     let base = api.trim_end_matches('/').replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
-    let url = format!("{}/rooms/{}/ws?token={}", base, code, crate::http::urlencode(token));
-    let (out_tx, out_rx) = channel::<Vec<u8>>();
+    let (api, token, code) = (api.to_string(), token.to_string(), code.to_string());
+    let (out_tx, out_rx) = channel::<Outgoing>();
     let (in_tx, in_rx) = channel::<NetIn>();
     std::thread::spawn(move || {
         use tungstenite::{stream::MaybeTlsStream, Message};
+        // 1) a one-minute ticket for this room (the session token stays in the HTTPS header)
+        let ticket = match crate::http::api(&api, &token, "POST", &format!("/rooms/{}/ticket", code), Some(serde_json::json!({}))) {
+            Ok(r) if r.ok() => r.json()["ticket"].as_str().unwrap_or("").to_string(),
+            Ok(r) => {
+                let msg = match r.status {
+                    401 => "Your session expired - restart from the launcher".to_string(),
+                    _ => r.error(),
+                };
+                let _ = in_tx.send(NetIn::Closed(msg));
+                return;
+            }
+            Err(e) => {
+                let _ = in_tx.send(NetIn::Closed(format!("Could not connect: {}", e)));
+                return;
+            }
+        };
+        // never send game traffic unencrypted to a remote server
+        if base.starts_with("ws://") && !(base.contains("127.0.0.1") || base.contains("localhost")) {
+            let _ = in_tx.send(NetIn::Closed("Refusing an insecure connection".into()));
+            return;
+        }
+        // 2) the encrypted websocket
+        let url = format!("{}/rooms/{}/ws?ticket={}", base, code, crate::http::urlencode(&ticket));
         let (mut ws, _) = match tungstenite::connect(url.as_str()) {
             Ok(x) => x,
             Err(e) => {
@@ -86,7 +118,11 @@ pub fn connect(api: &str, token: &str, code: &str) -> Conn {
             loop {
                 match out_rx.try_recv() {
                     Ok(d) => {
-                        if ws.send(Message::Binary(d.into())).is_err() {
+                        let m = match d {
+                            Outgoing::Bin(b) => Message::Binary(b.into()),
+                            Outgoing::Text(t) => Message::Text(t.into()),
+                        };
+                        if ws.send(m).is_err() {
                             let _ = in_tx.send(NetIn::Closed("Connection lost".into()));
                             return;
                         }
@@ -145,6 +181,9 @@ pub const M_LEAVE: u8 = 7;
 pub const M_TIME: u8 = 8;
 pub const M_READY: u8 = 9;
 pub const M_LOOK: u8 = 10;
+pub const M_ENTS: u8 = 11;
+pub const M_ENT_SAY: u8 = 12;
+pub const M_ENT_ACT: u8 = 24;
 pub const M_MYLOOK: u8 = 23;
 pub const M_MOVE: u8 = 20;
 pub const M_SET: u8 = 21;

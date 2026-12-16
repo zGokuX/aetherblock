@@ -16,6 +16,13 @@ pub enum Role {
 
 pub struct Remote {
     pub name: String,
+    pub talk: f32,
+    /// host-side anti-abuse budgets (refilled over time)
+    set_budget: f32,
+    act_budget: f32,
+    say_cd: f32,
+    look_cd: f32,
+    moved: bool,
     pub look: crate::character::Look,
     pub st: PState,
     pub pos: Vec3,
@@ -204,6 +211,17 @@ impl Stage {
             flags |= 2;
         }
         PState { id: self.mp.as_ref().map(|m| m.my_id).unwrap_or(0), pos: p.pos.to_array(), yaw: p.yaw, pitch: p.pitch, held: self.hotbar[self.slot], flags }
+    }
+
+    /// host: remove a player from the world (optionally for good)
+    pub fn mp_kick(&mut self, id: u32, ban: bool) {
+        let Some(m) = &self.mp else { return };
+        if m.role != Role::Host {
+            return;
+        }
+        m.conn.send_text(serde_json::json!({ "t": "kick", "id": id, "ban": ban }).to_string());
+        let name = m.players.get(&id).map(|p| p.name.clone()).unwrap_or_default();
+        self.chat_add(format!("{} was {} from the world", name, if ban { "banned" } else { "kicked" }), [1.0, 0.7, 0.5, 1.0]);
     }
 
     /// tell everyone about a changed look (host: broadcast, client: ask the host to)
@@ -447,6 +465,11 @@ impl Stage {
                 r.swing = 1.0;
             }
             r.swing = (r.swing - dt * 4.0).max(0.0);
+            r.talk = (r.talk - dt).max(0.0);
+            r.set_budget = (r.set_budget + dt * 25.0).min(40.0);
+            r.act_budget = (r.act_budget + dt * 4.0).min(6.0);
+            r.say_cd = (r.say_cd - dt).max(0.0);
+            r.look_cd = (r.look_cd - dt).max(0.0);
         }
         self.mp = Some(m);
     }
@@ -519,16 +542,33 @@ impl Stage {
                     let Some(mut st) = r.pstate() else { return };
                     st.id = from;
                     if let Some(p) = m.players.get_mut(&from) {
-                        p.st = st;
+                        let ok = st.pos.iter().all(|v| v.is_finite() && v.abs() < 3.0e7) && st.yaw.is_finite() && st.pitch.is_finite();
+                        // ignore impossible jumps (teleports / garbage), the first update sets the position
+                        let jump = (Vec3::from(st.pos) - Vec3::from(p.st.pos)).length();
+                        if ok && (!p.moved || jump < 12.0) {
+                            st.pitch = st.pitch.clamp(-1.6, 1.6);
+                            p.st = st;
+                            p.moved = true;
+                        }
                     }
                 }
                 net::M_SET => {
                     let (Some(x), Some(y), Some(z), Some(id)) = (r.i32(), r.i32(), r.i32(), r.u8()) else { return };
+                    let budget = m.players.get_mut(&from).map(|p| {
+                        p.set_budget -= 1.0;
+                        p.set_budget >= 0.0
+                    });
+                    if budget != Some(true) {
+                        continue;
+                    }
                     let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable);
                     let near = m.players.get(&from).map(|p| (Vec3::from(p.st.pos) - Vec3::new(x as f32, y as f32, z as f32)).length() < 12.0).unwrap_or(false);
                     if ok_id && near && self.world.block(x, y, z) != BEDROCK {
                         let old = self.world.block(x, y, z);
                         if self.world.set(x, y, z, id) {
+                            if id == AIR {
+                                self.ents.events.push(crate::entities::Ev::Broke(Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5)));
+                            }
                             self.fluids.notify(&self.world, [x, y, z]);
                             let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
                             if id == AIR && old != AIR {
@@ -540,19 +580,46 @@ impl Stage {
                         }
                     }
                 }
+                net::M_ENT_ACT => {
+                    let (Some(id), Some(act)) = (r.u32(), r.u8()) else { return };
+                    let Some(p) = m.players.get_mut(&from) else { continue };
+                    p.act_budget -= 1.0;
+                    let ppos = Vec3::from(p.st.pos);
+                    let near = self.ents.get(id).map(|e| (e.pos - ppos).length() < 7.0).unwrap_or(false);
+                    if p.act_budget >= 0.0 && near && act <= 1 {
+                        self.ent_remote_act(from, id, act, ppos);
+                    }
+                }
                 net::M_MYLOOK => {
                     let Some(b) = r.bytes() else { return };
                     let look = crate::character::Look::from_bytes(b);
-                    if let Some(p) = m.players.get_mut(&from) {
-                        p.look = look;
+                    let Some(p) = m.players.get_mut(&from) else { continue };
+                    if p.look_cd > 0.0 {
+                        continue;
                     }
+                    p.look_cd = 0.3;
+                    p.look = look;
                     let mut w = W::new();
                     w.u32(0).u8(net::M_LOOK).u32(from).bytes(&look.to_bytes());
                     m.conn.send(w.b);
                 }
                 net::M_SAY => {
                     let Some(text) = r.str() else { return };
+                    let text: String = text.chars().filter(|c| !c.is_control()).take(200).collect();
+                    let allowed = m.players.get_mut(&from).map(|p| {
+                        let ok = p.say_cd <= 0.0 && !text.trim().is_empty();
+                        if ok {
+                            p.say_cd = 0.6;
+                        }
+                        ok
+                    });
+                    if allowed != Some(true) {
+                        continue;
+                    }
                     let name = m.players.get(&from).map(|p| p.name.clone()).unwrap_or_default();
+                    if let Some(p) = m.players.get_mut(&from) {
+                        p.talk = 2.5;
+                    }
                     let mut w = W::new();
                     w.u32(0).u8(net::M_CHAT).str(&name).str(&text);
                     m.conn.send(w.b);
@@ -641,6 +708,11 @@ impl Stage {
                     if from.is_empty() {
                         self.chat_add(text, [1.0, 0.9, 0.5, 1.0]);
                     } else {
+                        for p in m.players.values_mut() {
+                            if p.name == from {
+                                p.talk = 2.5;
+                            }
+                        }
                         self.chat_add(format!("<{}> {}", from, text), [1.0, 1.0, 1.0, 1.0]);
                     }
                 }
@@ -653,6 +725,16 @@ impl Stage {
                 net::M_LEAVE => {
                     let Some(id) = r.u32() else { return };
                     m.players.remove(&id);
+                }
+                net::M_ENTS => {
+                    let now = self.time;
+                    if self.ents.decode(&mut r, now).is_none() {
+                        return;
+                    }
+                }
+                net::M_ENT_SAY => {
+                    let (Some(id), Some(text)) = (r.u32(), r.str()) else { return };
+                    self.ent_said(id, &text);
                 }
                 net::M_LOOK => {
                     let (Some(id), Some(b)) = (r.u32(), r.bytes()) else { return };
@@ -713,13 +795,13 @@ impl Stage {
 
 impl Remote {
     fn new(name: String, id: u32, pos: Vec3) -> Remote {
-        Remote { name, look: crate::character::Look::default_look(), st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0 }
+        Remote { name, talk: 0.0, set_budget: 40.0, act_budget: 6.0, say_cd: 0.0, look_cd: 0.0, moved: false, look: crate::character::Look::default_look(), st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0 }
     }
 }
 
 /// other players' characters in world space
 pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
-    let pose = crate::character::Pose { walk: r.anim, amount: (r.speed / 4.3).min(1.0), swing: r.swing, pitch: -r.pitch, time: time + r.st.id as f32 * 1.7 };
+    let pose = crate::character::Pose { walk: r.anim, amount: (r.speed / 4.3).min(1.0), swing: r.swing, pitch: -r.pitch, time: time + r.st.id as f32 * 1.7, expr: crate::character::blink_expr(time + r.st.id as f32 * 2.3, if r.talk > 0.0 { if (time * 7.0) as i32 % 2 == 0 { crate::character::expr::TALK } else { crate::character::expr::HAPPY } } else { 0 }), ..Default::default() };
     let base = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.yaw);
     crate::character::build(skin, &pose, base, light, v, ix);
 }
