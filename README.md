@@ -22,7 +22,7 @@ scripts/publish.sh                                      # build + stage a releas
 
 ## Multiplayer (v0.6+)
 
-- Sign in with a Microsoft account in the launcher and choose a unique player name (session lasts 7 days).
+- Sign in with a Google account in the launcher and choose a unique player name (session lasts 7 days).
 - Add friends in the launcher; in game, **Esc → Open to Friends**, then **Invite Friends**.
 - Friends join from **Multiplayer** in the main menu (invites, friends' open worlds or a 6-letter code).
-- The host's game is the authority; a small Cloudflare Worker (`server/`) handles accounts, friends and relays game traffic. It is deployed by the `deploy-server` GitHub Action (secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`).
+- The host's game is the authority; a small Cloudflare Worker (`server/`) handles accounts, friends and relays game traffic. Cloudflare deploys it automatically from this repository (Workers Builds, root directory `server`). Google sign-in uses the `GOOGLE_CLIENT_ID` variable and the encrypted secret `GOOGLE_CLIENT_SECRET`.

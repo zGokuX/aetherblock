@@ -102,7 +102,6 @@ struct Account {
 }
 
 const SERVER_TXT: &str = "https://raw.githubusercontent.com/zGokuX/aetherblock/main/release/server.txt";
-const MS_AUTH: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -359,7 +358,7 @@ impl Launcher {
         let tx = l.tx.clone();
         std::thread::spawn(move || {
             let api = find_api();
-            let ms = api.as_ref().and_then(|a| http::request("GET", &format!("{}/config", a), None, &[]).ok()).and_then(|r| r.json()["ms_client_id"].as_str().map(|s| s.to_string()));
+            let ms = api.as_ref().and_then(|a| http::request("GET", &format!("{}/config", a), None, &[]).ok()).and_then(|r| if r.json()["google"].as_bool() == Some(true) { Some("google".to_string()) } else { None });
             let _ = tx.send(Msg::Api(api, ms));
         });
         l
@@ -412,18 +411,18 @@ impl Launcher {
     }
 
     fn sign_in(&mut self) {
-        let Some(client) = self.ms_client.clone().filter(|c| !c.starts_with("__")) else {
-            self.auth_err = if self.api.is_none() { "Can't reach the AetherBlock server - check your internet".into() } else { "Microsoft sign-in is not configured on the server yet".into() };
+        if self.ms_client.is_none() {
+            self.auth_err = if self.api.is_none() { "Can't reach the AetherBlock server - check your internet".into() } else { "Google sign-in is not configured on the server yet".into() };
             return;
-        };
+        }
         let Some(api) = self.api.clone() else { return };
         self.auth_err.clear();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let r = match http::form(&format!("{}/devicecode", MS_AUTH), &[("client_id", &client), ("scope", "openid profile")]) {
+            let r = match http::api(&api, "", "POST", "/auth/google/start", Some(serde_json::json!({}))) {
                 Ok(r) if r.ok() => r.json(),
                 Ok(r) => {
-                    let _ = tx.send(Msg::AuthError(format!("Microsoft: {}", r.json()["error_description"].as_str().unwrap_or("error"))));
+                    let _ = tx.send(Msg::AuthError(r.error()));
                     return;
                 }
                 Err(e) => {
@@ -433,53 +432,34 @@ impl Launcher {
             };
             let device = r["device_code"].as_str().unwrap_or("").to_string();
             let code = r["user_code"].as_str().unwrap_or("").to_string();
-            let uri = r["verification_uri"].as_str().unwrap_or("https://microsoft.com/link").to_string();
-            let mut interval = r["interval"].as_u64().unwrap_or(5);
+            let uri = r["verification_url"].as_str().unwrap_or("https://www.google.com/device").to_string();
+            let mut interval = r["interval"].as_u64().unwrap_or(5).max(2);
             let expires = now_secs() + r["expires_in"].as_u64().unwrap_or(900);
             http::copy_to_clipboard(&code);
             http::open_url(&uri);
             let _ = tx.send(Msg::DeviceCode { user_code: code, uri });
             while now_secs() < expires {
                 std::thread::sleep(std::time::Duration::from_secs(interval));
-                let t = match http::form(&format!("{}/token", MS_AUTH), &[("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("client_id", &client), ("device_code", &device)]) {
+                let t = match http::api(&api, "", "POST", "/auth/google/poll", Some(serde_json::json!({ "device_code": device }))) {
                     Ok(t) => t,
                     Err(_) => continue,
                 };
+                if !t.ok() {
+                    let _ = tx.send(Msg::AuthError(t.error()));
+                    return;
+                }
                 let j = t.json();
-                match j["error"].as_str() {
-                    Some("authorization_pending") => continue,
-                    Some("slow_down") => {
+                if j["pending"].as_bool() == Some(true) {
+                    if j["slow"].as_bool() == Some(true) {
                         interval += 5;
-                        continue;
                     }
-                    Some(e) => {
-                        let _ = tx.send(Msg::AuthError(match e {
-                            "authorization_declined" => "Sign-in was cancelled".to_string(),
-                            "expired_token" => "The code expired, try again".to_string(),
-                            other => format!("Microsoft: {}", other),
-                        }));
-                        return;
-                    }
-                    None => {}
+                    continue;
                 }
-                let id_token = j["id_token"].as_str().unwrap_or("").to_string();
-                let r = http::api(&api, "", "POST", "/auth/microsoft", Some(serde_json::json!({ "id_token": id_token })));
-                match r {
-                    Ok(r) if r.ok() => {
-                        let j = r.json();
-                        let _ = tx.send(Msg::SignedIn {
-                            token: j["token"].as_str().unwrap_or("").to_string(),
-                            name: j["name"].as_str().map(|s| s.to_string()),
-                            expires: j["expires"].as_u64().unwrap_or(0),
-                        });
-                    }
-                    Ok(r) => {
-                        let _ = tx.send(Msg::AuthError(r.error()));
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Msg::AuthError(e));
-                    }
-                }
+                let _ = tx.send(Msg::SignedIn {
+                    token: j["token"].as_str().unwrap_or("").to_string(),
+                    name: j["name"].as_str().map(|s| s.to_string()),
+                    expires: j["expires"].as_u64().unwrap_or(0),
+                });
                 return;
             }
             let _ = tx.send(Msg::AuthError("The code expired, try again".into()));
@@ -647,7 +627,7 @@ impl Launcher {
 
     /// online services can't be reached (or aren't set up yet): singleplayer still works
     fn offline_allowed(&self) -> bool {
-        self.api_checked && (self.api.is_none() || self.ms_client.as_deref().map(|c| c.starts_with("__") || c.is_empty()).unwrap_or(true))
+        self.api_checked && (self.api.is_none() || self.ms_client.is_none())
     }
 
     fn play(&mut self, join: Option<String>) {
@@ -999,9 +979,9 @@ impl EventHandler for Launcher {
                 Auth::LoggedOut => {
                     let s = "Sign in to play";
                     fg.text_s(s, w * 0.5 - Batch::text_width(s, u * 2.0) * 0.5, cy + 14.0 * u, u * 2.0, [0.6, 0.95, 1.0, 1.0]);
-                    let s2 = "Use your Microsoft account. You'll stay signed in for 7 days.";
+                    let s2 = "Use your Google account. You'll stay signed in for 7 days.";
                     fg.text_s(s2, w * 0.5 - Batch::text_width(s2, u * 0.8) * 0.5, cy + 36.0 * u, u * 0.8, [0.85, 0.85, 1.0, 0.9]);
-                    self.button(&mut fg, w * 0.5 - 90.0 * u, cy + 54.0 * u, 180.0 * u, 26.0 * u, "Sign in with Microsoft", self.api.is_some(), [0.18, 0.45, 0.85, 0.95], u * 1.2, Act::SignIn);
+                    self.button(&mut fg, w * 0.5 - 90.0 * u, cy + 54.0 * u, 180.0 * u, 26.0 * u, "Sign in with Google", self.api.is_some(), [0.18, 0.45, 0.85, 0.95], u * 1.2, Act::SignIn);
                     if self.offline_allowed() {
                         let s3 = "Online services are unavailable right now";
                         fg.text_s(s3, w * 0.5 - Batch::text_width(s3, u * 0.8) * 0.5, cy + 86.0 * u, u * 0.8, [1.0, 0.75, 0.55, 0.95]);
@@ -1009,7 +989,7 @@ impl EventHandler for Launcher {
                     }
                 }
                 Auth::Waiting { code, .. } => {
-                    let s = "Enter this code on the Microsoft page:";
+                    let s = "Enter this code on the Google page:";
                     fg.text_s(s, w * 0.5 - Batch::text_width(s, u) * 0.5, cy + 10.0 * u, u, [0.85, 0.85, 1.0, 1.0]);
                     fg.text_s(&code, w * 0.5 - Batch::text_width(&code, u * 3.0) * 0.5, cy + 26.0 * u, u * 3.0, [1.0, 1.0, 1.0, 1.0]);
                     let s3 = "(already copied - just paste it)";

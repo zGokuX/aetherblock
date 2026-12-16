@@ -3,15 +3,15 @@ main = "src/worker.js"
 compatibility_date = "2025-06-01"
 
 [vars]
-# Microsoft "Application (client) ID" from the Azure app registration (public value)
-MS_CLIENT_ID = "__MS_CLIENT_ID__"
+# Google OAuth client ID ("TVs and Limited Input devices"). Public value.
+# The client secret is stored as the encrypted Cloudflare secret GOOGLE_CLIENT_SECRET.
+GOOGLE_CLIENT_ID = "__GOOGLE_CLIENT_ID__"
 DEV_LOGIN = "0"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "aetherblock"
-database_id = "__DATABASE_ID__"
-migrations_dir = "migrations"
+database_id = "6effcbc8-0985-4eff-9ec4-6b398a14b7f0"
 
 [[durable_objects.bindings]]
 name = "ROOMS"

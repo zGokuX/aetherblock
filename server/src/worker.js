@@ -1,10 +1,8 @@
-// AetherBlock online services: accounts (Microsoft sign-in), unique names,
+// AetherBlock online services: accounts (Google sign-in), unique names,
 // friends, presence, invites and relay rooms for multiplayer.
 
 const SESSION_DAYS = 7;
 const ONLINE_SECS = 75;
-const MS_JWKS = "https://login.microsoftonline.com/consumers/discovery/v2.0/keys";
-const CONSUMERS_TID = "9188040d-6c67-4c5b-b112-36a304b66dad";
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -69,30 +67,33 @@ async function authUser(req, env, url) {
   return { id: u.id, name: u.name, expires: s.exp };
 }
 
-let jwksCache = null;
-let jwksTime = 0;
-async function verifyMicrosoft(env, idToken) {
-  const parts = idToken.split(".");
-  if (parts.length !== 3) throw new Error("bad token");
-  const header = JSON.parse(dec.decode(b64urlDecode(parts[0])));
-  const payload = JSON.parse(dec.decode(b64urlDecode(parts[1])));
-  if (!jwksCache || Date.now() - jwksTime > 3600_000) {
-    jwksCache = await (await fetch(MS_JWKS)).json();
-    jwksTime = Date.now();
-  }
-  const jwk = jwksCache.keys.find((k) => k.kid === header.kid);
-  if (!jwk) throw new Error("unknown key");
-  const key = await crypto.subtle.importKey("jwk", { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: "RS256", ext: true }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64urlDecode(parts[2]), enc.encode(parts[0] + "." + parts[1]));
-  if (!ok) throw new Error("bad signature");
-  if (payload.aud !== env.MS_CLIENT_ID) throw new Error("wrong audience");
-  if (!payload.exp || payload.exp < now() - 60) throw new Error("expired");
-  if (payload.tid && payload.tid !== CONSUMERS_TID) throw new Error("only personal Microsoft accounts");
-  return payload.oid || payload.sub;
+const GOOGLE_DEVICE = "https://oauth2.googleapis.com/device/code";
+const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
+
+const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, created INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS friends (a TEXT NOT NULL, b TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (a, b))",
+  "CREATE TABLE IF NOT EXISTS presence (user TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, status TEXT, room TEXT, world TEXT)",
+  "CREATE TABLE IF NOT EXISTS invites (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL, room TEXT NOT NULL, created INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, host TEXT NOT NULL, world TEXT, created INTEGER NOT NULL)",
+];
+let schemaReady = false;
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  await env.DB.batch(SCHEMA.map((q) => env.DB.prepare(q)));
+  schemaReady = true;
+}
+
+const googleReady = (env) => !!(env.GOOGLE_CLIENT_ID && !env.GOOGLE_CLIENT_ID.startsWith("__") && env.GOOGLE_CLIENT_SECRET);
+
+async function googleForm(url, fields) {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
 }
 
 async function login(env, uid) {
-  const id = "ms:" + uid;
+  const id = uid;
   await env.DB.prepare("INSERT OR IGNORE INTO users (id, name, created) VALUES (?, NULL, ?)").bind(id, now()).run();
   const u = await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(id).first();
   const s = await makeSession(env, id);
@@ -121,22 +122,43 @@ export default {
     try {
       if (req.method === "OPTIONS") return new Response(null, { headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } });
       if (p === "/" || p === "/health") return json({ ok: true, service: "aetherblock", time: now() });
-      if (p === "/config") return json({ ms_client_id: env.MS_CLIENT_ID, session_days: SESSION_DAYS });
+      await ensureSchema(env);
+      if (p === "/config") return json({ google: googleReady(env), session_days: SESSION_DAYS });
 
-      if (p === "/auth/microsoft" && req.method === "POST") {
-        const { id_token } = await req.json();
-        let uid;
-        try {
-          uid = await verifyMicrosoft(env, id_token || "");
-        } catch (e) {
-          return err("Microsoft sign-in failed: " + e.message, 401);
+      // Google sign-in ("TV and limited input" device flow). The client secret stays on the server.
+      if (p === "/auth/google/start" && req.method === "POST") {
+        if (!googleReady(env)) return err("Google sign-in is not configured on the server yet", 503);
+        const r = await googleForm(GOOGLE_DEVICE, { client_id: env.GOOGLE_CLIENT_ID, scope: "openid email profile" });
+        if (r.status !== 200) return err("Google: " + (r.body.error_description || r.body.error || "error"), 502);
+        return json({ device_code: r.body.device_code, user_code: r.body.user_code, verification_url: r.body.verification_url, interval: r.body.interval || 5, expires_in: r.body.expires_in });
+      }
+      if (p === "/auth/google/poll" && req.method === "POST") {
+        if (!googleReady(env)) return err("Google sign-in is not configured on the server yet", 503);
+        const { device_code } = await req.json();
+        const r = await googleForm(GOOGLE_TOKEN, {
+          client_id: env.GOOGLE_CLIENT_ID,
+          client_secret: env.GOOGLE_CLIENT_SECRET,
+          device_code: String(device_code || ""),
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        });
+        if (r.status !== 200) {
+          const e = r.body.error || "error";
+          if (e === "authorization_pending" || e === "slow_down") return json({ pending: true, slow: e === "slow_down" });
+          if (e === "access_denied") return err("Sign-in was cancelled", 401);
+          if (e === "expired_token") return err("The code expired - please try again", 401);
+          return err("Google: " + (r.body.error_description || e), 401);
         }
-        return login(env, uid);
+        // the id_token comes straight from Google over TLS, so its claims can be trusted
+        const parts = String(r.body.id_token || "").split(".");
+        if (parts.length !== 3) return err("Google sign-in failed", 401);
+        const claims = JSON.parse(dec.decode(b64urlDecode(parts[1])));
+        if (claims.aud !== env.GOOGLE_CLIENT_ID || !claims.sub) return err("Google sign-in failed", 401);
+        return login(env, "g:" + claims.sub);
       }
       if (p === "/auth/dev" && req.method === "POST") {
         if (env.DEV_LOGIN !== "1") return err("disabled", 404);
         const { id } = await req.json();
-        return login(env, "dev-" + id);
+        return login(env, "dev:" + id);
       }
 
       const me = await authUser(req, env, url);

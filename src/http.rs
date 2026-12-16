@@ -67,7 +67,7 @@ pub fn api(api: &str, token: &str, method: &str, path: &str, body: Option<serde_
     request(method, &url, b.as_deref(), &[("authorization", &auth), ("content-type", "application/json")])
 }
 
-/// application/x-www-form-urlencoded POST (Microsoft OAuth)
+/// application/x-www-form-urlencoded POST 
 pub fn form(url: &str, fields: &[(&str, &str)]) -> Result<Resp, String> {
     let body: Vec<String> = fields.iter().map(|(k, v)| format!("{}={}", k, urlencode(v))).collect();
     request("POST", url, Some(&body.join("&")), &[("content-type", "application/x-www-form-urlencoded")])

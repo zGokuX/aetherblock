@@ -304,7 +304,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
             }
             match &st.session {
                 None => {
-                    v.push(Item { x: cx, y: y + 10.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("Sign in with your Microsoft account in the launcher".into(), u, [1.0, 1.0, 1.0, 0.95]) });
+                    v.push(Item { x: cx, y: y + 10.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("Sign in with your Google account in the launcher".into(), u, [1.0, 1.0, 1.0, 0.95]) });
                     v.push(Item { x: cx, y: y + 24.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("to play with your friends.".into(), u, [1.0, 1.0, 1.0, 0.95]) });
                     y += 50.0 * u;
                 }
