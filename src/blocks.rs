@@ -189,8 +189,7 @@ pub mod t {
     pub const FACE: u8 = 77;
     pub const HAIR: u8 = 78;
     pub const PANTS: u8 = 79;
-    pub const PALETTE0: u8 = 80; // 80..82: character colour palette
-    pub const NUM_TILES: usize = 83;
+    pub const NUM_TILES: usize = 80;
 }
 
 use Shape::*;

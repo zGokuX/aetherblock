@@ -19,15 +19,6 @@ mod ui;
 #[path = "../http.rs"]
 #[allow(dead_code)]
 mod http;
-#[path = "../character.rs"]
-#[allow(dead_code)]
-mod character;
-#[allow(dead_code)]
-mod world {
-    pub fn save_path() -> std::path::PathBuf {
-        std::path::PathBuf::from("game/aetherblock_world.dat")
-    }
-}
 
 use miniquad::*;
 use std::path::PathBuf;

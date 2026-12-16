@@ -718,8 +718,8 @@ impl Remote {
 }
 
 /// other players' characters in world space
-pub fn avatar_geom(r: &Remote, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
     let pose = crate::character::Pose { walk: r.anim, amount: (r.speed / 4.3).min(1.0), swing: r.swing, pitch: -r.pitch, time: time + r.st.id as f32 * 1.7 };
     let base = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.yaw);
-    crate::character::build(&r.look, &pose, base, light, v, ix);
+    crate::character::build(skin, &pose, base, light, v, ix);
 }

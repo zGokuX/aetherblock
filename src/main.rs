@@ -204,6 +204,7 @@ pub struct Stage {
     pub test_built: bool,
     pub look: character::Look,
     pub look_spin: f32,
+    skins: HashMap<character::Look, (TextureId, Arc<character::Skin>)>,
     avatar_buf: DynBuf,
     rain: f32,
     hand_lag: Vec2,
@@ -283,7 +284,7 @@ impl Stage {
         let line_buf = DynBuf::new(&mut *ctx, 24 * 9, 24);
         let ui_buf = DynBuf::new(&mut *ctx, 16000 * 4 * 8, 16000 * 6);
         let icon_buf = DynBuf::new(&mut *ctx, 800 * 4 * 8, 800 * 6);
-        let held_buf = DynBuf::new(&mut *ctx, 300 * 12, 450);
+        let held_buf = DynBuf::new(&mut *ctx, 2400 * 12, 3600);
         let item_buf = DynBuf::new(&mut *ctx, 128 * 120 * 12, 128 * 180);
         let avatar_buf = DynBuf::new(&mut *ctx, 33 * 2600 * 12, 33 * 3900);
         let (mp_tx, mp_rx) = std::sync::mpsc::channel();
@@ -410,6 +411,7 @@ impl Stage {
                 l
             }),
             look_spin: 0.0,
+            skins: HashMap::new(),
             avatar_buf,
             rain: 0.0,
             hand_lag: Vec2::ZERO,
@@ -640,6 +642,24 @@ impl Stage {
         self.worlds = world::list_worlds();
         self.sel_world = None;
         self.world_scroll = 0;
+    }
+
+    /// textured model for a look (cached, the texture is created on first use)
+    fn skin_for(&mut self, look: character::Look) -> (TextureId, Arc<character::Skin>) {
+        if let Some(s) = self.skins.get(&look) {
+            return s.clone();
+        }
+        if self.skins.len() > 48 {
+            for (_, (t, _)) in self.skins.drain() {
+                self.ctx.delete_texture(t);
+            }
+        }
+        let sk = character::make_skin(&look);
+        let tex = self.ctx.new_texture_from_rgba8(sk.w as u16, sk.h as u16, &sk.rgba);
+        self.ctx.texture_set_filter(tex, FilterMode::Nearest, MipmapFilterMode::None);
+        let e = (tex, Arc::new(sk));
+        self.skins.insert(look, e.clone());
+        e
     }
 
     pub fn reset_world_public_menu(&mut self) {
@@ -1361,7 +1381,8 @@ impl Stage {
         let id = self.hotbar[self.slot];
         let mut v: Vec<f32> = Vec::with_capacity(200 * 12);
         let mut ix: Vec<u32> = Vec::new();
-        character::fp_arm(&self.look, light, &mut v, &mut ix);
+        let (_, sk) = self.skin_for(self.look);
+        character::fp_arm(&sk, light, &mut v, &mut ix);
         let na = ix.len() as i32;
         if id != AIR {
             item_geom(id, light, &mut v, &mut ix);
@@ -1887,36 +1908,52 @@ impl EventHandler for Stage {
             }
         }
 
-        // other players (and the character preview in the editor)
+        // other players (and the character preview in the editor), one texture per character
         let preview = self.screen == Screen::Character;
         if preview || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
-            {
-                let mut v: Vec<f32> = Vec::new();
-                let mut ix: Vec<u32> = Vec::new();
-                if preview {
-                    let dh = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::NEG_Z);
-                    let rh = Vec3::new(-dh.z, 0.0, dh.x);
-                    let feet = eye + dh * 3.0 - rh * 0.95 - Vec3::Y * 1.0;
-                    let face = (-dh.x).atan2(dh.z);
-                    let t = self.time as f32;
-                    let ang = face + (t * 0.45).sin() * 0.7 + self.look_spin;
-                    let pose = character::Pose { walk: 0.0, amount: 0.0, swing: 0.0, pitch: 0.0, time: t };
-                    character::build(&self.look, &pose, Mat4::from_translation(feet) * Mat4::from_rotation_y(-ang), (1.0, 0.0), &mut v, &mut ix);
+            let mut v: Vec<f32> = Vec::new();
+            let mut ix: Vec<u32> = Vec::new();
+            let mut draws: Vec<(TextureId, i32, i32)> = Vec::new();
+            let t = self.time as f32;
+            if preview {
+                let (tex, sk) = self.skin_for(self.look);
+                let dh = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::NEG_Z);
+                let rh = Vec3::new(-dh.z, 0.0, dh.x);
+                let feet = eye + dh * 3.3 - rh * 1.05 - Vec3::Y * 1.12;
+                let face = (-dh.x).atan2(dh.z);
+                let ang = face + (t * 0.45).sin() * 0.7 + self.look_spin;
+                let pose = character::Pose { walk: 0.0, amount: 0.0, swing: 0.0, pitch: 0.0, time: t };
+                let start = ix.len() as i32;
+                character::build(&sk, &pose, Mat4::from_translation(feet) * Mat4::from_rotation_y(-ang), (1.0, 0.0), &mut v, &mut ix);
+                draws.push((tex, start, ix.len() as i32 - start));
+            }
+            let players: Vec<(character::Look, Vec3)> = self.mp.as_ref().map(|m| m.players.values().map(|r| (r.look, r.pos)).collect()).unwrap_or_default();
+            let mut ids: Vec<u32> = self.mp.as_ref().map(|m| m.players.keys().cloned().collect()).unwrap_or_default();
+            ids.sort();
+            let _ = players;
+            for id in ids {
+                let Some(look) = self.mp.as_ref().and_then(|m| m.players.get(&id)).map(|r| r.look) else { continue };
+                let (tex, sk) = self.skin_for(look);
+                let Some(r) = self.mp.as_ref().and_then(|m| m.players.get(&id)) else { continue };
+                if (r.pos - eye).length_squared() > 160.0 * 160.0 {
+                    continue;
                 }
-                let players: Vec<&mp::Remote> = self.mp.as_ref().map(|m| m.players.values().collect()).unwrap_or_default();
-                for r in players {
-                    if (r.pos - eye).length_squared() > 160.0 * 160.0 {
+                let l = self.world.light(r.pos.x.floor() as i32, (r.pos.y + 1.0).floor() as i32, r.pos.z.floor() as i32);
+                let start = ix.len() as i32;
+                mp::avatar_geom(r, &sk, t, l, &mut v, &mut ix);
+                draws.push((tex, start, ix.len() as i32 - start));
+            }
+            let n = self.avatar_buf.upload(&mut *self.ctx, &v, &ix, 12);
+            if n > 0 {
+                self.ctx.apply_pipeline(&self.pipes.block);
+                self.ctx.apply_uniforms(UniformsSource::table(&bu));
+                for (tex, start, count) in draws {
+                    let count = count.min(n - start);
+                    if count <= 0 {
                         continue;
                     }
-                    let l = self.world.light(r.pos.x.floor() as i32, (r.pos.y + 1.0).floor() as i32, r.pos.z.floor() as i32);
-                    mp::avatar_geom(r, self.time as f32, l, &mut v, &mut ix);
-                }
-                let n = self.avatar_buf.upload(&mut *self.ctx, &v, &ix, 12);
-                if n > 0 {
-                    self.ctx.apply_pipeline(&self.pipes.block);
-                    self.ctx.apply_uniforms(UniformsSource::table(&bu));
-                    self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.avatar_buf.vb], index_buffer: self.avatar_buf.ib, images: vec![self.atlas_tex, self.avg_tex, self.shadow.tex] });
-                    self.ctx.draw(0, n, 1);
+                    self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.avatar_buf.vb], index_buffer: self.avatar_buf.ib, images: vec![tex, tex, self.shadow.tex] });
+                    self.ctx.draw(start, count, 1);
                 }
             }
         }
@@ -2062,8 +2099,11 @@ impl EventHandler for Stage {
             self.ctx.apply_pipeline(&self.pipes.held);
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.held_buf.vb], index_buffer: self.held_buf.ib, images: vec![self.atlas_tex, self.avg_tex, self.shadow.tex] });
             if na > 0 {
+                let (stex, _) = self.skin_for(self.look);
+                self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.held_buf.vb], index_buffer: self.held_buf.ib, images: vec![stex, stex, self.shadow.tex] });
                 self.ctx.apply_uniforms(UniformsSource::table(&hu));
                 self.ctx.draw(0, na, 1);
+                self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.held_buf.vb], index_buffer: self.held_buf.ib, images: vec![self.atlas_tex, self.avg_tex, self.shadow.tex] });
             }
             if nb > 0 {
                 hu.mvp = mat(hproj * model);

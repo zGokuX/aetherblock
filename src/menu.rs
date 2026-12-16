@@ -281,14 +281,14 @@ pub fn items(st: &Stage) -> Vec<Item> {
         Screen::Character => {
             let pw = 250.0 * u;
             let x0 = (w * 0.56).min(w - pw - 20.0 * u);
-            let rh = 15.0 * u;
-            let rg = 3.0 * u;
+            let rh = 14.0 * u;
+            let rg = 2.5 * u;
             let rows = crate::character::LOOK_LEN as f32;
             let total = 26.0 * u + rows * (rh + rg) + 8.0 * u + bh;
             let mut y = ((h - total) * 0.5).max(10.0 * u);
             v.push(Item { x: x0 + pw * 0.5, y, w: 0.0, h: 0.0, kind: Kind::Label("Character".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
             y += 26.0 * u;
-            for f in 0..crate::character::LOOK_LEN {
+            for f in crate::character::EDITOR_ORDER {
                 let ly = y + (rh - 7.0 * u) * 0.5;
                 v.push(Item { x: x0, y: ly, w: 1.0, h: 0.0, kind: Kind::Label(crate::character::FIELD_NAMES[f].into(), u, [0.85, 0.85, 1.0, 1.0]) });
                 let bx0 = x0 + 98.0 * u;
