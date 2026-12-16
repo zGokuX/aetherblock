@@ -1,3 +1,15 @@
+v0.5.0 - Deeper world, rain & a real hand
+- World height raised to 384 blocks: mountains now reach ~320 without being cut off (old worlds are converted)
+- Mega caverns: rare, enormous underground halls
+- Underground biomes that paint the caves: Dripstone caves, Amethyst caves, Basalt & Magma caves, Frost caves, Lush caves
+- Ancient ruins: buried temple halls with pillars, lanterns, urns, a golden altar and a chest; broken stone circles on the surface
+- New blocks: Dripstone, Basalt, Magma, Amethyst, Ancient Bricks (and mossy), Ancient Pillar, Ancient Urn, Ancient Chest, Gilded Block
+- Weather: rain comes and goes, with grey sky, thick clouds, fog, rain streaks and splashes; storms with lightning and thunder
+- Rain sounds change when you are indoors or under a roof (muffled rumble and drops tapping on the roof)
+- Snow falls instead of rain in cold biomes and high mountains; no rain in deserts
+- New first-person hand: sleeve with cuff, palm, curled fingers and thumb; held blocks sit in your hand
+- Hand animations: Minecraft-style punch arc, walking sway, breathing, lag when turning, equip and place animations
+
 v0.4.0 - Main menu & worlds
 - New main menu: Singleplayer, Multiplayer (coming soon), Options, Quit Game
 - Singleplayer: list of your worlds with last played time, mode and seed

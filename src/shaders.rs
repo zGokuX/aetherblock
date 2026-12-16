@@ -348,7 +348,7 @@ void main() {
     // mie glow around the sun
     col += vec3(1.0, 0.85, 0.65) * pow(max(d, 0.0), 40.0) * 0.5 * day;
 
-    float night = 1.0 - smoothstep(0.0, 0.45, day);
+    float night = (1.0 - smoothstep(0.0, 0.45, day)) * (1.0 - hor.a);
     if (night > 0.01 && y > -0.05) {
         vec3 sd = dir * 230.0;
         vec3 cell = floor(sd);
@@ -372,9 +372,10 @@ void main() {
         }
     }
 
-    float sunDisc = smoothstep(0.99955, 0.99975, d);
+    float rain = hor.a;
+    float sunDisc = smoothstep(0.99955, 0.99975, d) * (1.0 - rain);
     col += vec3(18.0, 15.0, 11.0) * sunDisc;
-    col += vec3(1.0, 0.8, 0.55) * pow(max(d, 0.0), 600.0) * 3.0;
+    col += vec3(1.0, 0.8, 0.55) * pow(max(d, 0.0), 600.0) * 3.0 * (1.0 - rain);
     float md = dot(dir, -S);
     float moon = smoothstep(0.99955, 0.9997, md);
     col += vec3(1.6, 1.7, 2.0) * moon * (0.7 + 0.3 * h2(floor(dir.xy * 900.0)));
@@ -382,22 +383,23 @@ void main() {
 
     float alpha = 0.0;
     if (y > 0.0) {
-        float ch = 300.0;
+        float ch = 430.0;
         float t = (ch - cam.y) / max(y, 0.02);
         vec2 p = cam.xz + dir.xz * t;
         vec2 q = p * 0.0035 + vec2(cam.w * 0.004, cam.w * 0.0015);
         float n = fbm(q);
-        float cov = smoothstep(0.48, 0.78, n);
+        float cov = smoothstep(0.48 - 0.42 * rain, 0.78 - 0.3 * rain, n);
         float shade = fbm(q * 1.7 + 4.0);
         vec3 cl = mix(vec3(0.03, 0.035, 0.06), vec3(0.95, 0.95, 0.95), day);
         cl = mix(cl, vec3(1.0, 0.55, 0.35), sunset * 0.6 * smoothstep(-0.2, 0.2, S.y));
         cl *= 0.7 + 0.4 * shade;
+        cl *= mix(1.0, 0.42 + 0.25 * shade, rain);
         cl += vec3(1.0, 0.8, 0.6) * pow(max(d, 0.0), 6.0) * 0.8 * day * (1.0 - cov * 0.5);
         float fade = smoothstep(0.0, 0.18, y) * exp(-t * 0.00025);
         col = mix(col, cl, cov * fade * 0.92);
         alpha = cov * fade * 0.9;
     }
-    frag = vec4(col, alpha);
+    frag = vec4(col, max(alpha, rain * 0.9));
 }
 "#;
 

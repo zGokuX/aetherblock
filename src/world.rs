@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 pub const CW: usize = 16;
-pub const CH: usize = 256;
+pub const CH: usize = 384;
 pub const CHUNK_VOL: usize = CW * CW * CH;
 
 #[inline]
@@ -264,6 +264,10 @@ pub fn read_save(path: &std::path::Path) -> Option<SaveData> {
             for _ in 0..pair[0] {
                 b.push(pair[1]);
             }
+        }
+        // worlds from v0.3/v0.4 were 256 blocks tall: pad with air on top
+        if b.len() == CW * CW * 256 && CHUNK_VOL > b.len() {
+            b.resize(CHUNK_VOL, AIR);
         }
         if b.len() == CHUNK_VOL {
             chunks.push(((cx, cz), b));

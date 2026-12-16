@@ -19,6 +19,7 @@ pub enum Sfx {
     Whoosh,
     Hiss,
     Pop,
+    Thunder,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -31,9 +32,11 @@ pub enum Amb {
     Glade,
     Lava,
     Underwater,
+    Rain,
+    RainIndoor,
 }
 
-pub const AMBS: [Amb; 8] = [Amb::Wind, Amb::Birds, Amb::Crickets, Amb::Cave, Amb::Ocean, Amb::Glade, Amb::Lava, Amb::Underwater];
+pub const AMBS: [Amb; 10] = [Amb::Wind, Amb::Birds, Amb::Crickets, Amb::Cave, Amb::Ocean, Amb::Glade, Amb::Lava, Amb::Underwater, Amb::Rain, Amb::RainIndoor];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
@@ -542,6 +545,97 @@ fn brown(r: &mut Rng, n: usize) -> Vec<f32> {
     v
 }
 
+fn amb_rain() -> Vec<f32> {
+    // outdoor rain: a bed of fine hiss plus thousands of individual drop ticks
+    let mut r = Rng(31);
+    let n = (12.0 * SR) as usize;
+    let mut o = vec![0.0f32; n];
+    for x in o.iter_mut() {
+        *x = r.n() * 0.35;
+    }
+    filt(&mut o, 1, 900.0, 0.7);
+    filt(&mut o, 0, 7000.0, 0.7);
+    let mut drops = vec![0.0f32; n];
+    for _ in 0..9000 {
+        let at = r.f() * 11.9;
+        let amp = r.f().powf(3.0) * 0.9 + 0.05;
+        let len = 0.0015 + r.f() * 0.002;
+        micro(&mut drops, &mut r, at, len, amp);
+    }
+    filt(&mut drops, 2, 3200.0, 0.8);
+    for i in 0..n {
+        let t = i as f32 / SR;
+        o[i] = o[i] * (0.85 + 0.15 * (t * 0.37).sin()) + drops[i] * 1.6;
+    }
+    normalize(&mut o, 0.55);
+    make_loop(o, 1.5)
+}
+
+fn amb_rain_indoor() -> Vec<f32> {
+    // rain heard from inside: muffled rumble + drops tapping on the roof above
+    let mut r = Rng(37);
+    let n = (12.0 * SR) as usize;
+    let b = brown(&mut r, n);
+    let mut o = vec![0.0f32; n];
+    for i in 0..n {
+        o[i] = b[i] * 5.0 + r.n() * 0.04;
+    }
+    filt(&mut o, 0, 420.0, 0.7);
+    let mut taps = vec![0.0f32; n];
+    for _ in 0..1400 {
+        let at = r.f() * 11.9;
+        let a = 0.3 + r.f() * 0.7;
+        micro(&mut taps, &mut r, at, 0.004, a);
+    }
+    filt(&mut taps, 2, 700.0, 2.5);
+    filt(&mut taps, 0, 1200.0, 0.7);
+    for i in 0..n {
+        o[i] += taps[i] * 2.2;
+    }
+    normalize(&mut o, 0.5);
+    make_loop(o, 1.5)
+}
+
+fn thunder(seed: u32) -> Vec<f32> {
+    let mut r = Rng(seed * 97 + 11);
+    let dur = 6.0;
+    let mut o = buf(dur);
+    let n = o.len();
+    let b = brown(&mut r, n);
+    // rolling rumble with a few bursts
+    let mut envs = vec![0.0f32; n];
+    let mut bursts = vec![(0.0f32, 1.0f32)];
+    for _ in 0..5 {
+        bursts.push((0.2 + r.f() * 3.5, 0.3 + r.f() * 0.6));
+    }
+    for i in 0..n {
+        let t = i as f32 / SR;
+        let mut e = 0.0f32;
+        for &(bt, ba) in &bursts {
+            if t >= bt {
+                e += ba * (-(t - bt) / 1.1).exp() * (1.0 - (-(t - bt) / 0.03).exp());
+            }
+        }
+        envs[i] = e;
+    }
+    for i in 0..n {
+        o[i] = b[i] * 9.0 * envs[i];
+    }
+    filt(&mut o, 0, 260.0, 0.7);
+    // initial crack
+    let mut crack = buf(0.4);
+    micro(&mut crack, &mut r, 0.0, 0.25, 1.0);
+    filt(&mut crack, 0, 2500.0, 0.7);
+    for i in 0..crack.len() {
+        o[i] += crack[i] * 0.4;
+    }
+    for x in o.iter_mut() {
+        *x = (*x * 1.4).tanh();
+    }
+    normalize(&mut o, 0.95);
+    o
+}
+
 fn amb_wind() -> Vec<f32> {
     let mut r = Rng(1);
     let n = (14.0 * SR) as usize;
@@ -815,6 +909,11 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
     send(Key::Sfx(Sfx::Whoosh, 0), whoosh());
     send(Key::Sfx(Sfx::Hiss, 0), hiss());
     send(Key::Sfx(Sfx::Pop, 0), pop());
+    for v in 0..3u8 {
+        send(Key::Sfx(Sfx::Thunder, v), thunder(v as u32));
+    }
+    send(Key::Amb(Amb::Rain), amb_rain());
+    send(Key::Amb(Amb::RainIndoor), amb_rain_indoor());
     send(Key::Amb(Amb::Wind), amb_wind());
     send(Key::Amb(Amb::Cave), amb_cave());
     send(Key::Amb(Amb::Birds), amb_birds());
@@ -924,7 +1023,7 @@ impl Audio {
         let variants = match s {
             Sfx::Step(_) => 4,
             Sfx::Break(_) | Sfx::Place(_) => 4,
-            Sfx::Swim | Sfx::Drip => 3,
+            Sfx::Swim | Sfx::Drip | Sfx::Thunder => 3,
             _ => 1,
         };
         let v = (self.rng.f() * variants as f32) as u8 % variants;

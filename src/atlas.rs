@@ -678,6 +678,176 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         c
     };
 
+    tiles[t::DRIPSTONE as usize] = {
+        let mut d = noisy(0x8a6f58, 0.1, 401);
+        for y in 0..TILE {
+            let band = ((y as f32 * 0.9 + hash(0, y as i32 / 3, 402) * 2.0).sin() * 0.5 + 0.5) * 0.25;
+            for x in 0..TILE {
+                let p = d[y][x];
+                let k = 0.85 + band;
+                d[y][x] = [(p[0] as f32 * k) as u8, (p[1] as f32 * k) as u8, (p[2] as f32 * k) as u8, 255];
+            }
+        }
+        speckle(&mut d, 0xa88a6c, 0.08, 403, false);
+        d
+    };
+    tiles[t::BASALT as usize] = {
+        let mut b = noisy(0x3c3a40, 0.14, 411);
+        for y in 0..TILE {
+            for x in [0usize, 5, 10, 15] {
+                b[y][x] = px(rgb(0x27262b), 255);
+            }
+        }
+        b
+    };
+    tiles[t::BASALT_TOP as usize] = {
+        let mut b = noisy(0x45434a, 0.12, 412);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let dx = (x as f32 - 7.5).abs();
+                let dy = (y as f32 - 7.5).abs();
+                if (dx + dy * 0.6 - 6.0).abs() < 0.7 {
+                    b[y][x] = px(rgb(0x2a292e), 255);
+                }
+            }
+        }
+        b
+    };
+    tiles[t::MAGMA as usize] = {
+        let mut m = noisy(0x4a1d12, 0.2, 421);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let n = hash(x as i32 / 3 + y as i32 % 2, y as i32 / 3, 422);
+                let crack = ((x as i32 * 3 + y as i32 * 5 + (n * 6.0) as i32) % 7) == 0;
+                if crack || n > 0.86 {
+                    let hot = hash(x as i32, y as i32, 423);
+                    m[y][x] = px(lerp(rgb(0xff5a10), rgb(0xffd060), hot), 255);
+                }
+            }
+        }
+        m
+    };
+    tiles[t::AMETHYST as usize] = {
+        let mut a = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let f = ((x as f32 * 0.7 - y as f32 * 0.4).sin() * 0.5 + 0.5) * 0.35;
+                let n = hash(x as i32 / 2, y as i32 / 2, 431);
+                let mut c = lerp(rgb(0x5b2f9a), rgb(0xb98cf0), f + n * 0.4);
+                if hash(x as i32, y as i32, 432) > 0.94 {
+                    c = rgb(0xf0e0ff);
+                }
+                a[y][x] = px(c, 255);
+            }
+        }
+        a
+    };
+    let ancient = |seed: u32, moss: bool| {
+        let mut b = bricks(0x4f4b45, 0x8d8674, 8, 5, seed);
+        // cracks
+        for i in 0..4 {
+            let mut x = (hash(i, 0, seed + 1) * 15.0) as i32;
+            let mut y = (hash(i, 1, seed + 1) * 15.0) as i32;
+            for _ in 0..5 {
+                if (0..16).contains(&x) && (0..16).contains(&y) {
+                    b[y as usize][x as usize] = px(rgb(0x3a3732), 255);
+                }
+                x += if hash(x, y, seed + 2) > 0.5 { 1 } else { -1 };
+                y += 1;
+            }
+        }
+        if moss {
+            speckle(&mut b, 0x4f7a32, 0.28, seed + 3, true);
+            speckle(&mut b, 0x6a9a42, 0.08, seed + 4, false);
+        }
+        b
+    };
+    tiles[t::ANCIENT_BRICKS as usize] = ancient(441, false);
+    tiles[t::MOSSY_BRICKS as usize] = ancient(442, true);
+    tiles[t::PILLAR as usize] = {
+        let mut p = noisy(0x9a9482, 0.06, 451);
+        for y in 0..TILE {
+            for x in [2usize, 6, 9, 13] {
+                p[y][x] = px(rgb(0x6e695c), 255);
+            }
+            if y < 2 || y > 13 {
+                for x in 0..TILE {
+                    p[y][x] = px(rgb(0xb0aa96), 255);
+                }
+            }
+        }
+        // carved glyph band
+        for x in 3..13usize {
+            if hash(x as i32, 7, 452) > 0.45 {
+                p[7][x] = px(rgb(0x3fa8b8), 255);
+            }
+        }
+        p
+    };
+    tiles[t::PILLAR_TOP as usize] = {
+        let mut p = noisy(0xa39d8a, 0.05, 453);
+        for i in 0..TILE {
+            p[0][i] = px(rgb(0x6e695c), 255);
+            p[15][i] = px(rgb(0x6e695c), 255);
+            p[i][0] = px(rgb(0x6e695c), 255);
+            p[i][15] = px(rgb(0x6e695c), 255);
+        }
+        p
+    };
+    tiles[t::URN as usize] = {
+        let mut u = noisy(0x9c5a32, 0.12, 461);
+        for y in 0..TILE {
+            if y % 5 == 2 {
+                for x in 0..TILE {
+                    u[y][x] = px(rgb(0xd8b45a), 255);
+                }
+            }
+        }
+        u
+    };
+    tiles[t::CHEST_SIDE as usize] = {
+        let mut c = bricks(0x4a3220, 0x7a5532, 16, 4, 471);
+        for y in 0..TILE {
+            c[y][0] = px(rgb(0xc9a23a), 255);
+            c[y][15] = px(rgb(0xc9a23a), 255);
+        }
+        for x in 0..TILE {
+            c[0][x] = px(rgb(0xc9a23a), 255);
+            c[15][x] = px(rgb(0xc9a23a), 255);
+            c[6][x] = px(rgb(0x2a1c12), 255);
+        }
+        for y in 5..9usize {
+            for x in 7..9usize {
+                c[y][x] = px(rgb(0xf0d060), 255);
+            }
+        }
+        c
+    };
+    tiles[t::CHEST_TOP as usize] = {
+        let mut c = bricks(0x4a3220, 0x7a5532, 16, 4, 472);
+        for i in 0..TILE {
+            c[0][i] = px(rgb(0xc9a23a), 255);
+            c[15][i] = px(rgb(0xc9a23a), 255);
+            c[i][0] = px(rgb(0xc9a23a), 255);
+            c[i][15] = px(rgb(0xc9a23a), 255);
+        }
+        c
+    };
+    tiles[t::GILDED as usize] = {
+        let mut g = noisy(0xd9a92e, 0.1, 481);
+        speckle(&mut g, 0xffe37a, 0.12, 482, false);
+        speckle(&mut g, 0x9c6e18, 0.1, 483, true);
+        g
+    };
+    tiles[t::RAIN as usize] = {
+        let mut r = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            r[y][7] = [200, 215, 235, 200];
+            r[y][8] = [200, 215, 235, 120];
+        }
+        r
+    };
+
     let mut atlas = vec![0u8; ATLAS * ATLAS * 4];
     // average colour per tile -> small 16x16 texture used for distant (anti-shimmer) sampling
     let mut avg = vec![0u8; PER_ROW * PER_ROW * 4];

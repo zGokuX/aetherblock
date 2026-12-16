@@ -253,7 +253,7 @@ impl Generator {
         // mountains: low erosion, inland
         let mamt = smoothstep(0.12, -0.45, ero) * inland;
         let crags = (1.0 - (self.hn.fbm2(wx / 95.0 + 33.0, wz / 95.0, 4) * 2.2).abs().min(1.0)).powf(2.0);
-        let peaks = pv.powf(1.7) * 160.0 * mamt + mamt * 20.0 + crags * 34.0 * mamt * (0.3 + pv);
+        let peaks = pv.powf(1.6) * 215.0 * mamt + mamt * 24.0 + crags * 44.0 * mamt * (0.3 + pv);
         // rolling hills where erosion is medium; almost flat where it's high
         let rough = spline(ero, &[(-1.0, 18.0), (-0.2, 14.0), (0.15, 7.0), (0.45, 2.5), (1.0, 1.2)]);
         let hills = self.hn.fbm2(wx / 170.0, wz / 170.0, 5) * 2.0 * rough;
@@ -269,7 +269,8 @@ impl Generator {
             let bed = SEA as f32 - 3.0 - smoothstep(rw, 0.0, rv) * 3.0;
             h = h + (bed - h).min(0.0) * river;
         }
-        let height = (h as i32).clamp(6, CH as i32 - 12);
+        let h = if h > 300.0 { 300.0 + (h - 300.0) * 0.45 } else { h };
+        let height = (h as i32).clamp(6, CH as i32 - 24);
 
         let temp = self.temp.fbm2(xf / 1100.0, zf / 1100.0, 3) * 2.0 - (height - 90).max(0) as f32 * 0.008;
         let hum = self.hum.fbm2(xf / 900.0, zf / 900.0, 3) * 2.0;
@@ -281,7 +282,7 @@ impl Generator {
             Biome::River
         } else if height <= SEA + 1 && cont < -0.02 && temp > -0.35 {
             Biome::Beach
-        } else if height > 165 {
+        } else if height > 175 {
             Biome::SnowyPeaks
         } else if mamt > 0.35 && height > 105 {
             Biome::Mountains
@@ -324,6 +325,16 @@ impl Generator {
             let depth_bias = ((48 - y) as f32 / 30.0).min(1.0) * 0.08;
             if ch > 0.40 - depth_bias {
                 return true;
+            }
+        }
+        // mega caverns: rare, enormous halls
+        if y > 12 && y < 120 && y < surface - 14 {
+            let mask = self.detail.n2(xf / 520.0, zf / 520.0 + 900.0);
+            if mask > 0.2 {
+                let m = self.cave2.n3(xf / 140.0 - 77.0, yf / 55.0, zf / 140.0) + self.cave.n3(xf / 40.0, yf / 25.0, zf / 40.0 + 3.0) * 0.12;
+                if m > 0.36 - (mask - 0.2) * 0.35 {
+                    return true;
+                }
             }
         }
         // ravines: deep narrow canyons following a noise line
@@ -381,7 +392,7 @@ impl Generator {
                 for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                     slope = slope.max((rh(lx as i32 + dx, lz as i32 + dz) - h).abs());
                 }
-                let snow_line = 150 + (rnd(hash2(wx, wz, s + 6)) * 6.0) as i32 + (self.detail.n2(wx as f32 / 45.0, wz as f32 / 45.0) * 14.0) as i32;
+                let snow_line = 160 + (rnd(hash2(wx, wz, s + 6)) * 6.0) as i32 + (self.detail.n2(wx as f32 / 45.0, wz as f32 / 45.0) * 14.0) as i32;
                 let (mut top, mut filler, mut fill_depth) = match biome {
                     Biome::Desert => (SAND, SANDSTONE, 5),
                     Biome::Beach | Biome::Ocean => {
@@ -532,61 +543,119 @@ impl Generator {
             }
         }
 
-        // ---- cave decoration ----
+        // ---- cave decoration: underground biomes paint the cave walls ----
+        let surface_cold = |bi: Biome| matches!(bi, Biome::Tundra | Biome::SnowyPeaks | Biome::Taiga);
         for lz in 0..CW {
             for lx in 0..CW {
                 let wx = bx + lx as i32;
                 let wz = bz + lz as i32;
                 let h = rh(lx as i32, lz as i32);
-                let lush = self.hum.n2(wx as f32 / 70.0 + 40.0, wz as f32 / 70.0) > 0.2;
+                let sb = rb(lx as i32, lz as i32);
+                let (xf, zf) = (wx as f32, wz as f32);
+                let lush = self.hum.n2(xf / 70.0 + 40.0, zf / 70.0) > 0.2;
+                let drip = self.temp.n2(xf / 110.0 + 300.0, zf / 110.0) > 0.22;
+                let amethyst = self.weird.n2(xf / 90.0 - 200.0, zf / 90.0 + 50.0) > 0.33;
+                let ember = self.weird.n2(xf / 120.0 + 77.0, zf / 120.0) > 0.15;
                 for y in 5..(h - 3).max(5) {
                     let y = y as usize;
                     let i = idx(lx, y, lz);
                     if b[i] != AIR {
                         continue;
                     }
+                    let yi = y as i32;
+                    let cb = if ember && yi < 30 {
+                        4 // basalt & magma
+                    } else if surface_cold(sb) && yi > 30 {
+                        5 // frost
+                    } else if lush {
+                        1
+                    } else if amethyst && yi < 75 {
+                        3
+                    } else if drip {
+                        2
+                    } else {
+                        0
+                    };
+                    let r = rnd(hash3(wx, yi, wz, s + 90));
+                    let stoneish = |v: u8| v == STONE || v == DEEPSLATE || v == GRAVEL;
+                    // paint the surrounding walls
+                    if cb != 0 {
+                        for (dx, dy, dz) in [(1i32, 0i32, 0i32), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                            let nx = lx as i32 + dx;
+                            let nz = lz as i32 + dz;
+                            let ny = yi + dy;
+                            if nx < 0 || nz < 0 || nx >= CW as i32 || nz >= CW as i32 || ny < 1 {
+                                continue;
+                            }
+                            let ni = idx(nx as usize, ny as usize, nz as usize);
+                            if !stoneish(b[ni]) {
+                                continue;
+                            }
+                            let rr = rnd(hash3(wx + dx, ny, wz + dz, s + 95));
+                            b[ni] = match cb {
+                                1 => if rr < 0.8 { CAVE_MOSS } else { MOSSY_STONE },
+                                2 => if rr < 0.85 { DRIPSTONE } else { b[ni] },
+                                3 => if rr < 0.45 { AMETHYST } else if rr < 0.8 { CALCITE } else { b[ni] },
+                                4 => if rr < 0.1 { MAGMA } else if rr < 0.85 { BASALT } else { b[ni] },
+                                _ => if dy == -1 { SNOW } else if rr < 0.6 { ICE } else { b[ni] },
+                            };
+                        }
+                    }
                     let below = b[idx(lx, y - 1, lz)];
                     let above = b[idx(lx, y + 1, lz)];
-                    let r = rnd(hash3(wx, y as i32, wz, s + 90));
-                    let stoneish = |v: u8| v == STONE || v == DEEPSLATE || v == CAVE_MOSS || v == GRAVEL;
+                    let solid_below = def(below).opaque;
+                    let solid_above = def(above).opaque;
                     if below == CRYSTAL && r < 0.35 {
                         b[i] = CRYSTAL_SHARD;
                         continue;
                     }
-                    if stoneish(below) {
-                        if lush {
-                            b[idx(lx, y - 1, lz)] = CAVE_MOSS;
-                            if r < 0.06 {
-                                b[i] = GLOW_SHROOM;
-                            } else if r < 0.16 {
-                                b[i] = TALL_GRASS;
-                            }
-                        } else if r < 0.035 {
-                            b[i] = GLOW_SHROOM;
-                        } else if r < 0.09 {
-                            b[i] = STALAGMITE;
-                        }
+                    if solid_below {
+                        b[i] = match cb {
+                            1 => if r < 0.06 { GLOW_SHROOM } else if r < 0.2 { TALL_GRASS } else { AIR },
+                            2 => if r < 0.2 { STALAGMITE } else { AIR },
+                            3 => if r < 0.14 { CRYSTAL_SHARD } else { AIR },
+                            4 => AIR,
+                            5 => AIR,
+                            _ => if r < 0.03 { GLOW_SHROOM } else if r < 0.08 { STALAGMITE } else { AIR },
+                        };
                         continue;
                     }
-                    if stoneish(above) {
-                        if lush {
-                            if r < 0.22 {
-                                // hanging glow vines, 1-4 long
-                                let len = 1 + (rnd(hash3(wx, y as i32, wz, s + 91)) * 4.0) as usize;
-                                for k in 0..len {
-                                    if y < k + 2 || b[idx(lx, y - k, lz)] != AIR {
-                                        break;
+                    if solid_above {
+                        match cb {
+                            1 => {
+                                if r < 0.25 {
+                                    let len = 1 + (rnd(hash3(wx, yi, wz, s + 91)) * 5.0) as usize;
+                                    for k in 0..len {
+                                        if y < k + 2 || b[idx(lx, y - k, lz)] != AIR {
+                                            break;
+                                        }
+                                        b[idx(lx, y - k, lz)] = GLOW_VINES;
                                     }
-                                    b[idx(lx, y - k, lz)] = GLOW_VINES;
                                 }
                             }
-                        } else if r < 0.08 {
-                            b[i] = STALACTITE;
+                            2 => {
+                                if r < 0.3 {
+                                    b[i] = STALACTITE;
+                                }
+                            }
+                            3 => {
+                                if r < 0.1 {
+                                    b[i] = CRYSTAL_SHARD;
+                                }
+                            }
+                            0 => {
+                                if r < 0.07 {
+                                    b[i] = STALACTITE;
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
             }
         }
+
+        self.ancient_structures(&mut b, cx, cz);
 
         // ---- surface plants ----
         for lz in 0..CW {
@@ -879,6 +948,186 @@ impl Generator {
         }
     }
 
+    /// puts a block if (x,y,z) is inside chunk (cx,cz)
+    fn put(b: &mut [u8], cx: i32, cz: i32, x: i32, y: i32, z: i32, id: u8) {
+        let lx = x - cx * CW as i32;
+        let lz = z - cz * CW as i32;
+        if lx < 0 || lz < 0 || lx >= CW as i32 || lz >= CW as i32 || y < 1 || y >= CH as i32 {
+            return;
+        }
+        let i = idx(lx as usize, y as usize, lz as usize);
+        if b[i] != BEDROCK {
+            b[i] = id;
+        }
+    }
+
+    /// buried temple halls and ruined stone circles
+    fn ancient_structures(&self, b: &mut [u8], cx: i32, cz: i32) {
+        let s = self.seed as u32;
+        let bx = cx * CW as i32;
+        let bz = cz * CW as i32;
+        // ---- underground halls ----
+        let cell = 80;
+        for gz in (bz - 40).div_euclid(cell)..=(bz + CW as i32 + 40).div_euclid(cell) {
+            for gx in (bx - 40).div_euclid(cell)..=(bx + CW as i32 + 40).div_euclid(cell) {
+                let hh = hash2(gx, gz, s + 1500);
+                if rnd(hh) > 0.32 {
+                    continue;
+                }
+                let r = |k: i32| rnd(hash2(gx * 7 + k, gz * 13 - k, s + 1501));
+                let hx = gx * cell + 20 + (r(1) * 40.0) as i32;
+                let hz = gz * cell + 20 + (r(2) * 40.0) as i32;
+                let hy = 16 + (r(3) * 34.0) as i32;
+                if self.column(hx, hz).height < hy + 22 {
+                    continue;
+                }
+                let half_w = 5 + (r(4) * 3.0) as i32;
+                let half_d = 6 + (r(5) * 3.0) as i32;
+                let hgt = 7 + (r(6) * 3.0) as i32;
+                let (x0, x1, z0, z1, y0, y1) = (hx - half_w, hx + half_w, hz - half_d, hz + half_d, hy, hy + hgt);
+                if x1 < bx - 20 || x0 > bx + CW as i32 + 20 || z1 < bz - 20 || z0 > bz + CW as i32 + 20 {
+                    continue;
+                }
+                for y in y0..=y1 {
+                    for z in z0..=z1 {
+                        for x in x0..=x1 {
+                            let shell = x == x0 || x == x1 || z == z0 || z == z1 || y == y0 || y == y1;
+                            let q = rnd(hash3(x, y, z, s + 1502));
+                            let id = if shell {
+                                if y != y0 && q < 0.06 {
+                                    continue; // crumbled holes
+                                }
+                                if q < 0.4 { MOSSY_BRICKS } else { ANCIENT_BRICKS }
+                            } else {
+                                AIR
+                            };
+                            Self::put(b, cx, cz, x, y, z, id);
+                        }
+                    }
+                }
+                // pillars with embedded lanterns along both long sides
+                let mut k = 0;
+                let mut z = z0 + 2;
+                while z <= z1 - 2 {
+                    for x in [x0 + 2, x1 - 2] {
+                        for y in (y0 + 1)..y1 {
+                            let id = if y == y0 + 4 && k % 2 == 0 { LANTERN } else { ANCIENT_PILLAR };
+                            Self::put(b, cx, cz, x, y, z, id);
+                        }
+                    }
+                    k += 1;
+                    z += 3;
+                }
+                // altar with a chest at the far end
+                Self::put(b, cx, cz, hx - 1, y0 + 1, z1 - 2, GILDED);
+                Self::put(b, cx, cz, hx, y0 + 1, z1 - 2, GILDED);
+                Self::put(b, cx, cz, hx + 1, y0 + 1, z1 - 2, GILDED);
+                Self::put(b, cx, cz, hx, y0 + 2, z1 - 2, ANCIENT_CHEST);
+                Self::put(b, cx, cz, hx - 2, y0 + 1, z1 - 1, LANTERN);
+                Self::put(b, cx, cz, hx + 2, y0 + 1, z1 - 1, LANTERN);
+                // urns along the walls
+                for u in 0..8 {
+                    let side = u % 2 == 0;
+                    let ux = if side { x0 + 1 } else { x1 - 1 };
+                    let uz = z0 + 1 + (r(20 + u) * (2 * half_d - 2) as f32) as i32;
+                    Self::put(b, cx, cz, ux, y0 + 1, uz, ANCIENT_URN);
+                }
+                // rubble pile from a collapsed corner
+                let (rx, rz) = (if r(30) > 0.5 { x0 + 2 } else { x1 - 2 }, z0 + 2);
+                for dy in 0..3 {
+                    for dz in -2..=2i32 {
+                        for dx in -2..=2i32 {
+                            if dx * dx + dz * dz + dy * dy * 3 <= 5 && r(40 + dx + dz * 5) > 0.2 {
+                                Self::put(b, cx, cz, rx + dx, y0 + 1 + dy, rz + dz, if dy == 0 { GRAVEL } else { COBBLE });
+                            }
+                        }
+                    }
+                }
+                // entrance corridor
+                let dir = if r(50) > 0.5 { 1 } else { -1 };
+                let sx = if dir > 0 { x1 } else { x0 };
+                for i in 0..18 {
+                    let x = sx + dir * i;
+                    for dz in -1..=1 {
+                        for dy in 1..=3 {
+                            Self::put(b, cx, cz, x, y0 + dy, hz + dz, AIR);
+                        }
+                        Self::put(b, cx, cz, x, y0, hz + dz, if r(60 + i) < 0.3 { MOSSY_BRICKS } else { ANCIENT_BRICKS });
+                    }
+                }
+            }
+        }
+
+        // ---- surface ruins: broken stone circles ----
+        let cell = 112;
+        for gz in (bz - 12).div_euclid(cell)..=(bz + CW as i32 + 12).div_euclid(cell) {
+            for gx in (bx - 12).div_euclid(cell)..=(bx + CW as i32 + 12).div_euclid(cell) {
+                let hh = hash2(gx, gz, s + 1600);
+                if rnd(hh) > 0.3 {
+                    continue;
+                }
+                let r = |k: i32| rnd(hash2(gx * 11 + k, gz * 5 - k, s + 1601));
+                let ox = gx * cell + 16 + (r(1) * 80.0) as i32;
+                let oz = gz * cell + 16 + (r(2) * 80.0) as i32;
+                if ox + 8 < bx || ox - 8 > bx + CW as i32 || oz + 8 < bz || oz - 8 > bz + CW as i32 {
+                    continue;
+                }
+                let c = self.column(ox, oz);
+                if !matches!(c.biome, Biome::Plains | Biome::Forest | Biome::Desert | Biome::Taiga | Biome::Tundra) {
+                    continue;
+                }
+                let rad = 4.0 + r(3) * 2.5;
+                for k in 0..10 {
+                    if r(10 + k) < 0.3 {
+                        continue;
+                    }
+                    let a = k as f32 / 10.0 * std::f32::consts::TAU;
+                    let px = ox + (a.cos() * rad).round() as i32;
+                    let pz = oz + (a.sin() * rad).round() as i32;
+                    let gh = self.column(px, pz).height;
+                    let ph = 1 + (r(20 + k) * 6.0) as i32;
+                    for y in 1..=ph {
+                        let id = if y == ph && r(30 + k) > 0.5 { MOSSY_BRICKS } else { ANCIENT_PILLAR };
+                        Self::put(b, cx, cz, px, gh + y, pz, id);
+                    }
+                    Self::put(b, cx, cz, px, gh, pz, ANCIENT_BRICKS);
+                }
+                // a fallen pillar and an urn in the middle
+                let fy = self.column(ox + 1, oz).height + 1;
+                for i in 0..4 {
+                    Self::put(b, cx, cz, ox - 1 + i, fy, oz + 1, if i == 3 { MOSSY_BRICKS } else { ANCIENT_PILLAR });
+                }
+                Self::put(b, cx, cz, ox, c.height + 1, oz - 1, ANCIENT_URN);
+            }
+        }
+    }
+
+    /// debug helper: position inside the nearest underground hall
+    pub fn find_hall(&self) -> Option<(f32, f32, f32)> {
+        let s = self.seed as u32;
+        let cell = 80;
+        for rr in 0..8 {
+            for gz in -rr..=rr {
+                for gx in -rr..=rr {
+                    let hh = hash2(gx, gz, s + 1500);
+                    if rnd(hh) > 0.32 {
+                        continue;
+                    }
+                    let r = |k: i32| rnd(hash2(gx * 7 + k, gz * 13 - k, s + 1501));
+                    let hx = gx * cell + 20 + (r(1) * 40.0) as i32;
+                    let hz = gz * cell + 20 + (r(2) * 40.0) as i32;
+                    let hy = 16 + (r(3) * 34.0) as i32;
+                    if self.column(hx, hz).height < hy + 22 {
+                        continue;
+                    }
+                    let half_d = 6 + (r(5) * 3.0) as i32;
+                    return Some((hx as f32 + 0.5, hy as f32 + 1.0, (hz - half_d + 2) as f32 + 0.5));
+                }
+            }
+        }
+        None
+    }
+
     /// debug helper: find a spot standing on a cave floor
     pub fn find_cave(&self, min_y: i32, max_y: i32) -> Option<(f32, f32, f32)> {
         for r in 0..200 {
@@ -955,5 +1204,26 @@ mod tests {
         }
         std::fs::write("/tmp/map.ppm", out).unwrap();
         println!("max height {} {:?}", maxh, hist);
+    }
+}
+
+#[cfg(test)]
+mod perf {
+    #[test]
+    fn gen_mesh_speed() {
+        use std::sync::Arc;
+        let g = super::Generator::new(99);
+        let t = std::time::Instant::now();
+        let mut cs = Vec::new();
+        for cz in -1..=1 {
+            for cx in -1..=1 {
+                cs.push(Arc::new(g.generate(cx, cz)));
+            }
+        }
+        let tg = t.elapsed() / 9;
+        let arr: [Arc<Vec<u8>>; 9] = cs.try_into().unwrap();
+        let t2 = std::time::Instant::now();
+        let (m, _) = crate::mesh::build(&arr, 0, 0);
+        println!("gen per chunk {:?}, mesh {:?}, verts {}", tg, t2.elapsed(), m.opaque_v.len() / 12);
     }
 }

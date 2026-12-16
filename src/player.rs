@@ -207,7 +207,7 @@ impl Player {
         }
 
         if self.pos.y < -20.0 {
-            self.pos.y = 240.0;
+            self.pos.y = 360.0;
             self.vel = Vec3::ZERO;
         }
         impact

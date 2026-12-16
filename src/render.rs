@@ -122,7 +122,7 @@ impl Pipes {
         let add_a = Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::One));
 
         let block = ctx.new_pipeline(&block_layout, &block_attrs, block_sh, PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face: CullFace::Back, ..Default::default() });
-        let held = ctx.new_pipeline(&block_layout, &block_attrs, block_sh, PipelineParams { depth_test: Comparison::Always, depth_write: false, cull_face: CullFace::Back, ..Default::default() });
+        let held = ctx.new_pipeline(&block_layout, &block_attrs, block_sh, PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face: CullFace::Back, ..Default::default() });
         let shadow = ctx.new_pipeline(&block_layout, &block_attrs, shadow_sh, PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face: CullFace::Nothing, ..Default::default() });
         let water = ctx.new_pipeline(
             &block_layout,

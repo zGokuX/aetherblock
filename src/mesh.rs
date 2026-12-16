@@ -68,13 +68,27 @@ pub fn build(chunks: &[Arc<Vec<u8>>; 9], cx: i32, cz: i32) -> (MeshData, Vec<u8>
         }
     }
 
+    // highest non-air layer in the region: everything above is open sky
+    let mut top = 0usize;
+    for y in (0..CH).rev() {
+        let row = &reg[ridx(0, y, 0)..ridx(0, y, 0) + RW * RW];
+        if row.iter().any(|&b| b != AIR) {
+            top = y;
+            break;
+        }
+    }
+    let ytop = (top + 2).min(CH); // exclusive bound of the interesting range
+
     // ---- sky light ----
     let mut sky = vec![0u8; RN];
+    for v in sky[ridx(0, ytop.min(CH - 1), 0)..].iter_mut() {
+        *v = 15;
+    }
     let mut q: VecDeque<u32> = VecDeque::with_capacity(1 << 16);
     for z in 0..RW {
         for x in 0..RW {
             let mut l: i32 = 15;
-            for y in (0..CH).rev() {
+            for y in (0..ytop).rev() {
                 let i = ridx(x, y, z);
                 let b = reg[i] as usize;
                 if tb.opaque[b] {
@@ -88,7 +102,7 @@ pub fn build(chunks: &[Arc<Vec<u8>>; 9], cx: i32, cz: i32) -> (MeshData, Vec<u8>
             }
         }
     }
-    for y in 0..CH {
+    for y in 0..ytop {
         for z in 0..RW {
             for x in 0..RW {
                 let i = ridx(x, y, z);
@@ -113,7 +127,7 @@ pub fn build(chunks: &[Arc<Vec<u8>>; 9], cx: i32, cz: i32) -> (MeshData, Vec<u8>
     // ---- coloured block light (3 channels) ----
     let mut blk: [Vec<u8>; 3] = [vec![0u8; RN], vec![0u8; RN], vec![0u8; RN]];
     for (k, ch) in blk.iter_mut().enumerate() {
-        for i in 0..RN {
+        for i in 0..ridx(0, ytop.min(CH - 1), 0) {
             let e = tb.emit[reg[i] as usize][k];
             if e > 0 {
                 ch[i] = e;
@@ -128,7 +142,7 @@ pub fn build(chunks: &[Arc<Vec<u8>>; 9], cx: i32, cz: i32) -> (MeshData, Vec<u8>
     let ctx = Ctx { reg: &reg, sky: &sky, blk: &blk, tb: &tb };
     let wx0 = (cx * CW as i32) as f32;
     let wz0 = (cz * CW as i32) as f32;
-    for y in 0..CH {
+    for y in 0..ytop {
         for z in CW..2 * CW {
             for x in CW..2 * CW {
                 let b = reg[ridx(x, y, z)];

@@ -95,7 +95,17 @@ pub const DEEPSLATE: BlockId = 46;
 pub const WATER_FLOW: BlockId = 47; // 47..=53
 pub const LAVA_FLOW: BlockId = 54; // 54..=56
 pub const OBSIDIAN: BlockId = 57;
-pub const NUM_BLOCKS: usize = 58;
+pub const DRIPSTONE: BlockId = 58;
+pub const BASALT: BlockId = 59;
+pub const MAGMA: BlockId = 60;
+pub const AMETHYST: BlockId = 61;
+pub const ANCIENT_BRICKS: BlockId = 62;
+pub const MOSSY_BRICKS: BlockId = 63;
+pub const ANCIENT_PILLAR: BlockId = 64;
+pub const ANCIENT_URN: BlockId = 65;
+pub const ANCIENT_CHEST: BlockId = 66;
+pub const GILDED: BlockId = 67;
+pub const NUM_BLOCKS: usize = 68;
 
 // texture tile indices (see atlas.rs)
 pub mod t {
@@ -162,7 +172,21 @@ pub mod t {
     pub const OBSIDIAN: u8 = 60;
     pub const SKIN: u8 = 61;
     pub const SLEEVE: u8 = 62;
-    pub const NUM_TILES: usize = 63;
+    pub const DRIPSTONE: u8 = 63;
+    pub const BASALT: u8 = 64;
+    pub const BASALT_TOP: u8 = 65;
+    pub const MAGMA: u8 = 66;
+    pub const AMETHYST: u8 = 67;
+    pub const ANCIENT_BRICKS: u8 = 68;
+    pub const MOSSY_BRICKS: u8 = 69;
+    pub const PILLAR: u8 = 70;
+    pub const PILLAR_TOP: u8 = 71;
+    pub const URN: u8 = 72;
+    pub const CHEST_SIDE: u8 = 73;
+    pub const CHEST_TOP: u8 = 74;
+    pub const GILDED: u8 = 75;
+    pub const RAIN: u8 = 76;
+    pub const NUM_TILES: usize = 77;
 }
 
 use Shape::*;
@@ -219,6 +243,16 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     flow_w("Flowing Water"), flow_w("Flowing Water"), flow_w("Flowing Water"),
     flow_l(), flow_l(), flow_l(),
     d("Obsidian", Cube, [t::OBSIDIAN; 3], true, true, 0, 0, false),
+    d("Dripstone", Cube, [t::DRIPSTONE; 3], true, true, 0, 0, false),
+    d("Basalt", Cube, [t::BASALT_TOP, t::BASALT, t::BASALT_TOP], true, true, 0, 0, false),
+    d("Magma", Cube, [t::MAGMA; 3], true, true, 9, 0, false),
+    d("Amethyst", Cube, [t::AMETHYST; 3], true, true, 5, 0, false),
+    d("Ancient Bricks", Cube, [t::ANCIENT_BRICKS; 3], true, true, 0, 0, false),
+    d("Mossy Ancient Bricks", Cube, [t::MOSSY_BRICKS; 3], true, true, 0, 0, false),
+    d("Ancient Pillar", Cube, [t::PILLAR_TOP, t::PILLAR, t::PILLAR_TOP], true, true, 0, 0, false),
+    d("Ancient Urn", Model, [t::URN; 3], false, false, 0, 0, false),
+    d("Ancient Chest", Cube, [t::CHEST_TOP, t::CHEST_SIDE, t::CHEST_TOP], true, true, 0, 0, false),
+    d("Gilded Block", Cube, [t::GILDED; 3], true, true, 0, 0, false),
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -267,6 +301,8 @@ pub fn light_color(id: BlockId) -> [f32; 3] {
         AETHER_ORE => [0.35, 0.95, 1.0],
         AETHER_LEAVES => [0.35, 0.9, 1.0],
         GLOW_SHROOM | GLOW_VINES => [0.3, 1.0, 0.78],
+        MAGMA => [1.0, 0.4, 0.1],
+        AMETHYST => [0.75, 0.4, 1.0],
         _ => [1.0, 0.8, 0.6],
     }
 }
@@ -318,7 +354,7 @@ pub fn def(id: BlockId) -> &'static BlockDef {
 
 /// Tiles whose pixels glow by themselves (fullbright in the shader)
 pub fn tile_emissive(tile: u8) -> bool {
-    matches!(tile, t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD)
+    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD)
 }
 
 /// Default hotbar

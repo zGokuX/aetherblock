@@ -19,7 +19,7 @@ mod world;
 
 use audio::{Amb, Audio, Sfx};
 use blocks::*;
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use miniquad::*;
 use player::{Input, Player};
 use render::*;
@@ -51,11 +51,12 @@ pub struct Particle {
     collide: bool,
     blink: f32,
     round: bool,
+    streak: bool,
 }
 
 impl Particle {
     fn new(pos: Vec3, vel: Vec3, life: f32, size: f32, color: [f32; 4]) -> Self {
-        Particle { pos, vel, life, max_life: life, size, color, gravity: 0.0, glow: false, collide: false, blink: 0.0, round: true }
+        Particle { pos, vel, life, max_life: life, size, color, gravity: 0.0, glow: false, collide: false, blink: 0.0, round: true, streak: false }
     }
 }
 
@@ -179,6 +180,19 @@ pub struct Stage {
     pub new_seed: String,
     pub focus: u8,
     pub world_scroll: usize,
+    rain: f32,
+    hand_lag: Vec2,
+    equip: f32,
+    last_slot_item: BlockId,
+    place_anim: f32,
+    rain_target: f32,
+    storm: bool,
+    weather_t: f32,
+    flash: f32,
+    thunder_t: f32,
+    thunder_pending: Option<(f32, f32)>,
+    exposure: f32,
+    rain_local: f32,
     item_buf: DynBuf,
     pub autotune: Option<AutoTune>,
 }
@@ -239,7 +253,7 @@ impl Stage {
         let tri_vb = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Immutable, BufferSource::slice(&tri_v));
         let tri_ib = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Immutable, BufferSource::slice(&tri_i));
 
-        let part_buf = DynBuf::new(&mut *ctx, 6000 * 4 * 9, 6000 * 6);
+        let part_buf = DynBuf::new(&mut *ctx, 9000 * 4 * 9, 9000 * 6);
         let glow_buf = DynBuf::new(&mut *ctx, 8000 * 4 * 9, 8000 * 6);
         let line_buf = DynBuf::new(&mut *ctx, 24 * 9, 24);
         let ui_buf = DynBuf::new(&mut *ctx, 16000 * 4 * 8, 16000 * 6);
@@ -348,6 +362,19 @@ impl Stage {
             new_seed: String::new(),
             focus: 0,
             world_scroll: 0,
+            rain: 0.0,
+            hand_lag: Vec2::ZERO,
+            equip: 0.0,
+            last_slot_item: AIR,
+            place_anim: 0.0,
+            rain_target: 0.0,
+            storm: false,
+            weather_t: 400.0,
+            flash: 0.0,
+            thunder_t: 10.0,
+            thunder_pending: None,
+            exposure: 1.0,
+            rain_local: 0.0,
             item_buf,
             autotune: None,
         };
@@ -371,6 +398,11 @@ impl Stage {
             let z: f32 = z.parse().unwrap_or(0.0);
             let c = tgen.column(x as i32, z as i32);
             player.pos = Vec3::new(x, c.height as f32 + 1.5, z);
+        }
+        if std::env::var("AETHER_HALL").is_ok() {
+            if let Some((x, y, z)) = tgen.find_hall() {
+                player.pos = Vec3::new(x, y, z);
+            }
         }
         if let Ok(v) = std::env::var("AETHER_CAVE") {
             let lo: i32 = v.parse().unwrap_or(14);
@@ -938,10 +970,23 @@ impl Stage {
     fn update_particles(&mut self, dt: f32) {
         let w = &self.world;
         let t = self.time as f32;
+        let mut splashes: Vec<Vec3> = Vec::new();
         self.particles.retain_mut(|p| {
             p.life -= dt;
             if p.life <= 0.0 {
                 return false;
+            }
+            if p.streak {
+                let np = p.pos + p.vel * dt;
+                let b = w.block(np.x.floor() as i32, np.y.floor() as i32, np.z.floor() as i32);
+                if def(b).solid || liquid(b).is_some() {
+                    if splashes.len() < 60 {
+                        splashes.push(Vec3::new(np.x, np.y.floor() + 1.02, np.z));
+                    }
+                    return false;
+                }
+                p.pos = np;
+                return true;
             }
             p.vel.y -= p.gravity * dt;
             if p.blink > 0.0 && p.glow {
@@ -961,6 +1006,16 @@ impl Stage {
             }
             true
         });
+        for sp in splashes {
+            if self.particles.len() > 7000 {
+                break;
+            }
+            let a = (sp.x * 12.9898 + sp.z * 78.233).sin() * 43758.5;
+            let v = Vec3::new(a.fract() - 0.5, 1.2, (a * 1.7).fract() - 0.5);
+            let mut q = Particle::new(sp, v, 0.18, 0.03, [0.75, 0.8, 0.9, 0.5]);
+            q.gravity = 12.0;
+            self.particles.push(q);
+        }
     }
 
     fn act(&mut self, place: bool) {
@@ -1010,8 +1065,95 @@ impl Stage {
             }
             if self.world.set(p[0], p[1], p[2], id) {
                 self.fluids.notify(&self.world, p);
+                self.place_anim = 1.0;
                 self.spawn_place_puff(p);
                 self.audio.play(Sfx::Place(material(id)), 0.9);
+            }
+        }
+    }
+
+    fn update_weather(&mut self, dt: f32) {
+        self.weather_t -= dt;
+        if let Ok(v) = std::env::var("AETHER_RAIN") {
+            self.rain_target = v.parse().unwrap_or(1.0);
+            self.storm = true;
+            self.rain = self.rain_target;
+            self.weather_t = 1e9;
+        }
+        if self.weather_t <= 0.0 {
+            if self.rain_target > 0.0 {
+                self.rain_target = 0.0;
+                self.weather_t = 420.0 + self.rand() * 600.0;
+            } else {
+                self.rain_target = 0.6 + self.rand() * 0.4;
+                self.storm = self.rand() < 0.35;
+                self.weather_t = 180.0 + self.rand() * 360.0;
+            }
+        }
+        self.rain += (self.rain_target - self.rain) * (1.0 - (-dt / 14.0).exp());
+        let biome_k = match self.biome {
+            Biome::Desert => 0.0,
+            _ => 1.0,
+        };
+        let target_local = self.rain * biome_k;
+        self.rain_local += (target_local - self.rain_local) * (1.0 - (-dt / 3.0).exp());
+
+        // how much open sky is around the player's head (0 = indoors)
+        let e = self.player.eye();
+        let mut open = 0.0;
+        for (dx, dz) in [(0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)] {
+            let (sk, _) = self.world.light(e.x.floor() as i32 + dx, e.y.floor() as i32, e.z.floor() as i32 + dz);
+            if sk >= 0.99 {
+                open += if dx == 0 && dz == 0 { 0.4 } else { 0.15 };
+            }
+        }
+        self.exposure += (open - self.exposure) * (1.0 - (-dt * 3.0).exp());
+
+        // lightning
+        self.flash *= (-dt * 7.0).exp();
+        if self.storm && self.rain > 0.6 && !self.in_menu() {
+            self.thunder_t -= dt;
+            if self.thunder_t <= 0.0 {
+                self.thunder_t = 7.0 + self.rand() * 22.0;
+                let dist = self.rand();
+                self.flash = 1.0 - dist * 0.6;
+                self.thunder_pending = Some((0.2 + dist * 3.0, 1.0 - dist * 0.5));
+            }
+        }
+        if let Some((t, v)) = self.thunder_pending {
+            let t = t - dt;
+            if t <= 0.0 {
+                self.thunder_pending = None;
+                let muffle = 0.5 + 0.5 * self.exposure.min(1.0);
+                self.audio.play(Sfx::Thunder, v * muffle * (1.0 - self.cave * 0.8));
+            } else {
+                self.thunder_pending = Some((t, v));
+            }
+        }
+
+        // rain drops around the player (only where they can fall from the open sky)
+        if self.cfg.particles && self.rain_local > 0.02 && self.spawned {
+            let cold = matches!(self.biome, Biome::Tundra | Biome::SnowyPeaks | Biome::Taiga) || self.player.pos.y > 175.0;
+            let n = self.rain_local * if cold { 120.0 } else { 1000.0 } * dt;
+            let mut k = n.floor() as i32 + (self.rand() < n.fract()) as i32;
+            let c = self.player.eye();
+            while k > 0 && self.particles.len() < 7000 {
+                k -= 1;
+                let pos = c + Vec3::new((self.rand() - 0.5) * 30.0, 4.0 + self.rand() * 12.0, (self.rand() - 0.5) * 30.0);
+                let (sk, _) = self.world.light(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
+                if sk < 0.99 {
+                    continue;
+                }
+                if cold {
+                    let mut p = Particle::new(pos, Vec3::new(0.8, -2.2 - self.rand(), 0.4), 8.0, 0.04, [1.0, 1.0, 1.0, 0.9]);
+                    p.collide = true;
+                    self.particles.push(p);
+                } else {
+                    let mut p = Particle::new(pos, Vec3::new(1.6, -26.0 - self.rand() * 4.0, 0.7), 1.2, 0.016, [0.62, 0.68, 0.78, 0.5]);
+                    p.streak = true;
+                    p.round = false;
+                    self.particles.push(p);
+                }
             }
         }
     }
@@ -1123,6 +1265,13 @@ impl Stage {
         zen = mix3(zen, Vec3::new(0.35, 0.3, 0.55), sunset * 0.3);
         hor *= self.fog_tint;
         zen *= mix3(Vec3::ONE, self.fog_tint, 0.5);
+        let rn = self.rain_local;
+        let grey = Vec3::new(0.46, 0.49, 0.53) * (0.12 + 0.88 * day);
+        hor = mix3(hor, grey, rn * 0.85);
+        zen = mix3(zen, grey * 0.85, rn * 0.9);
+        let f = self.flash * (1.0 - self.cave);
+        hor += Vec3::splat(f * 0.8);
+        zen += Vec3::splat(f * 0.6);
         (sun, lin(hor), lin(zen), day)
     }
 
@@ -1133,9 +1282,9 @@ impl Stage {
         if si >= mi * 0.3 && sun.y > -0.05 {
             let warm = smoothstep(0.0, 0.45, sun.y);
             let c = mix3(Vec3::new(1.0, 0.45, 0.2), Vec3::new(1.0, 0.93, 0.84), warm);
-            (sun, c * si * 2.0)
+            (sun, c * si * 2.0 * (1.0 - 0.82 * self.rain_local))
         } else {
-            (-sun, Vec3::new(0.5, 0.62, 1.0) * mi * 0.32)
+            (-sun, Vec3::new(0.5, 0.62, 1.0) * mi * 0.32 * (1.0 - 0.8 * self.rain_local))
         }
     }
 
@@ -1213,7 +1362,10 @@ impl Stage {
             _ => 0.0,
         };
         self.audio.ambient(Amb::Wind, a * dampen * sur * (0.25 + 0.5 * alt + windy));
-        self.audio.ambient(Amb::Birds, a * dampen * sur * day * birdy * 0.7);
+        let rn = self.rain_local;
+        self.audio.ambient(Amb::Rain, a * dampen * rn * self.exposure.min(1.0) * (1.0 - u * 0.9));
+        self.audio.ambient(Amb::RainIndoor, a * rn * (1.0 - self.exposure.min(1.0)) * (1.0 - u * 0.85) * 0.9);
+        self.audio.ambient(Amb::Birds, a * dampen * sur * day * birdy * 0.7 * (1.0 - rn));
         self.audio.ambient(Amb::Crickets, a * dampen * sur * night * chirpy * 0.6);
         self.audio.ambient(Amb::Cave, a * dampen * u * 0.8);
         self.audio.ambient(Amb::Ocean, a * dampen * sur * self.near_water * 0.8);
@@ -1276,6 +1428,9 @@ impl EventHandler for Stage {
                     self.show_debug = std::env::var("AETHER_DEBUG").is_ok();
                     if let Ok(v) = std::env::var("AETHER_SLOT") {
                         self.slot = v.parse().unwrap_or(0);
+                    }
+                    if std::env::var("AETHER_EMPTY").is_ok() {
+                        self.hotbar[self.slot] = AIR;
                     }
                     if let Ok(s) = std::env::var("AETHER_SCREEN") {
                         self.screen = match s.as_str() {
@@ -1376,7 +1531,19 @@ impl EventHandler for Stage {
             self.act(self.rmb && !self.lmb);
             self.act_cd = 0.22;
         }
-        self.swing = (self.swing - dt * 4.5).max(0.0);
+        self.swing = (self.swing - dt * 3.6).max(0.0);
+        if let Ok(v) = std::env::var("AETHER_SWING") {
+            self.swing = v.parse().unwrap_or(0.0);
+        }
+        self.place_anim = (self.place_anim - dt * 5.0).max(0.0);
+        self.hand_lag *= (-dt * 9.0).exp();
+        self.hand_lag = self.hand_lag.clamp(Vec2::splat(-0.25), Vec2::splat(0.25));
+        let cur = self.hotbar[self.slot];
+        if cur != self.last_slot_item {
+            self.last_slot_item = cur;
+            self.equip = 1.0;
+        }
+        self.equip = (self.equip - dt * 5.0).max(0.0);
 
         // flowing liquids
         if self.spawned {
@@ -1399,6 +1566,7 @@ impl EventHandler for Stage {
             }
         }
         self.autotune_step(dt);
+        self.update_weather(dt);
         if self.spawned {
             self.update_items(dt);
         }
@@ -1485,7 +1653,10 @@ impl EventHandler for Stage {
             (Vec3::new(1.5, 0.35, 0.05), 0.0, 3.0)
         } else {
             let cf = Vec3::new(0.004, 0.004, 0.007);
-            (mix3(hor, cf, cave), mix3(Vec3::splat(rd_blocks * 0.5), Vec3::splat(12.0), cave).x, mix3(Vec3::splat(rd_blocks - 6.0), Vec3::splat(80.0), cave).x)
+            let rk = self.rain_local * (1.0 - cave);
+            let fs = rd_blocks * 0.5 * (1.0 - 0.8 * rk);
+            let fe = (rd_blocks - 6.0) * (1.0 - 0.5 * rk);
+            (mix3(hor, cf, cave), mix3(Vec3::splat(fs), Vec3::splat(12.0), cave).x, mix3(Vec3::splat(fe), Vec3::splat(80.0), cave).x)
         };
 
         // ---------------- shadow pass ----------------
@@ -1528,7 +1699,7 @@ impl EventHandler for Stage {
             self.ctx.apply_pipeline(&self.pipes.sky);
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.tri_buf.0], index_buffer: self.tri_buf.1, images: vec![] });
             let (h2, z2) = (mix3(hor, fog_col, cave), mix3(zen, fog_col, cave));
-            let su = SkyU { inv_vp: mat(vp.inverse()), cam: [eye.x, eye.y, eye.z, t], sun: [sun.x, sun.y, sun.z, day * (1.0 - cave)], hor: [h2.x, h2.y, h2.z, 1.0], zen: [z2.x, z2.y, z2.z, 1.0] };
+            let su = SkyU { inv_vp: mat(vp.inverse()), cam: [eye.x, eye.y, eye.z, t], sun: [sun.x, sun.y, sun.z, day * (1.0 - cave)], hor: [h2.x, h2.y, h2.z, self.rain_local], zen: [z2.x, z2.y, z2.z, 1.0] };
             self.ctx.apply_uniforms(UniformsSource::table(&su));
             self.ctx.draw(0, 3, 1);
         }
@@ -1559,7 +1730,7 @@ impl EventHandler for Stage {
             cam: [eye.x, eye.y, eye.z, t],
             sun: [sun.x, sun.y, sun.z, day],
             ldir: [ldir.x, ldir.y, ldir.z, if shadows_on { 1.0 } else { 0.0 }],
-            lcol: [lcolor.x, lcolor.y, lcolor.z, 1.0],
+            lcol: [lcolor.x, lcolor.y, lcolor.z, 1.0 - 0.5 * self.rain_local + self.flash * (1.0 - self.cave) * 2.0],
             fogc: [fog_col.x, fog_col.y, fog_col.z, fog_end],
             misc: [fog_start, underwater as i32 as f32, cave, 0.0],
             hand: [eye.x, eye.y - 0.3, eye.z, hand_strength],
@@ -1679,6 +1850,17 @@ impl EventHandler for Stage {
                     b *= l;
                 }
                 let s = p.size;
+                if p.streak {
+                    let d = p.vel.normalize_or_zero();
+                    let side = d.cross(eye - p.pos).normalize_or_zero() * s;
+                    let tail = p.pos - d * 0.85;
+                    let base = (pv.len() / 9) as u32;
+                    for q in [p.pos - side, p.pos + side, tail + side, tail - side] {
+                        pv.extend_from_slice(&[q.x, q.y, q.z, r, g, b, a, -10.0, 0.0]);
+                    }
+                    pi.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                    continue;
+                }
                 let (vv, ii) = if p.glow { (&mut gv, &mut gi) } else { (&mut pv, &mut pi) };
                 let base = (vv.len() / 9) as u32;
                 let quads: &[f32] = if p.glow { &[1.6, 5.0] } else { &[1.0] };
@@ -1733,21 +1915,37 @@ impl EventHandler for Stage {
             let e = self.player.eye();
             let light = self.world.light(e.x.floor() as i32, e.y.floor() as i32, e.z.floor() as i32);
             let (na, nb) = self.build_held(light);
-            let hproj = Mat4::perspective_rh_gl(70f32.to_radians(), aspect, 0.01, 10.0);
-            let swing_a = (self.swing * std::f32::consts::PI).sin();
-            let swing_b = (self.swing * std::f32::consts::PI * 2.0).sin();
+            // hand projection with depth squeezed to the front so it's never inside walls
+            let squeeze = Mat4::from_cols(Vec4::new(1.0, 0.0, 0.0, 0.0), Vec4::new(0.0, 1.0, 0.0, 0.0), Vec4::new(0.0, 0.0, 0.01, 0.0), Vec4::new(0.0, 0.0, -0.99, 1.0));
+            let hproj = squeeze * Mat4::perspective_rh_gl(70f32.to_radians(), aspect, 0.01, 10.0);
+            let pi = std::f32::consts::PI;
+            // Minecraft-style swing curve
+            let st = 1.0 - self.swing;
+            let (s1, s2, s3) = if self.swing > 0.0 { ((st.sqrt() * pi).sin(), (st.sqrt() * 2.0 * pi).sin(), (st * pi).sin()) } else { (0.0, 0.0, 0.0) };
             let empty = self.hotbar[self.slot] == AIR;
-            // arm: fist toward the centre of the screen, shoulder off-screen bottom right
-            let arm_base = if empty { Vec3::new(0.36, -0.3, -0.78) } else { Vec3::new(0.6, -0.56, -1.08) };
-            let arm = Mat4::from_translation(arm_base + Vec3::new(bob_x * 0.6 - swing_a * 0.22, bob_y * 0.5 + swing_b * 0.08, -swing_a * 0.35))
-                * Mat4::from_rotation_y(0.5 + swing_a * 0.25)
-                * Mat4::from_rotation_x(-1.0 + swing_a * 0.45)
-                * Mat4::from_rotation_z(-0.12)
-                * Mat4::from_scale(Vec3::splat(0.55));
-            let model = Mat4::from_translation(Vec3::new(0.78 + bob_x * 0.6 - swing_a * 0.18, -0.62 + bob_y * 0.5 - swing_a * 0.1, -1.25 - swing_a * 0.1))
-                * Mat4::from_rotation_y(0.75 - swing_a * 0.4)
-                * Mat4::from_rotation_x(0.15 - swing_a * 0.6)
-                * Mat4::from_scale(Vec3::splat(0.34));
+            let walk = if self.cfg.view_bob && !self.player.flying { 1.0 } else { 0.0 };
+            let ph = self.player.bob;
+            let breathe = (t * 1.7).sin() * 0.006;
+            let lag = self.hand_lag;
+            let pl = (self.place_anim * pi).sin();
+            let base = if empty { Vec3::new(0.4, -0.34, -0.72) } else { Vec3::new(0.44, -0.42, -0.76) };
+            let anim = Vec3::new(
+                -0.28 * s1 + ph.sin() * 0.025 * walk - lag.x * 0.35,
+                0.16 * s2 - (ph.cos()).abs() * 0.03 * walk + breathe - self.equip * 0.45 - pl * 0.06 - lag.y * 0.3,
+                -0.3 * s3 + pl * 0.08,
+            );
+            let hand = Mat4::from_translation(base + anim)
+                * Mat4::from_rotation_y(0.32 + 0.75 * s1 - lag.x * 0.6)
+                * Mat4::from_rotation_x(-1.2 + 0.55 * s3 + lag.y * 0.5)
+                * Mat4::from_rotation_z(-0.18 - 0.3 * s1)
+                * Mat4::from_scale(Vec3::splat(0.5));
+            let arm = hand;
+            // the held block sits in front of the knuckles and follows the hand
+            let model = hand
+                * Mat4::from_translation(Vec3::new(0.0, 0.42, 0.26))
+                * Mat4::from_rotation_x(1.2)
+                * Mat4::from_rotation_y(0.62)
+                * Mat4::from_scale(Vec3::splat(if def(self.hotbar[self.slot]).shape == Shape::Cube { 0.44 } else { 0.62 }));
             let mut hu = BlockU { mvp: mat(hproj * arm), ..bu };
             hu.cam = [0.0, -100.0, 0.0, t];
             hu.fogc = [0.0, 0.0, 0.0, 1.0e6];
@@ -1821,7 +2019,7 @@ impl EventHandler for Stage {
         self.ctx.begin_default_pass(PassAction::clear_color(0.0, 0.0, 0.0, 1.0));
         self.ctx.apply_pipeline(&self.pipes.comp);
         self.ctx.apply_bindings(&Bindings { images: vec![self.targets.scene, self.targets.bright, self.targets.rays], ..tri.clone() });
-        let exposure = 0.95 + cave * 0.3;
+        let exposure = 0.95 + cave * 0.3 - self.rain_local * 0.08;
         self.ctx.apply_uniforms(UniformsSource::table(&CompU {
             params: [if bloom_on { 0.22 } else { 0.0 }, rays_strength, exposure, t],
             params2: [underwater as i32 as f32, in_lava as i32 as f32, 1.0 / w, 1.0 / h],
@@ -1869,6 +2067,7 @@ impl EventHandler for Stage {
             let dy = if self.cfg.invert_y { -dy } else { dy };
             self.player.yaw += dx * s;
             self.player.pitch = (self.player.pitch - dy * s).clamp(-1.55, 1.55);
+            self.hand_lag += Vec2::new(dx * s, -dy * s);
         }
     }
 
@@ -2135,6 +2334,7 @@ impl Stage {
             format!("TIME {:02}:{:02}", hours, mins),
             format!("PARTICLES {}", self.particles.len()),
             format!("FLY {}", if self.player.flying { "ON" } else { "OFF" }),
+            format!("WEATHER {} {:.0}% (outside {:.0}%)", if self.rain_target > 0.0 { if self.storm { "STORM" } else { "RAIN" } } else { "CLEAR" }, self.rain_local * 100.0, self.exposure * 100.0),
         ]
     }
     pub fn show_debug(&self) -> bool {
@@ -2211,31 +2411,48 @@ pub fn item_geom(id: BlockId, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<
     }
 }
 
-/// first-person arm: sleeve + hand, fist at the origin, extending along -Y
-pub fn arm_geom(light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+/// one textured box for the hand rig; `uv` is a pixel rect of the tile used on every face
+#[allow(clippy::too_many_arguments)]
+fn rig_box(v: &mut Vec<f32>, ix: &mut Vec<u32>, mn: [f32; 3], mx: [f32; 3], tile: u8, uv: [f32; 4], light: (f32, f32), tint: f32) {
     let bl = light.1;
-    let ts = 1.0 / atlas::PER_ROW as f32;
-    for (y0, y1, tile, w) in [(-1.25f32, -0.32f32, t::SLEEVE, 0.135f32), (-0.32, 0.0, t::SKIN, 0.12)] {
-        let mn = [-w, y0, -w];
-        let mx = [w, y1, w];
-        let faces: [(usize, [[f32; 3]; 4], f32); 6] = [
-            (0, [[mx[0], mn[1], mx[2]], [mx[0], mn[1], mn[2]], [mx[0], mx[1], mn[2]], [mx[0], mx[1], mx[2]]], 0.8),
-            (1, [[mn[0], mn[1], mn[2]], [mn[0], mn[1], mx[2]], [mn[0], mx[1], mx[2]], [mn[0], mx[1], mn[2]]], 0.7),
-            (2, [[mn[0], mx[1], mx[2]], [mx[0], mx[1], mx[2]], [mx[0], mx[1], mn[2]], [mn[0], mx[1], mn[2]]], 1.0),
-            (3, [[mn[0], mn[1], mn[2]], [mx[0], mn[1], mn[2]], [mx[0], mn[1], mx[2]], [mn[0], mn[1], mx[2]]], 0.55),
-            (4, [[mn[0], mn[1], mx[2]], [mx[0], mn[1], mx[2]], [mx[0], mx[1], mx[2]], [mn[0], mx[1], mx[2]]], 0.9),
-            (5, [[mx[0], mn[1], mn[2]], [mn[0], mn[1], mn[2]], [mn[0], mx[1], mn[2]], [mx[0], mx[1], mn[2]]], 0.75),
-        ];
-        let (tu, tv) = atlas::tile_uv(tile);
-        for (f, c, sh) in faces {
-            let b = (v.len() / 12) as u32;
-            let uvs = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
-            for k in 0..4 {
-                v.extend_from_slice(&[c[k][0], c[k][1], c[k][2], tu + uvs[k].0 * ts * 0.999, tv + uvs[k].1 * ts * 0.999, light.0, sh, 0.0, f as f32, bl, bl * 0.8, bl * 0.6]);
-            }
-            ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    let (tu, tv) = atlas::tile_uv(tile);
+    let px = 1.0 / atlas::ATLAS as f32;
+    let faces: [(usize, [[f32; 3]; 4], f32); 6] = [
+        (0, [[mx[0], mn[1], mx[2]], [mx[0], mn[1], mn[2]], [mx[0], mx[1], mn[2]], [mx[0], mx[1], mx[2]]], 0.78),
+        (1, [[mn[0], mn[1], mn[2]], [mn[0], mn[1], mx[2]], [mn[0], mx[1], mx[2]], [mn[0], mx[1], mn[2]]], 0.92),
+        (2, [[mn[0], mx[1], mx[2]], [mx[0], mx[1], mx[2]], [mx[0], mx[1], mn[2]], [mn[0], mx[1], mn[2]]], 1.0),
+        (3, [[mn[0], mn[1], mn[2]], [mx[0], mn[1], mn[2]], [mx[0], mn[1], mx[2]], [mn[0], mn[1], mx[2]]], 0.6),
+        (4, [[mn[0], mn[1], mx[2]], [mx[0], mn[1], mx[2]], [mx[0], mx[1], mx[2]], [mn[0], mx[1], mx[2]]], 0.86),
+        (5, [[mx[0], mn[1], mn[2]], [mn[0], mn[1], mn[2]], [mn[0], mx[1], mn[2]], [mx[0], mx[1], mn[2]]], 0.7),
+    ];
+    let uvs = [(uv[0], uv[3]), (uv[2], uv[3]), (uv[2], uv[1]), (uv[0], uv[1])];
+    for (f, c, sh) in faces {
+        let b = (v.len() / 12) as u32;
+        for k in 0..4 {
+            v.extend_from_slice(&[c[k][0], c[k][1], c[k][2], tu + uvs[k].0 * px, tv + uvs[k].1 * px, light.0, sh * tint, 0.0, f as f32, bl, bl * 0.8, bl * 0.6]);
         }
+        ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
     }
+}
+
+/// first-person hand rig (right arm). Wrist at the origin, the forearm goes down -Y,
+/// the closed fist sits on top (+Y) with knuckles facing -Z.
+pub fn arm_geom(light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    let w = 0.125;
+    // sleeve + golden cuff
+    rig_box(v, ix, [-w - 0.01, -1.35, -w - 0.01], [w + 0.01, -0.1, w + 0.01], t::SLEEVE, [1.0, 3.0, 15.0, 16.0], light, 1.0);
+    rig_box(v, ix, [-w - 0.014, -0.1, -w - 0.014], [w + 0.014, -0.03, w + 0.014], t::SLEEVE, [1.0, 0.0, 15.0, 2.0], light, 0.9);
+    // wrist & palm
+    rig_box(v, ix, [-w * 0.92, -0.02, -w * 0.88], [w * 0.92, 0.26, w * 0.88], t::SKIN, [2.0, 3.0, 14.0, 13.0], light, 1.0);
+    // curled fingers: four little bars wrapping the front of the fist
+    for i in 0..4 {
+        let x0 = -w * 0.9 + i as f32 * (w * 1.8 / 4.0);
+        let x1 = x0 + w * 1.8 / 4.0 - 0.006;
+        let y_off = if i == 0 || i == 3 { -0.015 } else { 0.0 };
+        rig_box(v, ix, [x0, 0.04 + y_off, -w - 0.06], [x1, 0.27 + y_off, -w * 0.55], t::SKIN, [3.0 + i as f32 * 3.0, 2.0, 5.0 + i as f32 * 3.0, 9.0], light, 0.94);
+    }
+    // thumb on the inner (left) side
+    rig_box(v, ix, [-w - 0.055, 0.02, -w * 0.7], [-w + 0.02, 0.2, w * 0.25], t::SKIN, [1.0, 4.0, 4.0, 12.0], light, 0.97);
 }
 
 fn make_icon() -> conf::Icon {
