@@ -122,6 +122,17 @@ impl Stage {
                     }
                 }
                 Out::Poof(p, c) => self.poof(p, c),
+                Out::Died(p) => {
+                    if self.cfg.particles {
+                        for _ in 0..24 {
+                            let v = Vec3::new(self.rand() - 0.5, self.rand() * 0.9, self.rand() - 0.5) * 2.5;
+                            let g = 0.75 + self.rand() * 0.2;
+                            let o = Vec3::new(self.rand() - 0.5, self.rand() * 0.6, self.rand() - 0.5) * 0.8;
+                            self.spawn_puff(p + o, v, [g, g, g, 0.9]);
+                        }
+                    }
+                    self.audio.play(Sfx::Pop, 0.9);
+                }
                 Out::Push { by, vel } => {
                     if by == 0 || Some(by) == self.mp.as_ref().map(|m| m.my_id) {
                         self.player.vel += vel;
@@ -188,16 +199,24 @@ impl Stage {
         }
         self.swing = 1.0;
         let from = self.player.pos;
+        let held = self.held_item();
+        let dmg: f32 = match crate::survival::tool(held) {
+            (crate::survival::Tool::Sword, t) => 3.0 + t as f32,
+            (crate::survival::Tool::Axe, t) => 2.0 + t as f32,
+            (crate::survival::Tool::Pick, t) | (crate::survival::Tool::Shovel, t) => 1.0 + t as f32 * 0.5,
+            _ => 1.0,
+        };
         match self.mp_role() {
             Some(Role::Client) => {
                 if let Some(m) = &self.mp {
                     let mut w = W::new();
-                    w.u8(net::M_ENT_ACT).u32(id).u8(if talk { 1 } else { 0 });
+                    // 10 + damage = a hit with that damage
+                    w.u8(net::M_ENT_ACT).u32(id).u8(if talk { 1 } else { 10 + dmg as u8 });
                     m.conn.send(w.b);
                 }
             }
             _ => {
-                self.ents.events.push(if talk { Ev::Talk { id, from } } else { Ev::Hit { id, from, by: 0 } });
+                self.ents.events.push(if talk { Ev::Talk { id, from } } else { Ev::Hit { id, from, by: 0, dmg } });
             }
         }
         if !talk {
@@ -208,7 +227,8 @@ impl Stage {
 
     /// host: a client hit or talked to a creature
     pub fn ent_remote_act(&mut self, by: u32, id: u32, act: u8, from: Vec3) {
-        self.ents.events.push(if act == 1 { Ev::Talk { id, from } } else { Ev::Hit { id, from, by } });
+        let dmg = if act >= 10 { (act - 10).min(8) as f32 } else { 1.0 };
+        self.ents.events.push(if act == 1 { Ev::Talk { id, from } } else { Ev::Hit { id, from, by, dmg } });
     }
 
     /// geometry for all visible creatures: (texture, first index, count)

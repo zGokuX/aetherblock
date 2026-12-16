@@ -105,6 +105,9 @@ pub struct Ent {
     threat: Vec3,
     pub anger: f32,
     hits: u8,
+    pub health: f32,
+    /// >0 while playing the death animation
+    pub dying: f32,
     pub hurt: f32,
     pub expr: u8,
     pub talk: f32,
@@ -135,7 +138,7 @@ pub struct Ent {
 
 pub enum Ev {
     Broke(Vec3),
-    Hit { id: u32, from: Vec3, by: u32 },
+    Hit { id: u32, from: Vec3, by: u32, dmg: f32 },
     Talk { id: u32, from: Vec3 },
 }
 
@@ -143,6 +146,8 @@ pub enum Out {
     Say { id: u32, text: String },
     Poof(Vec3, [f32; 3]),
     Push { by: u32, vel: Vec3 },
+    /// a creature died here
+    Died(Vec3),
 }
 
 pub struct Ctx<'a> {
@@ -276,6 +281,8 @@ impl Ent {
             threat: Vec3::ZERO,
             anger: 0.0,
             hits: 0,
+            health: max_health(kind),
+            dying: 0.0,
             hurt: 0.0,
             expr: 0,
             talk: 0.0,
@@ -665,14 +672,28 @@ impl Ents {
             // reactions to events
             for ev in &events {
                 match ev {
-                    Ev::Hit { id, from, by } if *id == e.id => {
+                    Ev::Hit { id, from, by, dmg } if *id == e.id && e.dying <= 0.0 && e.hurt <= 0.0 => {
+                        // half a second of invulnerability after each hit, so click spam can't
+                        // stack knockback and launch creatures into the air
                         let dir = Vec3::new(e.pos.x - from.x, 0.0, e.pos.z - from.z).normalize_or(Vec3::X);
-                        e.vel += dir * 6.0 + Vec3::new(0.0, 4.5, 0.0);
+                        let kb = if e.kind == Kind::Animal(Species::Boar) { 3.0 } else { 4.5 };
+                        e.vel.x = dir.x * kb;
+                        e.vel.z = dir.z * kb;
+                        if e.on_ground {
+                            e.vel.y = e.vel.y.max(3.2);
+                        }
                         e.hurt = 0.5;
+                        e.health -= dmg.clamp(0.0, 20.0);
                         e.threat = *from;
                         e.hits = e.hits.saturating_add(1);
                         e.sleeping = false;
                         e.lie = 0.0;
+                        if e.health <= 0.0 {
+                            e.dying = 0.001;
+                            e.say = None;
+                            out.push(Out::Poof(e.pos + Vec3::new(0.0, e.height() * 0.6, 0.0), [0.85, 0.2, 0.2]));
+                            continue;
+                        }
                         out.push(Out::Poof(e.pos + Vec3::new(0.0, e.height() * 0.6, 0.0), [0.85, 0.2, 0.2]));
                         match e.kind {
                             Kind::Animal(Species::Boar) => {
@@ -744,6 +765,17 @@ impl Ents {
                     _ => {}
                 }
             }
+            if e.dying > 0.0 {
+                // death: tip over, flash red, then vanish in a puff of smoke
+                e.dying += dt;
+                e.hurt = 0.3;
+                e.lie = (e.dying * 3.0).min(1.0);
+                e.expr = crate::character::expr::SLEEP;
+                e.vel.x *= (-dt * 4.0).exp();
+                e.vel.z *= (-dt * 4.0).exp();
+                e.physics(ctx.w, dt);
+                continue;
+            }
             e.hurt = (e.hurt - dt).max(0.0);
             e.surprise = (e.surprise - dt).max(0.0);
             e.anger = (e.anger - dt * 0.02).max(0.0);
@@ -785,6 +817,11 @@ impl Ents {
                 e.pos.y = 300.0;
             }
         }
+        // creatures whose death animation finished
+        for e in self.list.iter().filter(|e| e.dying > 0.8) {
+            out.push(Out::Died(e.pos + Vec3::new(0.0, e.height() * 0.4, 0.0)));
+        }
+        self.list.retain(|e| e.dying <= 0.8);
         // a fox caught a rabbit
         if !caught.is_empty() {
             for id in &caught {
@@ -1450,4 +1487,16 @@ pub fn kind_counts(list: &[Ent]) -> HashMap<&'static str, usize> {
         *m.entry(k).or_insert(0) += 1;
     }
     m
+}
+
+/// hit points of each kind of creature
+pub fn max_health(k: Kind) -> f32 {
+    match k {
+        Kind::Villager => 20.0,
+        Kind::Animal(Species::Deer) => 10.0,
+        Kind::Animal(Species::Boar) => 12.0,
+        Kind::Animal(Species::Fox) => 8.0,
+        Kind::Animal(Species::Rabbit) => 3.0,
+        Kind::Animal(Species::Hen) => 4.0,
+    }
 }

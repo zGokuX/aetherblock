@@ -16,6 +16,8 @@ v0.9.0 - Survival mode
 - New items with their own pixel-art sprites, shown as 3D models in your hand and on the ground
 - Beds, chairs, tables, flowers, mushrooms, stalactites and every other non-block object can now be targeted and broken directly (no more breaking the block underneath); breaking one half of a bed removes the whole bed
 - Placing a block on furniture no longer replaces the furniture
+- Creatures have health and can die: they tip over and vanish in a puff of smoke; swords hit hardest, then axes, then other tools and your fist
+- After being hit a creature is briefly protected, so spamming the attack button no longer launches animals into the air
 - Animals no longer freeze when they run into a cliff, a tree or water while fleeing: they look for a free way out
 
 v0.8.0 - A living world

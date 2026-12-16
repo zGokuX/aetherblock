@@ -586,7 +586,7 @@ impl Stage {
                     p.act_budget -= 1.0;
                     let ppos = Vec3::from(p.st.pos);
                     let near = self.ents.get(id).map(|e| (e.pos - ppos).length() < 7.0).unwrap_or(false);
-                    if p.act_budget >= 0.0 && near && act <= 1 {
+                    if p.act_budget >= 0.0 && near && (act <= 1 || (10..=18).contains(&act)) {
                         self.ent_remote_act(from, id, act, ppos);
                     }
                 }
