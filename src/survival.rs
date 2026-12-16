@@ -153,6 +153,7 @@ fn mining(b: BlockId) -> (Tool, u8, f32) {
         OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG => (Tool::Axe, 0, 2.0),
         PLANKS | DARK_PLANKS | BOOKSHELF | BARREL | TABLE | FENCE => (Tool::Axe, 0, 2.0),
         CHAIR | BED_HEAD | BED_FOOT => (Tool::Axe, 0, 0.4),
+        DOOR..=DOOR_LAST => (Tool::Axe, 0, 1.2),
         OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES => (Tool::None, 0, 0.2),
         HAY | THATCH => (Tool::None, 0, 0.5),
         GLASS | ICE => (Tool::None, 0, 0.3),
@@ -236,6 +237,7 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
         }
         WHEAT => vec![(WHEAT_ITEM, 1 + (r * 2.0) as u16)],
         BED_FOOT => one(BED_HEAD as Item),
+        DOOR..=DOOR_LAST => one(DOOR as Item),
         BEDROCK | WATER | LAVA | 47..=56 => vec![],
         _ => one(b as Item),
     }
@@ -442,6 +444,8 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { out: IRON_SWORD, count: 1, inputs: &[(IRON_INGOT, 2), (STICK, 1)] },
     Recipe { out: BREAD, count: 1, inputs: &[(WHEAT_ITEM, 3)] },
     Recipe { out: HAY as Item, count: 1, inputs: &[(WHEAT_ITEM, 9)] },
+    Recipe { out: DOOR as Item, count: 3, inputs: &[(PL, 6)] },
+    Recipe { out: DOOR as Item, count: 3, inputs: &[(DARK_PLANKS as Item, 6)] },
     Recipe { out: TABLE as Item, count: 1, inputs: &[(PL, 4), (STICK, 2)] },
     Recipe { out: CHAIR as Item, count: 2, inputs: &[(PL, 3), (STICK, 2)] },
     Recipe { out: FENCE as Item, count: 3, inputs: &[(PL, 2), (STICK, 4)] },

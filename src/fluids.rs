@@ -19,7 +19,7 @@ const WATER_DELAY: u64 = 220;
 const LAVA_DELAY: u64 = 900;
 
 fn replaceable(id: BlockId) -> bool {
-    id == AIR || (is_decor(id) && !def(id).solid)
+    id == AIR || (is_decor(id) && !def(id).solid && !is_door(id))
 }
 
 fn g(w: &World, q: [i32; 3]) -> Option<BlockId> {

@@ -121,7 +121,22 @@ pub const HAY: BlockId = 80;
 pub const WHEAT: BlockId = 81;
 pub const FARMLAND: BlockId = 82;
 pub const PATH: BlockId = 83;
-pub const NUM_BLOCKS: usize = 84;
+/// doors: DOOR + facing*4 + open*2 + top (facing 0..3 = slab on the -Z, +X, +Z, -X side)
+pub const DOOR: BlockId = 84;
+pub const DOOR_LAST: BlockId = 99;
+pub const NUM_BLOCKS: usize = 100;
+
+pub fn is_door(b: BlockId) -> bool {
+    (DOOR..=DOOR_LAST).contains(&b)
+}
+/// (facing, open, top)
+pub fn door_info(b: BlockId) -> (u8, bool, bool) {
+    let k = b - DOOR;
+    (k / 4, k & 2 != 0, k & 1 != 0)
+}
+pub fn door_id(facing: u8, open: bool, top: bool) -> BlockId {
+    DOOR + (facing & 3) * 4 + (open as u8) * 2 + top as u8
+}
 
 // texture tile indices (see atlas.rs)
 pub mod t {
@@ -222,7 +237,10 @@ pub mod t {
     pub const PATH_TOP: u8 = 94;
     /// 95..=112: item sprites (tools, ingots, food)
     pub const ITEM0: u8 = 95;
-    pub const NUM_TILES: usize = 113;
+    pub const DOOR_LOW: u8 = 113;
+    pub const DOOR_TOP: u8 = 114;
+    pub const DOOR_ICON: u8 = 115;
+    pub const NUM_TILES: usize = 116;
 }
 
 use Shape::*;
@@ -305,6 +323,22 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Wheat", Cross, [t::WHEAT; 3], false, false, 0, 0, true),
     d("Farmland", Cube, [t::FARMLAND, t::DIRT, t::DIRT], true, true, 0, 0, false),
     d("Dirt Path", Cube, [t::PATH_TOP, t::DIRT, t::DIRT], true, true, 0, 0, false),
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -388,7 +422,7 @@ pub fn material(id: BlockId) -> Mat {
     match id {
         GRASS | SNOW_GRASS | CRYSTAL_GRASS | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | CAVE_MOSS | GLOW_VINES | GLOW_SHROOM => Mat::Grass,
         DIRT | GRAVEL => Mat::Dirt,
-        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH => Mat::Wood,
+        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH | DOOR..=DOOR_LAST => Mat::Wood,
         SAND | SANDSTONE => Mat::Sand,
         SNOW => Mat::Snow,
         GLASS | ICE => Mat::Glass,

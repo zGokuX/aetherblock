@@ -146,6 +146,8 @@ pub enum Out {
     Say { id: u32, text: String },
     Poof(Vec3, [f32; 3]),
     Push { by: u32, vel: Vec3 },
+    /// a villager walks through a closed door
+    OpenDoor([i32; 3]),
     /// a creature died here
     Died(Vec3),
 }
@@ -210,18 +212,25 @@ fn evening(tod: f32) -> bool {
     tod > 0.57
 }
 
+/// solid for path finding: doors count as passable (villagers open them)
 fn solid(w: &World, x: i32, y: i32, z: i32) -> bool {
-    def(w.block(x, y, z)).solid
+    let b = w.block(x, y, z);
+    def(b).solid && !is_door(b)
 }
 
 fn collides(w: &World, p: Vec3, hw: f32, h: f32) -> bool {
+    collides_k(w, p, hw, h, false)
+}
+
+/// `doors_block`: closed doors stop this creature (animals); villagers walk through and open them
+fn collides_k(w: &World, p: Vec3, hw: f32, h: f32, doors_block: bool) -> bool {
     let (x0, x1) = ((p.x - hw).floor() as i32, (p.x + hw).floor() as i32);
     let (z0, z1) = ((p.z - hw).floor() as i32, (p.z + hw).floor() as i32);
     let (y0, y1) = (p.y.floor() as i32, (p.y + h - 0.01).floor() as i32);
     for y in y0..=y1 {
         for z in z0..=z1 {
             for x in x0..=x1 {
-                if solid(w, x, y, z) {
+                if solid(w, x, y, z) || (doors_block && def(w.block(x, y, z)).solid) {
                     return true;
                 }
             }
@@ -447,6 +456,7 @@ impl Ent {
 
     fn physics(&mut self, w: &World, dt: f32) {
         let p = params(self.kind);
+        let db = self.kind != Kind::Villager;
         let (hw, h) = (p.hw * self.scale.max(0.6), p.h * self.scale);
         let feet = w.block(self.pos.x.floor() as i32, (self.pos.y + 0.3).floor() as i32, self.pos.z.floor() as i32);
         let in_water = is_water(feet);
@@ -464,7 +474,7 @@ impl Ent {
         }
         let mut blocked = false;
         let ny = self.pos + Vec3::new(0.0, self.vel.y * dt, 0.0);
-        if collides(w, ny, hw, h) {
+        if collides_k(w, ny, hw, h, db) {
             if self.vel.y < 0.0 {
                 self.pos.y = self.pos.y.floor().max(ny.y.floor() + 1.0).min(self.pos.y);
             }
@@ -475,7 +485,7 @@ impl Ent {
         for axis in [Vec3::X, Vec3::Z] {
             let step = axis * (self.vel.dot(axis) * dt);
             let np = self.pos + step;
-            if collides(w, np, hw, h) {
+            if collides_k(w, np, hw, h, db) {
                 blocked = true;
                 if axis == Vec3::X {
                     self.vel.x = 0.0;
@@ -486,11 +496,11 @@ impl Ent {
                 self.pos = np;
             }
         }
-        self.on_ground = collides(w, self.pos - Vec3::new(0.0, 0.06, 0.0), hw * 0.9, 0.05);
+        self.on_ground = collides_k(w, self.pos - Vec3::new(0.0, 0.06, 0.0), hw * 0.9, 0.05, db);
         if blocked {
             self.stuck += dt;
             // step up a single block
-            if (self.on_ground || in_water) && !collides(w, self.pos + Vec3::new(0.0, 1.05, 0.0), hw, h) {
+            if (self.on_ground || in_water) && !collides_k(w, self.pos + Vec3::new(0.0, 1.05, 0.0), hw, h, db) {
                 self.vel.y = if in_water { 5.0 } else { 7.4 };
             }
             if self.stuck > 1.2 && self.detour <= 0.0 {
@@ -805,6 +815,17 @@ impl Ents {
 
             if !(e.kind == Kind::Villager && e.sleeping) {
                 e.physics(ctx.w, dt);
+            }
+            if e.kind == Kind::Villager && !e.sleeping && e.spd > 0.2 {
+                // open a door we are about to walk through
+                let ahead = e.pos + Vec3::new(e.vel.x, 0.0, e.vel.z).normalize_or_zero() * 0.7;
+                for p in [e.pos, ahead] {
+                    let c = [p.x.floor() as i32, (p.y + 0.3).floor() as i32, p.z.floor() as i32];
+                    let b = ctx.w.block(c[0], c[1], c[2]);
+                    if is_door(b) && !door_info(b).1 {
+                        out.push(Out::OpenDoor(c));
+                    }
+                }
             }
             let hs = Vec3::new(e.vel.x, 0.0, e.vel.z).length();
             e.spd += (hs - e.spd) * (dt * 8.0).min(1.0);

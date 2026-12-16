@@ -18,6 +18,10 @@ fn b(min: [f32; 3], max: [f32; 3], uv: Option<[f32; 4]>, tile: u8, emissive: boo
 pub fn model(id: BlockId) -> Vec<MBox> {
     let d = def(id);
     let tl = d.tex[1];
+    if is_door(id) {
+        let (f, open, _) = door_info(id);
+        return vec![door_box(f, if open { 1.0 } else { 0.0 })];
+    }
     match id {
         TORCH => vec![
             b([7.0, 0.0, 7.0], [9.0, 10.0, 9.0], Some([7.0, 6.0, 9.0, 16.0]), tl, false),
@@ -193,4 +197,25 @@ pub fn bounds(id: BlockId) -> ([f32; 3], [f32; 3]) {
         crate::blocks::Shape::Cross => ([0.15, 0.0, 0.15], [0.85, 0.85, 0.85]),
         _ => ([0.0; 3], [1.0; 3]),
     }
+}
+
+/// the door leaf inside its cell (pixels), for a facing and how far it is open (0..1).
+/// Only exact at 0 and 1 (used for hit boxes); the drawn door is animated separately.
+pub fn door_box(facing: u8, open: f32) -> MBox {
+    // closed: along X on the local -Z side; open: along Z on the local -X side
+    let (mn, mx) = if open < 0.5 { ([0.0, 0.0, 0.0], [16.0, 16.0, 3.0]) } else { ([0.0, 0.0, 0.0], [3.0, 16.0, 16.0]) };
+    let rot = |x: f32, z: f32| -> (f32, f32) {
+        // rotate about the cell centre by -facing * 90 degrees (glam RotY convention)
+        let (dx, dz) = (x - 8.0, z - 8.0);
+        let (rx, rz) = match facing & 3 {
+            0 => (dx, dz),
+            1 => (-dz, dx),
+            2 => (-dx, -dz),
+            _ => (dz, -dx),
+        };
+        (rx + 8.0, rz + 8.0)
+    };
+    let (ax, az) = rot(mn[0], mn[2]);
+    let (bx, bz) = rot(mx[0], mx[2]);
+    b([ax.min(bx), 0.0, az.min(bz)], [ax.max(bx), 16.0, az.max(bz)], None, crate::blocks::t::DOOR_LOW, false)
 }

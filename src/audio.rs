@@ -21,6 +21,8 @@ pub enum Sfx {
     Pop,
     Thunder,
     Hurt,
+    DoorOpen,
+    DoorClose,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -457,6 +459,50 @@ fn pop() -> Vec<f32> {
     }
     filt(&mut o, 0, 4000.0, 0.7);
     normalize(&mut o, 0.35);
+    o
+}
+
+fn door_open() -> Vec<f32> {
+    // latch click, then a short wooden creak from the hinge (stick-slip pulses)
+    let mut r = Rng(5150);
+    let mut o = buf(0.55);
+    micro(&mut o, &mut r, 0.0, 0.006, 0.8);
+    let n = o.len();
+    let mut ph = 0.0f32;
+    let mut t_next = 0.04f32;
+    for i in 0..n {
+        let t = i as f32 / SR;
+        if t < 0.04 {
+            continue;
+        }
+        // the creak: pulse train whose rate wanders, like wood rubbing on metal
+        let rate = 95.0 + 60.0 * ((t * 7.0).sin() * 0.5 + 0.5) + 40.0 * (t * 23.0).sin();
+        ph += rate / SR;
+        if t >= t_next {
+            t_next = t + 1.0 / rate * (0.85 + 0.3 * r.f());
+        }
+        let pulse = (-(ph.fract()) * 18.0).exp();
+        let env = ((t - 0.04) * 20.0).min(1.0) * (1.0 - ((t - 0.04) / 0.48).clamp(0.0, 1.0)).powf(1.5);
+        o[i] += pulse * env * 0.7;
+    }
+    filt(&mut o, 2, 900.0, 3.0);
+    let mut k = impact(Mat::Wood, 311, 0.25, 0.08, 0.5, 0.5, 0.5);
+    k.resize(o.len(), 0.0);
+    for i in 0..o.len() {
+        o[i] += k[i] * 0.4;
+    }
+    normalize(&mut o, 0.5);
+    o
+}
+
+fn door_close() -> Vec<f32> {
+    // the leaf hits the frame (wooden thud) and the latch clicks
+    let mut o = impact(Mat::Wood, 733, 0.9, 0.3, 0.8, 0.6, 1.8);
+    let mut r = Rng(91);
+    micro(&mut o, &mut r, 0.012, 0.005, 0.9);
+    micro(&mut o, &mut r, 0.05, 0.004, 0.5);
+    filt(&mut o, 0, 2500.0, 0.7);
+    normalize(&mut o, 0.6);
     o
 }
 
@@ -927,6 +973,8 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
     send(Key::Sfx(Sfx::Hiss, 0), hiss());
     send(Key::Sfx(Sfx::Pop, 0), pop());
     send(Key::Sfx(Sfx::Hurt, 0), hurt());
+    send(Key::Sfx(Sfx::DoorOpen, 0), door_open());
+    send(Key::Sfx(Sfx::DoorClose, 0), door_close());
     for v in 0..3u8 {
         send(Key::Sfx(Sfx::Thunder, v), thunder(v as u32));
     }

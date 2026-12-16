@@ -19,6 +19,8 @@ pub struct MeshData {
     pub opaque_i: Vec<u32>,
     pub water_v: Vec<f32>,
     pub water_i: Vec<u32>,
+    /// world positions of door bottoms (doors are drawn animated, not meshed)
+    pub doors: Vec<[i32; 3]>,
 }
 
 /// x y z | u v | sky ao flags face | r g b
@@ -138,7 +140,7 @@ pub fn build(chunks: &[Arc<Vec<u8>>; 9], cx: i32, cz: i32) -> (MeshData, Vec<u8>
     }
 
     // ---- mesh ----
-    let mut m = MeshData { opaque_v: Vec::with_capacity(80000), opaque_i: Vec::with_capacity(50000), water_v: Vec::new(), water_i: Vec::new() };
+    let mut m = MeshData { opaque_v: Vec::with_capacity(80000), opaque_i: Vec::with_capacity(50000), water_v: Vec::new(), water_i: Vec::new(), doors: Vec::new() };
     let ctx = Ctx { reg: &reg, sky: &sky, blk: &blk, tb: &tb };
     let wx0 = (cx * CW as i32) as f32;
     let wz0 = (cz * CW as i32) as f32;
@@ -220,6 +222,11 @@ pub fn build(chunks: &[Arc<Vec<u8>>; 9], cx: i32, cz: i32) -> (MeshData, Vec<u8>
                                 let flags = if f == 2 && !above_same { F_WATER_TOP } else { 0.0 };
                                 ctx.face(&mut m.water_v, &mut m.water_i, x, y, z, wp, f, d.tex[1], flags, top_h);
                             }
+                        }
+                    }
+                    Shape::Model if is_door(b) => {
+                        if !door_info(b).2 {
+                            m.doors.push([wp[0] as i32, wp[1] as i32, wp[2] as i32]);
                         }
                     }
                     Shape::Model => {

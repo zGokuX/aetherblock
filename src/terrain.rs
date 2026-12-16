@@ -1596,8 +1596,10 @@ impl Generator {
         // door opening (2 high) with a lantern beside it
         let (din, dout) = h.door_cells();
         let (dx, dz) = (din[0] + (dout[0] - din[0]) / 2, din[2] + (dout[2] - din[2]) / 2);
-        put(b, dx, y + 1, dz, AIR);
-        put(b, dx, y + 2, dz, AIR);
+        // a wooden door, closed; the leaf sits on the outer side of the wall
+        let facing = [0u8, 2, 3, 1][h.door_side as usize & 3];
+        put(b, dx, y + 1, dz, door_id(facing, false, false));
+        put(b, dx, y + 2, dz, door_id(facing, false, true));
         put(b, dx, y + 3, dz, post);
         put(b, dout[0], y, dout[2], if h.style == 2 { SANDSTONE } else { PATH });
         // roof

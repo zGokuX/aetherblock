@@ -1,3 +1,12 @@
+v0.10.0 - Doors
+- Wooden doors: every village house now has a real door
+- Right-click a door to open or close it: it swings smoothly on its hinges with a creak when it opens and a thud and latch click when it closes
+- Villagers open doors when they go in or out and the doors close again behind them
+- Craft them: 6 planks = 3 Wooden Doors (also in the creative palette); a door is two blocks tall and faces you when you place it
+- Breaking either half removes the whole door and gives one door back
+- Animals can't get through closed doors; water doesn't wash doors away
+- Shift + right-click on a door to place a block against it instead of opening it
+
 v0.9.3 - Tools in hand
 - Pickaxes, axes, shovels and swords are now really gripped in your hand: the handle goes through the fist and the tool follows every arm movement and swing
 - Sticks, coal, ingots and food sit in your hand instead of floating next to it

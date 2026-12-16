@@ -19,6 +19,7 @@ mod render;
 mod settings;
 mod survival;
 mod play;
+mod doors;
 mod shaders;
 mod terrain;
 mod ui;
@@ -246,6 +247,8 @@ struct Stage {
     exposure: f32,
     rain_local: f32,
     item_buf: DynBuf,
+    door_buf: DynBuf,
+    pub doors: doors::Doors,
     pub autotune: Option<AutoTune>,
 }
 
@@ -315,6 +318,7 @@ impl Stage {
         let icon_buf = DynBuf::new(&mut *ctx, 800 * 4 * 8, 800 * 6);
         let held_buf = DynBuf::new(&mut *ctx, 2400 * 12, 3600);
         let item_buf = DynBuf::new(&mut *ctx, 128 * 120 * 12, 128 * 180);
+        let door_buf = DynBuf::new(&mut *ctx, 260_000, 260_000 / 8);
         let avatar_buf = DynBuf::new(&mut *ctx, 120_000 * 12, 180_000);
         let (mp_tx, mp_rx) = std::sync::mpsc::channel();
 
@@ -470,6 +474,8 @@ impl Stage {
             exposure: 1.0,
             rain_local: 0.0,
             item_buf,
+            door_buf,
+            doors: doors::Doors::default(),
             autotune: None,
         };
         if fs {
@@ -636,6 +642,7 @@ impl Stage {
         self.workers = Workers::new(self.tgen.clone());
         self.fluids = fluids::Fluids::new();
         self.ents.clear();
+        self.doors = doors::Doors::default();
         self.items.clear();
         self.particles.clear();
         self.hotbar = HOTBAR_DEFAULT;
@@ -810,6 +817,11 @@ impl Stage {
                 }
                 Done::Mesh { cx, cz, version, mesh, light } => {
                     let Some(s) = self.world.chunks.get_mut(&(cx, cz)) else { continue };
+                    if mesh.doors.is_empty() {
+                        self.doors.cells.remove(&(cx, cz));
+                    } else {
+                        self.doors.cells.insert((cx, cz), mesh.doors.clone());
+                    }
                     s.mesh_pending = false;
                     s.meshed_version = version;
                     s.light = Some(Arc::new(light));
@@ -877,6 +889,7 @@ impl Stage {
         let remove: Vec<(i32, i32)> = self.world.chunks.keys().filter(|(x, z)| (x - pcx) * (x - pcx) + (z - pcz) * (z - pcz) > far).cloned().collect();
         for k in remove {
             self.world.chunks.remove(&k);
+            self.doors.cells.remove(&k);
             if let Some(m) = self.meshes.remove(&k) {
                 Self::free_mesh(&mut *self.ctx, m);
             }
@@ -884,6 +897,7 @@ impl Stage {
         let rdm = (rd + 1) * (rd + 1);
         let drop: Vec<(i32, i32)> = self.meshes.keys().filter(|(x, z)| (x - pcx) * (x - pcx) + (z - pcz) * (z - pcz) > rdm).cloned().collect();
         for k in drop {
+            self.doors.cells.remove(&k);
             if let Some(m) = self.meshes.remove(&k) {
                 Self::free_mesh(&mut *self.ctx, m);
             }
@@ -1209,6 +1223,11 @@ impl Stage {
             }
         }
         let Some(hit) = self.target.take() else { return };
+        if place && is_door(hit.block) && !self.keys.contains(&KeyCode::LeftShift) {
+            self.toggle_door(hit.pos, None);
+            self.swing = 0.6;
+            return;
+        }
         self.swing = 1.0;
         if !place {
             if !self.survival {
@@ -1241,6 +1260,17 @@ impl Stage {
                 return;
             }
         }
+        // a door takes two cells and faces the player
+        let mut id = id;
+        let above = [p[0], p[1] + 1, p[2]];
+        if is_door(id) {
+            let ac = self.world.block(above[0], above[1], above[2]);
+            if (ac != AIR && !replaceable(ac)) || !def(self.world.block(p[0], p[1] - 1, p[2])).solid {
+                self.say("Not enough room for a door");
+                return;
+            }
+            id = door_id(doors::facing_for(self.player.look_dir()), false, false);
+        }
         // a bed takes two cells: the head and the foot at +X
         let foot = [p[0] + 1, p[1], p[2]];
         if id == BED_HEAD {
@@ -1252,6 +1282,12 @@ impl Stage {
         }
         if self.world.set(p[0], p[1], p[2], id) {
             self.mp_local_set(p, id);
+            if is_door(id) {
+                let top = door_id(door_info(id).0, false, true);
+                if self.world.set(above[0], above[1], above[2], top) {
+                    self.mp_local_set(above, top);
+                }
+            }
             if id == BED_HEAD && self.world.set(foot[0], foot[1], foot[2], BED_FOOT) {
                 self.mp_local_set(foot, BED_FOOT);
                 if self.survival {
@@ -1285,10 +1321,20 @@ impl Stage {
         if block == BED_FOOT && self.world.block(pos[0] - 1, pos[1], pos[2]) == BED_HEAD {
             gone.push(([pos[0] - 1, pos[1], pos[2]], BED_HEAD));
         }
+        if is_door(block) {
+            let other = if door_info(block).2 { [pos[0], pos[1] - 1, pos[2]] } else { [pos[0], pos[1] + 1, pos[2]] };
+            let ob = self.world.block(other[0], other[1], other[2]);
+            if is_door(ob) {
+                gone.push((other, ob));
+            }
+        }
         // plants standing on it, things hanging below it
         let above = self.world.block(pos[0], pos[1] + 1, pos[2]);
-        if is_decor(above) && above != STALACTITE && above != GLOW_VINES && above != TORCH {
+        if is_decor(above) && above != STALACTITE && above != GLOW_VINES && above != TORCH && !(is_door(block) && is_door(above)) {
             gone.push(([pos[0], pos[1] + 1, pos[2]], above));
+            if is_door(above) && is_door(self.world.block(pos[0], pos[1] + 2, pos[2])) {
+                gone.push(([pos[0], pos[1] + 2, pos[2]], self.world.block(pos[0], pos[1] + 2, pos[2])));
+            }
         }
         let below = self.world.block(pos[0], pos[1] - 1, pos[2]);
         if below == STALACTITE || below == GLOW_VINES {
@@ -1311,13 +1357,14 @@ impl Stage {
             }
             self.fluids.notify(&self.world, p);
             if drops {
-                let is_bed = b == BED_HEAD || b == BED_FOOT;
+                let is_bed = b == BED_HEAD || b == BED_FOOT || is_door(b);
                 if is_bed && bed_dropped {
                     continue;
                 }
                 bed_dropped |= is_bed;
                 let r = self.rand();
-                for (item, n) in survival::drops(if is_bed { BED_HEAD } else { b }, held, r) {
+                let src = if is_door(b) { DOOR } else if is_bed { BED_HEAD } else { b };
+                for (item, n) in survival::drops(src, held, r) {
                     self.spawn_drop(item, n, Vec3::new(p[0] as f32 + 0.5, p[1] as f32 + 0.4, p[2] as f32 + 0.5));
                 }
             }
@@ -1909,6 +1956,27 @@ impl EventHandler for Stage {
                             self.lmb = true;
                         }
                     }
+                    if std::env::var("AETHER_DOORVIEW").is_ok() {
+                        // stand in front of the nearest house door, looking at it
+                        let pp = self.player.pos;
+                        let vs = self.tgen.villages_near(pp.x as i32 - 64, pp.z as i32 - 64, pp.x as i32 + 64, pp.z as i32 + 64);
+                        if let Some(h) = vs.first().and_then(|v| v.houses.get(std::env::var("AETHER_DOORHOUSE").ok().and_then(|x| x.parse().ok()).unwrap_or(0))) {
+                            let (din, dout) = h.door_cells();
+                            let dir = Vec3::new((dout[0] - din[0]) as f32, 0.0, (dout[2] - din[2]) as f32).normalize();
+                            let mid = [(din[0] + dout[0]) / 2, din[1], (din[2] + dout[2]) / 2];
+                            let door = Vec3::new(mid[0] as f32 + 0.5, mid[1] as f32, mid[2] as f32 + 0.5);
+                            let side = Vec3::new(-dir.z, 0.0, dir.x) * std::env::var("AETHER_DOORSIDE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.2);
+                            self.player.pos = door + dir * 3.2 + side;
+                            let to = door - self.player.pos;
+                            self.player.yaw = to.x.atan2(-to.z);
+                            self.player.pitch = -0.05;
+                            if std::env::var("AETHER_DOOROPEN").is_ok() {
+                                let c = mid;
+                                eprintln!("DOOR at {:?} block {}", c, self.world.block(c[0], c[1], c[2]));
+                                self.toggle_door(c, Some(true));
+                            }
+                        }
+                    }
                     if let Ok(v) = std::env::var("AETHER_DECOR") {
                         // put a decoration in front of the player to test selection
                         let id: BlockId = v.parse().unwrap_or(FLOWER_RED);
@@ -1920,6 +1988,14 @@ impl EventHandler for Stage {
                         self.world.set(p[0], p[1], p[2], id);
                         if id == BED_HEAD {
                             self.world.set(p[0] + 1, p[1], p[2], BED_FOOT);
+                        }
+                        if is_door(id) {
+                            let f = doors::facing_for(d);
+                            self.world.set(p[0], p[1], p[2], door_id(f, false, false));
+                            self.world.set(p[0], p[1] + 1, p[2], door_id(f, false, true));
+                            if std::env::var("AETHER_DOOROPEN").is_ok() {
+                                self.toggle_door(p, Some(true));
+                            }
                         }
                         self.player.pitch = (-(e.y - c.y - 0.3) / 2.0).atan();
                         if std::env::var("AETHER_DECOR_BREAK").is_ok() {
@@ -2071,6 +2147,9 @@ impl EventHandler for Stage {
         // flowing liquids
         self.mp_update(dt);
         self.update_entities(dt);
+        if self.spawned {
+            self.update_doors(dt);
+        }
         if self.spawned && self.cfg.particles {
             self.ambient_life(dt);
         }
@@ -2305,6 +2384,20 @@ impl EventHandler for Stage {
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.line_buf.vb], index_buffer: self.line_buf.ib, images: vec![] });
             self.ctx.apply_uniforms(UniformsSource::table(&ColorU { mvp: mat(vp) }));
             self.ctx.draw(0, n, 1);
+        }
+
+        // doors (drawn every frame so they can swing)
+        if !self.doors.anim.is_empty() {
+            let mut v: Vec<f32> = Vec::new();
+            let mut ix: Vec<u32> = Vec::new();
+            self.door_geometry(eye, &mut v, &mut ix);
+            let n = self.door_buf.upload(&mut *self.ctx, &v, &ix, 12);
+            if n > 0 {
+                self.ctx.apply_pipeline(&self.pipes.block);
+                self.ctx.apply_uniforms(UniformsSource::table(&bu));
+                self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.door_buf.vb], index_buffer: self.door_buf.ib, images: vec![self.atlas_tex, self.avg_tex, self.shadow.tex] });
+                self.ctx.draw(0, n, 1);
+            }
         }
 
         // dropped items: small spinning blocks

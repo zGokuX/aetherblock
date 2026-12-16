@@ -1039,6 +1039,10 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         speckle(&mut p, 0xb8a080, 0.08, 743, false);
         p
     };
+    let (lo, hi, icon) = door_tiles();
+    tiles[t::DOOR_LOW as usize] = lo;
+    tiles[t::DOOR_TOP as usize] = hi;
+    tiles[t::DOOR_ICON as usize] = icon;
     for (k, tile) in item_sprites().into_iter().enumerate() {
         tiles[t::ITEM0 as usize + k] = tile;
     }
@@ -1347,4 +1351,57 @@ pub fn item_masks() -> &'static Vec<[[bool; TILE]; TILE]> {
         }
         m
     }).collect())
+}
+
+/// wooden door: vertical boards in a frame; the upper half has a little four-pane window
+fn door_tiles() -> ([[[u8; 4]; TILE]; TILE], [[[u8; 4]; TILE]; TILE], [[[u8; 4]; TILE]; TILE]) {
+    // a 16 x 32 picture of the whole door
+    let mut full = [[[0u8; 4]; TILE]; TILE * 2];
+    let board = [0x8a5c34u32, 0x7e5330, 0x94643a, 0x83572f];
+    for y in 0..TILE * 2 {
+        for x in 0..TILE {
+            let frame = x <= 1 || x >= 14 || y <= 1 || y >= 30 || y == 15 || y == 16;
+            let n = hash(x as i32, y as i32, 4401) * 0.12 - 0.06;
+            let mut c = if frame {
+                mul(rgb(0x5a3a20), 1.0 + n)
+            } else {
+                let b = board[(x / 3) % 4];
+                let seam = x % 3 == 2;
+                mul(rgb(b), if seam { 0.78 } else { 1.0 + n })
+            };
+            // window in the upper half
+            let win = (3..=12).contains(&x) && (4..=12).contains(&y);
+            if win {
+                let mullion = x == 7 || x == 8 || y == 8;
+                c = if x == 3 || x == 12 || y == 4 || y == 12 || mullion {
+                    mul(rgb(0x5a3a20), 1.0 + n)
+                } else {
+                    let g = 0.55 + 0.25 * ((x + y) % 5 == 0) as i32 as f32;
+                    [0.62 * g + 0.2, 0.78 * g + 0.15, 0.9 * g + 0.1]
+                };
+            }
+            // iron handle and hinges
+            if (x == 12 && (19..=21).contains(&y)) || (x == 11 && y == 20) {
+                c = rgb(0x2a2a2e);
+            }
+            if x <= 2 && (y == 4 || y == 5 || y == 26 || y == 27) {
+                c = rgb(0x3a3a40);
+            }
+            full[y][x] = px(c, 255);
+        }
+    }
+    let mut lo = [[[0u8; 4]; TILE]; TILE];
+    let mut hi = [[[0u8; 4]; TILE]; TILE];
+    for y in 0..TILE {
+        hi[y] = full[y];
+        lo[y] = full[y + TILE];
+    }
+    // icon: the whole door squeezed into the middle of a transparent tile
+    let mut icon = [[[0u8; 4]; TILE]; TILE];
+    for y in 0..TILE {
+        for x in 4..12 {
+            icon[y][x] = full[y * 2][(x - 4) * 2];
+        }
+    }
+    (lo, hi, icon)
 }

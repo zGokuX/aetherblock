@@ -122,6 +122,7 @@ impl Stage {
                     }
                 }
                 Out::Poof(p, c) => self.poof(p, c),
+                Out::OpenDoor(p) => self.villager_door(p),
                 Out::Died(p) => {
                     if self.cfg.particles {
                         for _ in 0..24 {
