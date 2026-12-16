@@ -1,4 +1,4 @@
-v0.9.0 - Survival mode
+v0.9.1 - Survival mode
 - New worlds can be Creative or Survival (choose it when you create a world)
 - Survival:
   - a health bar (no hearts) above the hotbar; you take damage from falls, lava, drowning, cactus and charging boars; health slowly comes back when you stay out of trouble
