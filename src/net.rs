@@ -1,0 +1,290 @@
+// Multiplayer networking: WebSocket connection to a relay room + the game protocol.
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::time::{Duration, Instant};
+
+/// online account passed in by the launcher
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub api: String,
+    pub token: String,
+    pub name: String,
+    pub expires: u64,
+}
+
+impl Session {
+    pub fn from_args() -> Option<Session> {
+        let args: Vec<String> = std::env::args().collect();
+        let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+        let token = get("--token")?;
+        let name = get("--name")?;
+        let api = get("--api").or_else(|| std::env::var("AETHER_API").ok())?;
+        let expires = get("--expires").and_then(|v| v.parse().ok()).unwrap_or(u64::MAX);
+        if token.is_empty() || name.is_empty() {
+            return None;
+        }
+        Some(Session { api, token, name, expires })
+    }
+    pub fn join_arg() -> Option<String> {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter().position(|a| a == "--join").and_then(|i| args.get(i + 1)).cloned()
+    }
+}
+
+pub enum NetIn {
+    Open,
+    Text(serde_json::Value),
+    Bin(Vec<u8>),
+    Closed(String),
+}
+
+pub struct Conn {
+    tx: Sender<Vec<u8>>,
+    pub rx: Receiver<NetIn>,
+}
+
+impl Conn {
+    pub fn send(&self, data: Vec<u8>) {
+        let _ = self.tx.send(data);
+    }
+}
+
+pub fn connect(api: &str, token: &str, code: &str) -> Conn {
+    let base = api.trim_end_matches('/').replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+    let url = format!("{}/rooms/{}/ws?token={}", base, code, crate::http::urlencode(token));
+    let (out_tx, out_rx) = channel::<Vec<u8>>();
+    let (in_tx, in_rx) = channel::<NetIn>();
+    std::thread::spawn(move || {
+        use tungstenite::{stream::MaybeTlsStream, Message};
+        let (mut ws, _) = match tungstenite::connect(url.as_str()) {
+            Ok(x) => x,
+            Err(e) => {
+                let msg = match &e {
+                    tungstenite::Error::Http(r) if r.status() == 404 => "This world is no longer open".to_string(),
+                    tungstenite::Error::Http(r) if r.status() == 401 => "Your session expired - restart from the launcher".to_string(),
+                    _ => format!("Could not connect: {}", e),
+                };
+                let _ = in_tx.send(NetIn::Closed(msg));
+                return;
+            }
+        };
+        let timeout = Some(Duration::from_millis(15));
+        match ws.get_mut() {
+            MaybeTlsStream::Plain(s) => {
+                let _ = s.set_read_timeout(timeout);
+                let _ = s.set_nodelay(true);
+            }
+            MaybeTlsStream::Rustls(s) => {
+                let _ = s.get_mut().set_read_timeout(timeout);
+                let _ = s.get_mut().set_nodelay(true);
+            }
+            _ => {}
+        }
+        let _ = in_tx.send(NetIn::Open);
+        let mut last_ping = Instant::now();
+        loop {
+            // outgoing
+            loop {
+                match out_rx.try_recv() {
+                    Ok(d) => {
+                        if ws.send(Message::Binary(d.into())).is_err() {
+                            let _ = in_tx.send(NetIn::Closed("Connection lost".into()));
+                            return;
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        let _ = ws.close(None);
+                        let _ = ws.flush();
+                        return;
+                    }
+                }
+            }
+            if last_ping.elapsed() > Duration::from_secs(20) {
+                last_ping = Instant::now();
+                let _ = ws.send(Message::Ping(Vec::new().into()));
+            }
+            // incoming
+            match ws.read() {
+                Ok(Message::Binary(b)) => {
+                    let _ = in_tx.send(NetIn::Bin(b.to_vec()));
+                }
+                Ok(Message::Text(t)) => {
+                    let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap_or(serde_json::Value::Null);
+                    if v["t"] == "error" {
+                        let _ = in_tx.send(NetIn::Closed(v["msg"].as_str().unwrap_or("Disconnected").to_string()));
+                        return;
+                    }
+                    let _ = in_tx.send(NetIn::Text(v));
+                }
+                Ok(Message::Close(f)) => {
+                    let why = f.map(|f| f.reason.to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Disconnected".into());
+                    let why = if why == "host left" { "The host closed the world".to_string() } else { why };
+                    let _ = in_tx.send(NetIn::Closed(why));
+                    return;
+                }
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => {
+                    let _ = in_tx.send(NetIn::Closed(format!("Connection lost ({})", e)));
+                    return;
+                }
+            }
+        }
+    });
+    Conn { tx: out_tx, rx: in_rx }
+}
+
+// ---------------------------------------------------------------- protocol
+pub const M_WELCOME: u8 = 1;
+pub const M_CHUNK: u8 = 2;
+pub const M_STATE: u8 = 3;
+pub const M_BLOCK: u8 = 4;
+pub const M_CHAT: u8 = 5;
+pub const M_JOIN: u8 = 6;
+pub const M_LEAVE: u8 = 7;
+pub const M_TIME: u8 = 8;
+pub const M_READY: u8 = 9;
+pub const M_MOVE: u8 = 20;
+pub const M_SET: u8 = 21;
+pub const M_SAY: u8 = 22;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PState {
+    pub id: u32,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub held: u8,
+    pub flags: u8, // 1 swinging, 2 flying, 4 in water
+}
+
+#[derive(Default)]
+pub struct W {
+    pub b: Vec<u8>,
+}
+
+impl W {
+    pub fn new() -> W {
+        W { b: Vec::with_capacity(256) }
+    }
+    pub fn u8(&mut self, v: u8) -> &mut Self {
+        self.b.push(v);
+        self
+    }
+    pub fn u16(&mut self, v: u16) -> &mut Self {
+        self.b.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn u32(&mut self, v: u32) -> &mut Self {
+        self.b.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn i32(&mut self, v: i32) -> &mut Self {
+        self.b.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn u64(&mut self, v: u64) -> &mut Self {
+        self.b.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn f32(&mut self, v: f32) -> &mut Self {
+        self.b.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn str(&mut self, s: &str) -> &mut Self {
+        let s = &s.as_bytes()[..s.len().min(400)];
+        self.u16(s.len() as u16);
+        self.b.extend_from_slice(s);
+        self
+    }
+    pub fn bytes(&mut self, d: &[u8]) -> &mut Self {
+        self.u32(d.len() as u32);
+        self.b.extend_from_slice(d);
+        self
+    }
+    pub fn pstate(&mut self, p: &PState) -> &mut Self {
+        self.u32(p.id).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.yaw).f32(p.pitch).u8(p.held).u8(p.flags)
+    }
+}
+
+pub struct R<'a> {
+    pub b: &'a [u8],
+    pub p: usize,
+}
+
+impl<'a> R<'a> {
+    pub fn new(b: &'a [u8]) -> R<'a> {
+        R { b, p: 0 }
+    }
+    pub fn more(&self) -> bool {
+        self.p < self.b.len()
+    }
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        if self.p + n > self.b.len() {
+            return None;
+        }
+        let s = &self.b[self.p..self.p + n];
+        self.p += n;
+        Some(s)
+    }
+    pub fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+    pub fn u16(&mut self) -> Option<u16> {
+        Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
+    }
+    pub fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    pub fn i32(&mut self) -> Option<i32> {
+        Some(i32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    pub fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+    pub fn f32(&mut self) -> Option<f32> {
+        let v = f32::from_le_bytes(self.take(4)?.try_into().ok()?);
+        if v.is_finite() { Some(v) } else { Some(0.0) }
+    }
+    pub fn str(&mut self) -> Option<String> {
+        let n = self.u16()? as usize;
+        Some(String::from_utf8_lossy(self.take(n)?).to_string())
+    }
+    pub fn bytes(&mut self) -> Option<&'a [u8]> {
+        let n = self.u32()? as usize;
+        self.take(n)
+    }
+    pub fn pstate(&mut self) -> Option<PState> {
+        Some(PState { id: self.u32()?, pos: [self.f32()?, self.f32()?, self.f32()?], yaw: self.f32()?, pitch: self.f32()?, held: self.u8()?, flags: self.u8()? })
+    }
+}
+
+/// run-length encode a chunk
+pub fn rle(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let v = b[i];
+        let mut n = 1;
+        while i + n < b.len() && b[i + n] == v && n < 255 {
+            n += 1;
+        }
+        out.push(n as u8);
+        out.push(v);
+        i += n;
+    }
+    out
+}
+
+pub fn unrle(d: &[u8], size: usize) -> Option<Vec<u8>> {
+    let mut b = Vec::with_capacity(size);
+    for pair in d.chunks(2) {
+        if pair.len() < 2 {
+            return None;
+        }
+        for _ in 0..pair[0] {
+            b.push(pair[1]);
+        }
+    }
+    if b.len() == size { Some(b) } else { None }
+}

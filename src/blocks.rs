@@ -186,7 +186,10 @@ pub mod t {
     pub const CHEST_TOP: u8 = 74;
     pub const GILDED: u8 = 75;
     pub const RAIN: u8 = 76;
-    pub const NUM_TILES: usize = 77;
+    pub const FACE: u8 = 77;
+    pub const HAIR: u8 = 78;
+    pub const PANTS: u8 = 79;
+    pub const NUM_TILES: usize = 80;
 }
 
 use Shape::*;

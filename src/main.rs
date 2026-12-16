@@ -4,7 +4,10 @@
 mod atlas;
 mod audio;
 mod blocks;
+mod http;
 mod menu;
+mod mp;
+mod net;
 mod models;
 mod fluids;
 mod mesh;
@@ -98,6 +101,8 @@ pub enum Screen {
     Title,
     Singleplayer,
     CreateWorld,
+    Multiplayer,
+    Invite,
     Loading,
     Playing,
     Paused,
@@ -121,22 +126,22 @@ pub struct Stage {
     icon_buf: DynBuf,
     held_buf: DynBuf,
 
-    world: World,
+    pub world: World,
     tgen: Arc<Generator>,
     workers: Workers,
-    meshes: HashMap<(i32, i32), GpuMesh>,
+    pub meshes: HashMap<(i32, i32), GpuMesh>,
     spiral: Vec<(i32, i32)>,
     pub player: Player,
     keys: HashSet<KeyCode>,
     pub screen: Screen,
     pub settings_back: Screen,
     grabbed: bool,
-    tod: f32,
-    time: f64,
+    pub tod: f32,
+    pub time: f64,
     last: f64,
     time_fast: bool,
-    hotbar: [BlockId; 9],
-    slot: usize,
+    pub hotbar: [BlockId; 9],
+    pub slot: usize,
     particles: Vec<Particle>,
     pub cfg: Settings,
     show_debug: bool,
@@ -146,8 +151,8 @@ pub struct Stage {
     lmb: bool,
     rmb: bool,
     act_cd: f32,
-    swing: f32,
-    spawned: bool,
+    pub swing: f32,
+    pub spawned: bool,
     avg: Vec<u8>,
     last_save: f64,
     msg: (String, f64),
@@ -159,7 +164,7 @@ pub struct Stage {
     fog_tint: Vec3,
     banner: (String, f64),
     ambient_acc: f32,
-    audio: Audio,
+    pub audio: Audio,
     step_dist: f32,
     swim_t: f32,
     was_in_water: bool,
@@ -171,7 +176,7 @@ pub struct Stage {
     drip_t: f32,
     pub dragging: Option<menu::SliderId>,
     fullscreen_state: bool,
-    fluids: fluids::Fluids,
+    pub fluids: fluids::Fluids,
     items: Vec<ItemEnt>,
     pub current_world: Option<world::WorldInfo>,
     pub worlds: Vec<world::WorldInfo>,
@@ -180,14 +185,30 @@ pub struct Stage {
     pub new_seed: String,
     pub focus: u8,
     pub world_scroll: usize,
+    pub session: Option<net::Session>,
+    pub mp: Option<mp::Mp>,
+    pub mp_tx: std::sync::mpsc::Sender<mp::MpMsg>,
+    mp_rx: std::sync::mpsc::Receiver<mp::MpMsg>,
+    pub mp_error: String,
+    pub mp_status: String,
+    pub chat: Vec<mp::ChatLine>,
+    pub chat_open: bool,
+    pub chat_input: String,
+    presence_t: f64,
+    pub social: mp::SocialData,
+    social_t: f64,
+    pending_edits: HashMap<(i32, i32), Vec<(usize, u8)>>,
+    pub join_code: String,
+    pub test_built: bool,
+    avatar_buf: DynBuf,
     rain: f32,
     hand_lag: Vec2,
     equip: f32,
     last_slot_item: BlockId,
     place_anim: f32,
-    rain_target: f32,
-    storm: bool,
-    weather_t: f32,
+    pub rain_target: f32,
+    pub storm: bool,
+    pub weather_t: f32,
     flash: f32,
     thunder_t: f32,
     thunder_pending: Option<(f32, f32)>,
@@ -260,6 +281,8 @@ impl Stage {
         let icon_buf = DynBuf::new(&mut *ctx, 800 * 4 * 8, 800 * 6);
         let held_buf = DynBuf::new(&mut *ctx, 300 * 12, 450);
         let item_buf = DynBuf::new(&mut *ctx, 128 * 120 * 12, 128 * 180);
+        let avatar_buf = DynBuf::new(&mut *ctx, 32 * 144 * 12, 32 * 216);
+        let (mp_tx, mp_rx) = std::sync::mpsc::channel();
 
         // --- world ---
         // the title screen shows a fixed, pretty background world (never saved)
@@ -362,6 +385,22 @@ impl Stage {
             new_seed: String::new(),
             focus: 0,
             world_scroll: 0,
+            session: net::Session::from_args(),
+            mp: None,
+            mp_tx,
+            mp_rx,
+            mp_error: String::new(),
+            mp_status: String::new(),
+            chat: Vec::new(),
+            chat_open: false,
+            chat_input: String::new(),
+            presence_t: -100.0,
+            social: mp::SocialData::default(),
+            social_t: -100.0,
+            pending_edits: HashMap::new(),
+            join_code: String::new(),
+            test_built: false,
+            avatar_buf,
             rain: 0.0,
             hand_lag: Vec2::ZERO,
             equip: 0.0,
@@ -383,6 +422,9 @@ impl Stage {
         }
         if !st.cfg.auto_done && std::env::var("AETHER_AUTOPLAY").is_err() {
             st.start_autotune();
+        }
+        if let Some(code) = net::Session::join_arg() {
+            st.mp_join(&code);
         }
         st
     }
@@ -525,7 +567,7 @@ impl Stage {
         self.say(&msg);
     }
 
-    fn reset_world(&mut self, seed: u64, save: Option<world::SaveData>) {
+    pub fn reset_world(&mut self, seed: u64, save: Option<world::SaveData>) {
         for (_, m) in self.meshes.drain() {
             Self::free_mesh(&mut *self.ctx, m);
         }
@@ -590,8 +632,17 @@ impl Stage {
         self.world_scroll = 0;
     }
 
+    pub fn reset_world_public_menu(&mut self) {
+        self.reset_world(MENU_SEED, None);
+        self.tod = 0.12;
+        self.weather_t = 400.0;
+        self.rain_target = 0.0;
+        self.refresh_worlds();
+    }
+
     pub fn quit_to_title(&mut self) {
         self.save_now();
+        self.mp_close();
         self.current_world = None;
         self.reset_world(MENU_SEED, None);
         self.tod = 0.12;
@@ -613,7 +664,7 @@ impl Stage {
         window::show_mouse(!g);
     }
 
-    fn say(&mut self, s: &str) {
+    pub fn say(&mut self, s: &str) {
         self.msg = (s.to_string(), self.time);
     }
 
@@ -639,9 +690,13 @@ impl Stage {
         while let Ok(done) = self.workers.rx.try_recv() {
             match done {
                 Done::Gen { cx, cz, blocks } => {
+                    let net = self.world.saved.get(&(cx, cz)).cloned();
                     if let Some(s) = self.world.chunks.get_mut(&(cx, cz)) {
-                        s.blocks = Some(Arc::new(blocks));
+                        s.blocks = Some(net.unwrap_or_else(|| Arc::new(blocks)));
                         s.gen_pending = false;
+                    }
+                    if self.pending_edits.contains_key(&(cx, cz)) {
+                        self.apply_pending((cx, cz));
                     }
                 }
                 Done::Mesh { cx, cz, version, mesh, light } => {
@@ -768,7 +823,7 @@ impl Stage {
         [c[0].powf(2.2), c[1].powf(2.2), c[2].powf(2.2)]
     }
 
-    fn spawn_break_particles(&mut self, p: [i32; 3], b: BlockId) {
+    pub fn spawn_break_particles(&mut self, p: [i32; 3], b: BlockId) {
         if !self.cfg.particles {
             return;
         }
@@ -1032,10 +1087,12 @@ impl Stage {
                 let above = self.world.block(hit.pos[0], hit.pos[1] + 1, hit.pos[2]);
                 if is_decor(above) && above != STALACTITE && above != GLOW_VINES {
                     self.world.set(hit.pos[0], hit.pos[1] + 1, hit.pos[2], AIR);
+                    self.mp_local_set([hit.pos[0], hit.pos[1] + 1, hit.pos[2]], AIR);
                 }
                 let below = self.world.block(hit.pos[0], hit.pos[1] - 1, hit.pos[2]);
                 if below == STALACTITE || below == GLOW_VINES {
                     self.world.set(hit.pos[0], hit.pos[1] - 1, hit.pos[2], AIR);
+                    self.mp_local_set([hit.pos[0], hit.pos[1] - 1, hit.pos[2]], AIR);
                 }
             }
         } else {
@@ -1064,6 +1121,7 @@ impl Stage {
                 }
             }
             if self.world.set(p[0], p[1], p[2], id) {
+                self.mp_local_set(p, id);
                 self.fluids.notify(&self.world, p);
                 self.place_anim = 1.0;
                 self.spawn_place_puff(p);
@@ -1432,6 +1490,9 @@ impl EventHandler for Stage {
                     if std::env::var("AETHER_EMPTY").is_ok() {
                         self.hotbar[self.slot] = AIR;
                     }
+                    if std::env::var("AETHER_HOST").is_ok() {
+                        self.mp_open();
+                    }
                     if let Ok(s) = std::env::var("AETHER_SCREEN") {
                         self.screen = match s.as_str() {
                             "pause" => Screen::Paused,
@@ -1446,7 +1507,8 @@ impl EventHandler for Stage {
             }
         }
 
-        if self.screen == Screen::Loading && self.spawned {
+        let mp_ready = self.mp.as_ref().map(|m| m.ready).unwrap_or(true);
+        if self.screen == Screen::Loading && self.spawned && mp_ready {
             self.start_playing();
         }
         let playing = self.screen == Screen::Playing;
@@ -1454,7 +1516,7 @@ impl EventHandler for Stage {
             self.player.yaw += dt * 0.04;
         }
         let mut inp = Input::default();
-        if playing {
+        if playing && !self.chat_open {
             let k = |c: KeyCode| self.keys.contains(&c);
             inp.fwd = (k(KeyCode::W) || k(KeyCode::Up)) as i32 as f32 - (k(KeyCode::S) || k(KeyCode::Down)) as i32 as f32;
             inp.right = (k(KeyCode::D) || k(KeyCode::Right)) as i32 as f32 - (k(KeyCode::A) || k(KeyCode::Left)) as i32 as f32;
@@ -1462,7 +1524,7 @@ impl EventHandler for Stage {
             inp.down = k(KeyCode::LeftShift);
             inp.sprint = k(KeyCode::LeftControl) || k(KeyCode::R);
         }
-        if self.spawned && self.current_world.is_some() || (self.spawned && std::env::var("AETHER_AUTOPLAY").is_ok()) {
+        if self.spawned && (self.current_world.is_some() || self.mp.is_some() || std::env::var("AETHER_AUTOPLAY").is_ok()) {
             let before = self.player.pos;
             let impact = self.player.update(&self.world, inp, dt);
             // footsteps
@@ -1527,7 +1589,7 @@ impl EventHandler for Stage {
         let dir = self.player.look_dir();
         self.target = if playing { self.world.raycast(eye.to_array(), dir.to_array(), 6.0) } else { None };
         self.act_cd -= dt;
-        if playing && self.act_cd <= 0.0 && (self.lmb || self.rmb) {
+        if playing && !self.chat_open && self.act_cd <= 0.0 && (self.lmb || self.rmb) {
             self.act(self.rmb && !self.lmb);
             self.act_cd = 0.22;
         }
@@ -1546,7 +1608,8 @@ impl EventHandler for Stage {
         self.equip = (self.equip - dt * 5.0).max(0.0);
 
         // flowing liquids
-        if self.spawned {
+        self.mp_update(dt);
+        if self.spawned && self.mp_role() != Some(mp::Role::Client) {
             let mut ev = Vec::new();
             self.fluids.tick(&mut self.world, (dt * 1000.0) as u64, &mut ev);
             for e in ev {
@@ -1814,6 +1877,28 @@ impl EventHandler for Stage {
             }
         }
 
+        // other players
+        if let Some(m) = &self.mp {
+            if !m.players.is_empty() {
+                let mut v: Vec<f32> = Vec::new();
+                let mut ix: Vec<u32> = Vec::new();
+                for r in m.players.values() {
+                    if (r.pos - eye).length_squared() > 160.0 * 160.0 {
+                        continue;
+                    }
+                    let l = self.world.light(r.pos.x.floor() as i32, (r.pos.y + 1.0).floor() as i32, r.pos.z.floor() as i32);
+                    mp::avatar_geom(r, l, &mut v, &mut ix);
+                }
+                let n = self.avatar_buf.upload(&mut *self.ctx, &v, &ix, 12);
+                if n > 0 {
+                    self.ctx.apply_pipeline(&self.pipes.block);
+                    self.ctx.apply_uniforms(UniformsSource::table(&bu));
+                    self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.avatar_buf.vb], index_buffer: self.avatar_buf.ib, images: vec![self.atlas_tex, self.avg_tex, self.shadow.tex] });
+                    self.ctx.draw(0, n, 1);
+                }
+            }
+        }
+
         // particles
         {
             let cam_up = right.cross(dir).normalize_or_zero();
@@ -2030,6 +2115,22 @@ impl EventHandler for Stage {
         // ---------------- UI ----------------
         let mut uib = Batch::default();
         let mut icons = Batch::default();
+        if let Some(m) = &self.mp {
+            let sc = menu::ui_scale(self);
+            for r in m.players.values() {
+                let head = r.pos + Vec3::new(0.0, 2.25, 0.0);
+                let c = vp * head.extend(1.0);
+                if c.w <= 0.1 || (head - eye).length() > 64.0 {
+                    continue;
+                }
+                let sx = (c.x / c.w * 0.5 + 0.5) * w;
+                let sy = (1.0 - (c.y / c.w * 0.5 + 0.5)) * h;
+                let s = (sc * 0.9).max(1.0);
+                let tw = Batch::text_width(&r.name, s);
+                uib.rect(sx - tw * 0.5 - 4.0, sy - 3.0, tw + 8.0, 7.0 * s + 6.0, [0.0, 0.0, 0.0, 0.45]);
+                uib.text(&r.name, sx - tw * 0.5, sy, s, [1.0, 1.0, 1.0, 0.95]);
+            }
+        }
         menu::draw_ui(self, &mut uib, &mut icons, t);
         let uu = UiU { screen: [w, h, 0.0, 0.0] };
         let n = self.ui_buf.upload(&mut *self.ctx, &uib.v, &uib.i, 8);
@@ -2169,7 +2270,22 @@ impl EventHandler for Stage {
     }
 
     fn char_event(&mut self, c: char, _m: KeyMods, _repeat: bool) {
-        if self.screen != Screen::CreateWorld || c.is_control() {
+        if c.is_control() {
+            return;
+        }
+        if self.chat_open {
+            if self.chat_input.chars().count() < 200 {
+                self.chat_input.push(c);
+            }
+            return;
+        }
+        if self.screen == Screen::Multiplayer && self.focus == 3 {
+            if self.join_code.len() < 6 && c.is_ascii_alphanumeric() {
+                self.join_code.push(c.to_ascii_uppercase());
+            }
+            return;
+        }
+        if self.screen != Screen::CreateWorld {
             return;
         }
         let field = match self.focus {
@@ -2183,6 +2299,47 @@ impl EventHandler for Stage {
     }
 
     fn key_down_event(&mut self, k: KeyCode, _m: KeyMods, repeat: bool) {
+        if self.chat_open {
+            match k {
+                KeyCode::Escape => {
+                    self.chat_open = false;
+                    self.chat_input.clear();
+                }
+                KeyCode::Backspace => {
+                    self.chat_input.pop();
+                }
+                KeyCode::Enter | KeyCode::KpEnter => {
+                    let t = std::mem::take(&mut self.chat_input);
+                    self.chat_open = false;
+                    self.mp_chat(t);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if self.screen == Screen::Playing && !repeat && (k == KeyCode::Enter || k == KeyCode::KpEnter) {
+            self.chat_open = true;
+            self.keys.clear();
+            self.lmb = false;
+            self.rmb = false;
+            return;
+        }
+        if self.screen == Screen::Multiplayer && self.focus == 3 {
+            match k {
+                KeyCode::Backspace => {
+                    self.join_code.pop();
+                    return;
+                }
+                KeyCode::Enter | KeyCode::KpEnter => {
+                    let c = self.join_code.clone();
+                    if c.len() == 6 {
+                        self.mp_join(&c);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         self.keys.insert(k);
         if self.screen == Screen::CreateWorld {
             match k {
@@ -2225,8 +2382,10 @@ impl EventHandler for Stage {
                     self.apply_settings();
                     self.screen = self.settings_back;
                 }
-                Screen::Singleplayer => self.screen = Screen::Title,
+                Screen::Singleplayer | Screen::Multiplayer => self.screen = Screen::Title,
+                Screen::Invite => self.screen = Screen::Paused,
                 Screen::CreateWorld => self.screen = Screen::Singleplayer,
+                Screen::Loading if self.mp.is_some() => self.quit_to_title(),
                 Screen::Title | Screen::Loading => {}
             },
             KeyCode::E => match self.screen {
@@ -2253,7 +2412,7 @@ impl EventHandler for Stage {
                     self.say(if self.player.flying { "Flight on" } else { "Flight off" });
                 }
             }
-            KeyCode::T => self.time_fast = true,
+            KeyCode::T => self.time_fast = self.mp_role() != Some(mp::Role::Client),
             KeyCode::Q => {
                 if self.screen == Screen::Playing {
                     self.drop_item();
@@ -2300,6 +2459,7 @@ impl EventHandler for Stage {
 
     fn quit_requested_event(&mut self) {
         self.save_now();
+        self.mp_close();
         self.cfg.save();
     }
 }
@@ -2308,6 +2468,7 @@ impl Stage {
     /// main-menu screens (no HUD, background world only)
     pub fn in_menu(&self) -> bool {
         matches!(self.screen, Screen::Title | Screen::Singleplayer | Screen::CreateWorld | Screen::Loading)
+            || matches!(self.screen, Screen::Multiplayer)
             || (matches!(self.screen, Screen::Settings(_)) && self.settings_back == Screen::Title)
     }
     pub fn quit(&mut self) {

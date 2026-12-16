@@ -1,0 +1,22 @@
+name = "aetherblock"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+
+[vars]
+# Microsoft "Application (client) ID" from the Azure app registration (public value)
+MS_CLIENT_ID = "__MS_CLIENT_ID__"
+DEV_LOGIN = "0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aetherblock"
+database_id = "__DATABASE_ID__"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

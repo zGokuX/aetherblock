@@ -839,6 +839,43 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         speckle(&mut g, 0x9c6e18, 0.1, 483, true);
         g
     };
+    tiles[t::HAIR as usize] = {
+        let mut h = noisy(0x4a2f1e, 0.15, 491);
+        // skin on the lower half of the sides (cheeks/neck)
+        for y in 9..TILE {
+            for x in 0..TILE {
+                h[y][x] = px(mul(rgb(0xd9a37e), 0.95 + hash(x as i32, y as i32, 492) * 0.1), 255);
+            }
+        }
+        h
+    };
+    tiles[t::FACE as usize] = {
+        let mut f = noisy(0xd9a37e, 0.04, 493);
+        for y in 0..4 {
+            for x in 0..TILE {
+                f[y][x] = px(mul(rgb(0x4a2f1e), 0.9 + hash(x as i32, y as i32, 494) * 0.2), 255);
+            }
+        }
+        for (x, y) in [(3, 7), (4, 7), (11, 7), (12, 7)] {
+            f[y][x] = [255, 255, 255, 255];
+        }
+        for (x, y) in [(4, 7), (11, 7)] {
+            f[y][x] = px(rgb(0x2a6fb0), 255);
+        }
+        for x in 6..10 {
+            f[11][x] = px(rgb(0x9a5a48), 255);
+        }
+        f
+    };
+    tiles[t::PANTS as usize] = {
+        let mut p = noisy(0x2c3550, 0.1, 495);
+        for y in 13..TILE {
+            for x in 0..TILE {
+                p[y][x] = px(rgb(0x3a2a1e), 255);
+            }
+        }
+        p
+    };
     tiles[t::RAIN as usize] = {
         let mut r = [[[0u8; 4]; TILE]; TILE];
         for y in 0..TILE {

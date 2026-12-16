@@ -1,0 +1,725 @@
+// Multiplayer glue: hosting through a relay room, joining friends, syncing the world,
+// other players' avatars, chat, presence and friends/invites for the menus.
+use crate::blocks::*;
+use crate::net::{self, Conn, NetIn, PState, R, W};
+use crate::world::{chunk_of, CHUNK_VOL, CW};
+use crate::{Screen, Stage};
+use glam::{Mat4, Vec3};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Role {
+    Host,
+    Client,
+}
+
+pub struct Remote {
+    pub name: String,
+    pub st: PState,
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub anim: f32,
+    pub speed: f32,
+    pub swing: f32,
+}
+
+pub struct Mp {
+    pub role: Role,
+    pub conn: Conn,
+    pub code: String,
+    pub my_id: u32,
+    pub players: HashMap<u32, Remote>,
+    send_t: f32,
+    time_t: f32,
+    /// host: chunks still to send to each client
+    queues: HashMap<u32, VecDeque<(i32, i32)>>,
+    pub ready: bool,
+    pub world_name: String,
+}
+
+#[derive(Clone, Default)]
+pub struct FriendInfo {
+    pub name: String,
+    pub online: bool,
+    pub status: String,
+    pub room: Option<String>,
+    pub world: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct SocialData {
+    pub friends: Vec<FriendInfo>,
+    pub invites: Vec<(i64, String, String, String)>,
+}
+
+pub enum MpMsg {
+    Room(Result<String, String>),
+    Social(SocialData),
+    Info(String),
+}
+
+pub struct ChatLine {
+    pub text: String,
+    pub time: f64,
+    pub color: [f32; 4],
+}
+
+impl Stage {
+    pub fn mp_role(&self) -> Option<Role> {
+        self.mp.as_ref().map(|m| m.role)
+    }
+
+    pub fn chat_add(&mut self, text: String, color: [f32; 4]) {
+        self.chat.push(ChatLine { text, time: self.time, color });
+        if self.chat.len() > 60 {
+            self.chat.remove(0);
+        }
+    }
+
+    fn spawn_http<F: FnOnce(&net::Session) -> MpMsg + Send + 'static>(&self, f: F) {
+        let Some(s) = self.session.clone() else { return };
+        let tx = self.mp_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(f(&s));
+        });
+    }
+
+    /// host: create a room and connect to it
+    pub fn mp_open(&mut self) {
+        if self.mp.is_some() || self.session.is_none() {
+            return;
+        }
+        let world = self.current_world.as_ref().map(|w| w.name.clone()).unwrap_or_default();
+        self.say("Opening your world to friends...");
+        self.spawn_http(move |s| {
+            let r = crate::http::api(&s.api, &s.token, "POST", "/rooms", Some(serde_json::json!({ "world": world })));
+            MpMsg::Room(match r {
+                Ok(r) if r.ok() => Ok(r.json()["room"].as_str().unwrap_or("").to_string()),
+                Ok(r) => Err(r.error()),
+                Err(e) => Err(e),
+            })
+        });
+    }
+
+    pub fn mp_join(&mut self, code: &str) {
+        let Some(s) = self.session.clone() else { return };
+        self.mp_close();
+        let code = code.trim().to_uppercase();
+        self.save_world_public();
+        self.current_world = None;
+        let conn = net::connect(&s.api, &s.token, &code);
+        self.mp = Some(Mp {
+            role: Role::Client,
+            conn,
+            code,
+            my_id: 0,
+            players: HashMap::new(),
+            send_t: 0.0,
+            time_t: 0.0,
+            queues: HashMap::new(),
+            ready: false,
+            world_name: String::new(),
+        });
+        self.mp_error.clear();
+        self.mp_status = "Connecting...".into();
+        self.screen = Screen::Loading;
+        self.grab(false);
+    }
+
+    pub fn mp_close(&mut self) {
+        if let Some(m) = self.mp.take() {
+            drop(m.conn); // closes the socket thread
+            self.pending_edits.clear();
+            self.world.logging = false;
+        }
+    }
+
+    pub fn mp_invite(&mut self, name: String) {
+        let Some(code) = self.mp.as_ref().filter(|m| m.role == Role::Host).map(|m| m.code.clone()) else { return };
+        self.spawn_http(move |s| {
+            let r = crate::http::api(&s.api, &s.token, "POST", "/invite", Some(serde_json::json!({ "name": name, "room": code })));
+            MpMsg::Info(match r {
+                Ok(r) if r.ok() => format!("Invite sent to {}", name),
+                Ok(r) => r.error(),
+                Err(e) => e,
+            })
+        });
+    }
+
+    pub fn dismiss_invite(&mut self, id: i64) {
+        self.spawn_http(move |s| {
+            let _ = crate::http::api(&s.api, &s.token, "POST", "/invites/dismiss", Some(serde_json::json!({ "id": id })));
+            MpMsg::Info(String::new())
+        });
+    }
+
+    pub fn mp_refresh_social(&mut self) {
+        self.social_t = miniquad::date::now();
+        self.spawn_http(|s| {
+            let mut d = SocialData::default();
+            if let Ok(r) = crate::http::api(&s.api, &s.token, "GET", "/friends", None) {
+                for f in r.json()["friends"].as_array().cloned().unwrap_or_default() {
+                    d.friends.push(FriendInfo {
+                        name: f["name"].as_str().unwrap_or("").into(),
+                        online: f["online"].as_bool().unwrap_or(false),
+                        status: f["status"].as_str().unwrap_or("").into(),
+                        room: f["room"].as_str().map(|x| x.to_string()),
+                        world: f["world"].as_str().map(|x| x.to_string()),
+                    });
+                }
+            }
+            if let Ok(r) = crate::http::api(&s.api, &s.token, "GET", "/invites", None) {
+                for i in r.json()["invites"].as_array().cloned().unwrap_or_default() {
+                    d.invites.push((i["id"].as_i64().unwrap_or(0), i["from_name"].as_str().unwrap_or("").into(), i["room"].as_str().unwrap_or("").into(), i["world"].as_str().unwrap_or("").into()));
+                }
+            }
+            MpMsg::Social(d)
+        });
+    }
+
+    fn presence(&mut self) {
+        self.presence_t = miniquad::date::now();
+        let (status, room, world) = match (&self.mp, &self.current_world) {
+            (Some(m), _) if m.role == Role::Host => (format!("Playing {}", m.world_name), Some(m.code.clone()), Some(m.world_name.clone())),
+            (Some(m), _) => (format!("Playing in a friend's world"), None, Some(m.world_name.clone())),
+            (None, Some(w)) => (format!("Playing {}", w.name), None, None),
+            _ => ("In the main menu".to_string(), None, None),
+        };
+        self.spawn_http(move |s| {
+            let _ = crate::http::api(&s.api, &s.token, "POST", "/presence", Some(serde_json::json!({ "status": status, "room": room, "world": world })));
+            MpMsg::Info(String::new())
+        });
+    }
+
+    fn my_state(&self) -> PState {
+        let p = &self.player;
+        let mut flags = 0;
+        if self.swing > 0.0 {
+            flags |= 1;
+        }
+        if p.flying {
+            flags |= 2;
+        }
+        PState { id: self.mp.as_ref().map(|m| m.my_id).unwrap_or(0), pos: p.pos.to_array(), yaw: p.yaw, pitch: p.pitch, held: self.hotbar[self.slot], flags }
+    }
+
+    /// client: a block the local player changed
+    pub fn mp_local_set(&mut self, p: [i32; 3], id: BlockId) {
+        if let Some(m) = &self.mp {
+            if m.role == Role::Client {
+                let mut w = W::new();
+                w.u8(net::M_SET).i32(p[0]).i32(p[1]).i32(p[2]).u8(id);
+                m.conn.send(w.b);
+            }
+        }
+    }
+
+    pub fn mp_chat(&mut self, text: String) {
+        let text: String = text.chars().take(200).collect();
+        if text.trim().is_empty() {
+            return;
+        }
+        let me = self.session.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "You".into());
+        match &self.mp {
+            Some(m) if m.role == Role::Client => {
+                let mut w = W::new();
+                w.u8(net::M_SAY).str(&text);
+                m.conn.send(w.b);
+            }
+            Some(m) => {
+                let mut w = W::new();
+                w.u32(0).u8(net::M_CHAT).str(&me).str(&text);
+                m.conn.send(w.b);
+                self.chat_add(format!("<{}> {}", me, text), [1.0, 1.0, 1.0, 1.0]);
+            }
+            None => self.chat_add(format!("<{}> {}", me, text), [1.0, 1.0, 1.0, 1.0]),
+        }
+    }
+
+    /// apply a block change coming from the network (also for chunks not loaded yet)
+    fn net_set(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
+        if !self.world.set(x, y, z, id) {
+            let (cx, cz) = chunk_of(x, z);
+            if y >= 0 && (y as usize) < crate::world::CH {
+                let lx = x.rem_euclid(CW as i32) as usize;
+                let lz = z.rem_euclid(CW as i32) as usize;
+                if let Some(b) = self.world.saved.get_mut(&(cx, cz)) {
+                    Arc::make_mut(b)[crate::world::idx(lx, y as usize, lz)] = id;
+                    return;
+                }
+                self.pending_edits.entry((cx, cz)).or_default().push((crate::world::idx(lx, y as usize, lz), id));
+            }
+        }
+    }
+
+    pub fn mp_update(&mut self, dt: f32) {
+        // async http results
+        while let Ok(m) = self.mp_rx.try_recv() {
+            match m {
+                MpMsg::Room(Ok(code)) => {
+                    let Some(s) = self.session.clone() else { continue };
+                    let conn = net::connect(&s.api, &s.token, &code);
+                    let world_name = self.current_world.as_ref().map(|w| w.name.clone()).unwrap_or_default();
+                    self.mp = Some(Mp { role: Role::Host, conn, code: code.clone(), my_id: 0, players: HashMap::new(), send_t: 0.0, time_t: 0.0, queues: HashMap::new(), ready: true, world_name });
+                    self.world.logging = true;
+                    self.world.log.clear();
+                    self.chat_add(format!("Your world is open to friends! (code {})", code), [0.5, 1.0, 0.7, 1.0]);
+                    self.presence();
+                }
+                MpMsg::Room(Err(e)) => self.say(&e),
+                MpMsg::Social(d) => self.social = d,
+                MpMsg::Info(s) => {
+                    if !s.is_empty() {
+                        self.say(&s);
+                    }
+                }
+            }
+        }
+        let wall = miniquad::date::now();
+        if self.session.is_some() && wall - self.presence_t > 30.0 {
+            self.presence();
+        }
+        if self.session.is_some() && matches!(self.screen, Screen::Multiplayer | Screen::Invite) && wall - self.social_t > 8.0 {
+            self.mp_refresh_social();
+        }
+
+        let Some(mut m) = self.mp.take() else { return };
+        let mut closed: Option<String> = None;
+        let mut msgs = Vec::new();
+        while let Ok(x) = m.conn.rx.try_recv() {
+            msgs.push(x);
+        }
+        for x in msgs {
+            match x {
+                NetIn::Open => {
+                    if m.role == Role::Client {
+                        self.mp_status = "Connected - waiting for the world...".into();
+                    }
+                }
+                NetIn::Closed(why) => closed = Some(why),
+                NetIn::Text(v) => self.on_text(&mut m, &v),
+                NetIn::Bin(b) => {
+                    if m.role == Role::Host {
+                        if b.len() >= 4 {
+                            let from = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                            self.host_msg(&mut m, from, &b[4..]);
+                        }
+                    } else {
+                        self.client_msg(&mut m, &b);
+                    }
+                }
+            }
+        }
+
+        if let Some(why) = closed {
+            let was_client = m.role == Role::Client;
+            drop(m);
+            self.world.logging = false;
+            if was_client {
+                self.mp_error = why.clone();
+                self.reset_to_title();
+                self.screen = Screen::Multiplayer;
+            } else {
+                self.chat_add(format!("Friends can no longer join: {}", why), [1.0, 0.6, 0.5, 1.0]);
+            }
+            self.presence();
+            return;
+        }
+
+        // host: stream chunks to new clients, broadcast world changes
+        if m.role == Role::Host {
+            for (id, q) in m.queues.iter_mut() {
+                let mut sent = 0;
+                while sent < 6 {
+                    let Some((cx, cz)) = q.pop_front() else { break };
+                    let data = self.world.chunks.get(&(cx, cz)).and_then(|s| s.blocks.clone()).or_else(|| self.world.saved.get(&(cx, cz)).cloned());
+                    if let Some(b) = data {
+                        let mut w = W::new();
+                        w.u32(*id).u8(net::M_CHUNK).i32(cx).i32(cz).bytes(&net::rle(&b));
+                        m.conn.send(w.b);
+                        sent += 1;
+                    }
+                }
+                if q.is_empty() && sent > 0 || q.is_empty() {
+                    // marker handled below
+                }
+            }
+            let done: Vec<u32> = m.queues.iter().filter(|(_, q)| q.is_empty()).map(|(k, _)| *k).collect();
+            for id in done {
+                m.queues.remove(&id);
+                let mut w = W::new();
+                w.u32(id).u8(net::M_READY);
+                m.conn.send(w.b);
+            }
+            if !self.world.log.is_empty() {
+                let mut w = W::new();
+                w.u32(0);
+                for (p, id) in self.world.log.drain(..) {
+                    w.u8(net::M_BLOCK).i32(p[0]).i32(p[1]).i32(p[2]).u8(id);
+                }
+                m.conn.send(w.b);
+            }
+        }
+
+        // test hook: each side builds a small column once the session is running
+        if m.ready && std::env::var("AETHER_BUILD").is_ok() && !self.test_built && self.spawned {
+            self.test_built = true;
+            let p = self.player.pos;
+            let (dx, dz, id) = if m.role == Role::Client { (-1.8, 0.0, GILDED) } else { (1.0, -1.0, AMETHYST) };
+            for k in 0..4 {
+                let q = [(p.x + dx).floor() as i32, p.y.floor() as i32 + k, (p.z + dz).floor() as i32];
+                let ok = self.world.set(q[0], q[1], q[2], id);
+                if ok && m.role == Role::Client {
+                    let mut w = W::new();
+                    w.u8(net::M_SET).i32(q[0]).i32(q[1]).i32(q[2]).u8(id);
+                    m.conn.send(w.b);
+                }
+            }
+        }
+
+        // regular state updates (10 per second)
+        m.send_t -= dt;
+        if m.send_t <= 0.0 && (m.role == Role::Host || m.ready) {
+            m.send_t = 0.1;
+            let mut me = self.my_state();
+            if m.role == Role::Host {
+                me.id = 0;
+                let mut w = W::new();
+                w.u32(0).u8(net::M_STATE).u16(m.players.len() as u16 + 1);
+                w.pstate(&me);
+                for (_, r) in m.players.iter() {
+                    w.pstate(&r.st);
+                }
+                m.conn.send(w.b);
+                m.time_t -= 0.1;
+                if m.time_t <= 0.0 {
+                    m.time_t = 5.0;
+                    let mut w = W::new();
+                    w.u32(0).u8(net::M_TIME).f32(self.tod).f32(self.rain_target).u8(self.storm as u8);
+                    m.conn.send(w.b);
+                }
+            } else {
+                let mut w = W::new();
+                w.u8(net::M_MOVE).pstate(&me);
+                m.conn.send(w.b);
+            }
+        }
+
+        // smooth remote avatars
+        for r in m.players.values_mut() {
+            let target = Vec3::from(r.st.pos);
+            let d = target - r.pos;
+            if d.length() > 8.0 {
+                r.pos = target;
+            } else {
+                r.pos += d * (1.0 - (-dt * 12.0).exp());
+            }
+            let mut dy = r.st.yaw - r.yaw;
+            while dy > std::f32::consts::PI {
+                dy -= std::f32::consts::TAU;
+            }
+            while dy < -std::f32::consts::PI {
+                dy += std::f32::consts::TAU;
+            }
+            r.yaw += dy * (1.0 - (-dt * 12.0).exp());
+            r.pitch += (r.st.pitch - r.pitch) * (1.0 - (-dt * 12.0).exp());
+            let hs = Vec3::new(d.x, 0.0, d.z).length() / dt.max(0.001);
+            r.speed += (hs.min(8.0) - r.speed) * (1.0 - (-dt * 6.0).exp());
+            r.anim += dt * r.speed * 1.8;
+            if r.st.flags & 1 != 0 {
+                r.swing = 1.0;
+            }
+            r.swing = (r.swing - dt * 4.0).max(0.0);
+        }
+        self.mp = Some(m);
+    }
+
+    fn on_text(&mut self, m: &mut Mp, v: &serde_json::Value) {
+        match v["t"].as_str() {
+            Some("join") if m.role == Role::Host => {
+                let id = v["id"].as_u64().unwrap_or(0) as u32;
+                let name = v["name"].as_str().unwrap_or("?").to_string();
+                // welcome + world data
+                let mut w = W::new();
+                w.u32(id).u8(net::M_WELCOME).u32(id).u64(self.world.seed).f32(self.tod).f32(self.rain_target).u8(self.storm as u8).str(&m.world_name);
+                let sp = self.player.pos;
+                w.f32(sp.x + 2.5).f32(sp.y).f32(sp.z + 0.5);
+                m.conn.send(w.b);
+                let mut q: VecDeque<(i32, i32)> = self.world.saved.keys().cloned().collect();
+                for (k, s) in self.world.chunks.iter() {
+                    if s.modified && !self.world.saved.contains_key(k) {
+                        q.push_back(*k);
+                    }
+                }
+                m.queues.insert(id, q);
+                // tell the newcomer about everyone, and everyone about the newcomer
+                let host_name = self.session.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+                let mut w = W::new();
+                w.u32(id).u8(net::M_JOIN).u32(0).str(&host_name);
+                for (pid, r) in m.players.iter() {
+                    w.u8(net::M_JOIN).u32(*pid).str(&r.name);
+                }
+                m.conn.send(w.b);
+                let mut w = W::new();
+                w.u32(0).u8(net::M_JOIN).u32(id).str(&name);
+                m.conn.send(w.b);
+                m.players.insert(id, Remote::new(name.clone(), id, sp));
+                self.chat_add(format!("{} joined the world", name), [1.0, 0.9, 0.5, 1.0]);
+                let mut w = W::new();
+                w.u32(0).u8(net::M_CHAT).str("").str(&format!("{} joined the world", name));
+                m.conn.send(w.b);
+            }
+            Some("leave") if m.role == Role::Host => {
+                let id = v["id"].as_u64().unwrap_or(0) as u32;
+                m.queues.remove(&id);
+                if let Some(r) = m.players.remove(&id) {
+                    self.chat_add(format!("{} left the world", r.name), [1.0, 0.9, 0.5, 1.0]);
+                    let mut w = W::new();
+                    w.u32(0).u8(net::M_LEAVE).u32(id);
+                    w.u8(net::M_CHAT).str("").str(&format!("{} left the world", r.name));
+                    m.conn.send(w.b);
+                }
+            }
+            Some("joined") => {
+                m.my_id = v["id"].as_u64().unwrap_or(0) as u32;
+            }
+            _ => {}
+        }
+    }
+
+    fn host_msg(&mut self, m: &mut Mp, from: u32, b: &[u8]) {
+        let mut r = R::new(b);
+        while r.more() {
+            let Some(t) = r.u8() else { return };
+            match t {
+                net::M_MOVE => {
+                    let Some(mut st) = r.pstate() else { return };
+                    st.id = from;
+                    if let Some(p) = m.players.get_mut(&from) {
+                        p.st = st;
+                    }
+                }
+                net::M_SET => {
+                    let (Some(x), Some(y), Some(z), Some(id)) = (r.i32(), r.i32(), r.i32(), r.u8()) else { return };
+                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable);
+                    let near = m.players.get(&from).map(|p| (Vec3::from(p.st.pos) - Vec3::new(x as f32, y as f32, z as f32)).length() < 12.0).unwrap_or(false);
+                    if ok_id && near && self.world.block(x, y, z) != BEDROCK {
+                        let old = self.world.block(x, y, z);
+                        if self.world.set(x, y, z, id) {
+                            self.fluids.notify(&self.world, [x, y, z]);
+                            let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+                            if id == AIR && old != AIR {
+                                self.spawn_break_particles([x, y, z], old);
+                                self.remote_sound(crate::audio::Sfx::Break(material(old)), pos);
+                            } else if id != AIR {
+                                self.remote_sound(crate::audio::Sfx::Place(material(id)), pos);
+                            }
+                        }
+                    }
+                }
+                net::M_SAY => {
+                    let Some(text) = r.str() else { return };
+                    let name = m.players.get(&from).map(|p| p.name.clone()).unwrap_or_default();
+                    let mut w = W::new();
+                    w.u32(0).u8(net::M_CHAT).str(&name).str(&text);
+                    m.conn.send(w.b);
+                    self.chat_add(format!("<{}> {}", name, text), [1.0, 1.0, 1.0, 1.0]);
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn client_msg(&mut self, m: &mut Mp, b: &[u8]) {
+        let mut r = R::new(b);
+        while r.more() {
+            let Some(t) = r.u8() else { return };
+            match t {
+                net::M_WELCOME => {
+                    let (Some(id), Some(seed), Some(tod), Some(rain), Some(storm), Some(name)) = (r.u32(), r.u64(), r.f32(), r.f32(), r.u8(), r.str()) else { return };
+                    let (Some(x), Some(y), Some(z)) = (r.f32(), r.f32(), r.f32()) else { return };
+                    m.my_id = id;
+                    m.world_name = name;
+                    self.reset_world(seed, None);
+                    self.player.pos = Vec3::new(x, y, z);
+                    self.tod = tod;
+                    self.rain_target = rain;
+                    self.storm = storm != 0;
+                    self.weather_t = 1e9;
+                    self.mp_status = format!("Downloading {}...", m.world_name);
+                }
+                net::M_CHUNK => {
+                    let (Some(cx), Some(cz), Some(data)) = (r.i32(), r.i32(), r.bytes()) else { return };
+                    if let Some(bl) = net::unrle(data, CHUNK_VOL) {
+                        let arc = Arc::new(bl);
+                        self.world.saved.insert((cx, cz), arc.clone());
+                        if let Some(s) = self.world.chunks.get_mut(&(cx, cz)) {
+                            if s.blocks.is_some() {
+                                s.blocks = Some(arc);
+                                s.version += 1;
+                                s.urgent = true;
+                            }
+                        }
+                    }
+                }
+                net::M_READY => {
+                    m.ready = true;
+                    if let Ok(t) = std::env::var("AETHER_CHAT") {
+                        let mut w = W::new();
+                        w.u8(net::M_SAY).str(&t);
+                        m.conn.send(w.b);
+                    }
+                    self.mp_status.clear();
+                    self.presence_t = -100.0;
+                }
+                net::M_STATE => {
+                    let Some(n) = r.u16() else { return };
+                    for _ in 0..n {
+                        let Some(st) = r.pstate() else { return };
+                        if st.id == m.my_id {
+                            continue;
+                        }
+                        if let Some(p) = m.players.get_mut(&st.id) {
+                            p.st = st;
+                        }
+                    }
+                }
+                net::M_BLOCK => {
+                    let (Some(x), Some(y), Some(z), Some(id)) = (r.i32(), r.i32(), r.i32(), r.u8()) else { return };
+                    let old = self.world.block(x, y, z);
+                    if old != id {
+                        self.net_set(x, y, z, id);
+                        let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+                        if (pos - self.player.eye()).length() < 24.0 && liquid(id).is_none() && liquid(old).is_none() {
+                            if id == AIR && old != AIR {
+                                self.spawn_break_particles([x, y, z], old);
+                                self.remote_sound(crate::audio::Sfx::Break(material(old)), pos);
+                            } else if id != AIR {
+                                self.remote_sound(crate::audio::Sfx::Place(material(id)), pos);
+                            }
+                        }
+                    }
+                }
+                net::M_CHAT => {
+                    let (Some(from), Some(text)) = (r.str(), r.str()) else { return };
+                    if from.is_empty() {
+                        self.chat_add(text, [1.0, 0.9, 0.5, 1.0]);
+                    } else {
+                        self.chat_add(format!("<{}> {}", from, text), [1.0, 1.0, 1.0, 1.0]);
+                    }
+                }
+                net::M_JOIN => {
+                    let (Some(id), Some(name)) = (r.u32(), r.str()) else { return };
+                    if id != m.my_id {
+                        m.players.insert(id, Remote::new(name, id, self.player.pos));
+                    }
+                }
+                net::M_LEAVE => {
+                    let Some(id) = r.u32() else { return };
+                    m.players.remove(&id);
+                }
+                net::M_TIME => {
+                    let (Some(tod), Some(rain), Some(storm)) = (r.f32(), r.f32(), r.u8()) else { return };
+                    let mut d = tod - self.tod;
+                    if d > 0.5 {
+                        d -= 1.0;
+                    }
+                    if d < -0.5 {
+                        d += 1.0;
+                    }
+                    if d.abs() > 0.002 {
+                        self.tod = tod;
+                    }
+                    self.rain_target = rain;
+                    self.storm = storm != 0;
+                    self.weather_t = 1e9;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn remote_sound(&mut self, s: crate::audio::Sfx, pos: Vec3) {
+        let d = (pos - self.player.eye()).length();
+        if d < 24.0 {
+            self.audio.play(s, 0.9 * (1.0 - d / 24.0));
+        }
+    }
+
+    /// apply edits that arrived before their chunk was generated
+    pub fn apply_pending(&mut self, key: (i32, i32)) {
+        if let Some(list) = self.pending_edits.remove(&key) {
+            if let Some(s) = self.world.chunks.get_mut(&key) {
+                if let Some(b) = s.blocks.as_mut() {
+                    let bm = Arc::make_mut(b);
+                    for (i, id) in list {
+                        bm[i] = id;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn reset_to_title(&mut self) {
+        self.mp_close();
+        self.current_world = None;
+        self.reset_world_public_menu();
+        self.screen = Screen::Title;
+        self.grab(false);
+    }
+}
+
+impl Remote {
+    fn new(name: String, id: u32, pos: Vec3) -> Remote {
+        Remote { name, st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0 }
+    }
+}
+
+/// blocky player model in world space (used for other players)
+pub fn avatar_geom(r: &Remote, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    let base = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.yaw);
+    let swing = (r.anim).sin() * (r.speed / 5.0).min(1.0) * 0.8;
+    let punch = (r.swing * std::f32::consts::PI).sin();
+    let px = 1.0 / 16.0;
+    // (pivot, rotation x, box min, box max, tiles [+x,-x,+y,-y,+z,-z])
+    let skin = t::SKIN;
+    let parts: [(Vec3, f32, f32, [f32; 3], [f32; 3], [u8; 6]); 6] = [
+        // legs
+        (Vec3::new(-2.0, 12.0, 0.0) * px, swing, 0.0, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], [t::PANTS; 6]),
+        (Vec3::new(2.0, 12.0, 0.0) * px, -swing, 0.0, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], [t::PANTS; 6]),
+        // body
+        (Vec3::new(0.0, 12.0, 0.0) * px, 0.0, 0.0, [-4.0, 0.0, -2.0], [4.0, 12.0, 2.0], [t::SLEEVE; 6]),
+        // arms
+        (Vec3::new(-6.0, 22.0, 0.0) * px, -swing, 0.0, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], [t::SLEEVE, t::SLEEVE, t::SLEEVE, skin, t::SLEEVE, t::SLEEVE]),
+        (Vec3::new(6.0, 22.0, 0.0) * px, swing - punch * 1.4, 0.0, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], [t::SLEEVE, t::SLEEVE, t::SLEEVE, skin, t::SLEEVE, t::SLEEVE]),
+        // head
+        (Vec3::new(0.0, 24.0, 0.0) * px, -r.pitch, 0.0, [-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [t::HAIR, t::HAIR, t::HAIR, skin, t::HAIR, t::FACE]),
+    ];
+    let bl = light.1;
+    for (pivot, rx, _, mn, mx, tiles) in parts {
+        let m = base * Mat4::from_translation(pivot) * Mat4::from_rotation_x(rx);
+        let mn = Vec3::from(mn) * px;
+        let mx = Vec3::from(mx) * px;
+        let c = |x: f32, y: f32, z: f32| m.transform_point3(Vec3::new(x, y, z));
+        let faces: [([Vec3; 4], f32); 6] = [
+            ([c(mx.x, mn.y, mx.z), c(mx.x, mn.y, mn.z), c(mx.x, mx.y, mn.z), c(mx.x, mx.y, mx.z)], 0.8),
+            ([c(mn.x, mn.y, mn.z), c(mn.x, mn.y, mx.z), c(mn.x, mx.y, mx.z), c(mn.x, mx.y, mn.z)], 0.8),
+            ([c(mn.x, mx.y, mx.z), c(mx.x, mx.y, mx.z), c(mx.x, mx.y, mn.z), c(mn.x, mx.y, mn.z)], 1.0),
+            ([c(mn.x, mn.y, mn.z), c(mx.x, mn.y, mn.z), c(mx.x, mn.y, mx.z), c(mn.x, mn.y, mx.z)], 0.55),
+            ([c(mn.x, mn.y, mx.z), c(mx.x, mn.y, mx.z), c(mx.x, mx.y, mx.z), c(mn.x, mx.y, mx.z)], 0.7),
+            ([c(mx.x, mn.y, mn.z), c(mn.x, mn.y, mn.z), c(mn.x, mx.y, mn.z), c(mx.x, mx.y, mn.z)], 0.9),
+        ];
+        for (fi, (q, sh)) in faces.iter().enumerate() {
+            let (tu, tv) = crate::atlas::tile_uv(tiles[fi]);
+            let ts = 1.0 / crate::atlas::PER_ROW as f32 * 0.999;
+            let uvs = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
+            let b = (v.len() / 12) as u32;
+            for k in 0..4 {
+                v.extend_from_slice(&[q[k].x, q[k].y, q[k].z, tu + uvs[k].0 * ts, tv + uvs[k].1 * ts, light.0, *sh, 0.0, 6.0, bl, bl * 0.8, bl * 0.6]);
+            }
+            ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    }
+}

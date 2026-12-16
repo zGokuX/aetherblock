@@ -1,3 +1,14 @@
+v0.6.0 - Multiplayer & friends
+- Accounts: sign in with your Microsoft account in the launcher and pick a unique player name (you stay signed in for 7 days)
+- Your name is shown in the top-left corner of the launcher and the main menu
+- Friends: add friends by name in the launcher, accept or decline requests, see who is online and what they are playing
+- Open to Friends: from the pause menu, open your world so friends can join; invite them from the Invite Friends list
+- Multiplayer menu: join friends' open worlds, accept invites or join with a 6-letter code
+- Players see each other with a blocky avatar, walking and punching animations and a name tag
+- Block changes, water and lava flow, time of day and weather are shared with everyone in the world
+- Chat: press Enter to talk, messages fade after a few seconds
+- If the online services can't be reached you can still play singleplayer offline
+
 v0.5.0 - Deeper world, rain & a real hand
 - World height raised to 384 blocks: mountains now reach ~320 without being cut off (old worlds are converted)
 - Mega caverns: rare, enormous underground halls

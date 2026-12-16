@@ -19,3 +19,10 @@ cargo build --release                                   # native
 cargo build --release --target x86_64-pc-windows-gnu    # Windows (mingw)
 scripts/publish.sh                                      # build + stage a release
 ```
+
+## Multiplayer (v0.6+)
+
+- Sign in with a Microsoft account in the launcher and choose a unique player name (session lasts 7 days).
+- Add friends in the launcher; in game, **Esc → Open to Friends**, then **Invite Friends**.
+- Friends join from **Multiplayer** in the main menu (invites, friends' open worlds or a 6-letter code).
+- The host's game is the authority; a small Cloudflare Worker (`server/`) handles accounts, friends and relays game traffic. It is deployed by the `deploy-server` GitHub Action (secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`).

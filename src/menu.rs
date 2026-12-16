@@ -57,6 +57,14 @@ pub enum Act {
     BackToTitle,
     BackToWorlds,
     QuitToTitle,
+    JoinFriend(usize),
+    AcceptInvite(usize),
+    DismissInvite(usize),
+    InviteFriend(usize),
+    JoinCode,
+    OpenToFriends,
+    InviteMenu,
+    BackToPause,
 }
 
 pub enum Kind {
@@ -165,7 +173,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
             let mut y = h * 0.5;
             btn(&mut v, y, "Singleplayer", Act::Singleplayer, true);
             y += bh + gap;
-            btn(&mut v, y, "Multiplayer  (Coming Soon)", Act::Multiplayer, false);
+            btn(&mut v, y, "Multiplayer", Act::Multiplayer, true);
             y += bh + gap;
             btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
@@ -219,9 +227,18 @@ pub fn items(st: &Stage) -> Vec<Item> {
         }
         Screen::Loading => {
             let dots = ".".repeat(((now_ms() / 400) % 4) as usize);
-            let name = st.current_world.as_ref().map(|w| w.name.clone()).unwrap_or_default();
+            let (name, status) = match &st.mp {
+                Some(m) if m.role == crate::mp::Role::Client => (
+                    if m.world_name.is_empty() { "Multiplayer".to_string() } else { m.world_name.clone() },
+                    if st.mp_status.is_empty() { format!("Loading world{}", dots) } else { format!("{}{}", st.mp_status.trim_end_matches("..."), dots) },
+                ),
+                _ => (st.current_world.as_ref().map(|w| w.name.clone()).unwrap_or_default(), format!("Generating terrain{}", dots)),
+            };
             v.push(Item { x: cx, y: h * 0.42, w: 0.0, h: 0.0, kind: Kind::Label(name, 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
-            v.push(Item { x: cx, y: h * 0.42 + 30.0 * u, w: 0.0, h: 0.0, kind: Kind::Label(format!("Generating terrain{}", dots), u * 1.5, [1.0, 1.0, 1.0, 0.95]) });
+            v.push(Item { x: cx, y: h * 0.42 + 30.0 * u, w: 0.0, h: 0.0, kind: Kind::Label(status, u * 1.5, [1.0, 1.0, 1.0, 0.95]) });
+            if st.mp.is_some() {
+                btn(&mut v, h * 0.42 + 60.0 * u, "Cancel", Act::QuitToTitle, true);
+            }
         }
         Screen::Paused => {
             let mut y = h * 0.34;
@@ -230,9 +247,107 @@ pub fn items(st: &Stage) -> Vec<Item> {
             y += bh + gap;
             btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
-            btn(&mut v, y, "Save World", Act::SaveWorld, true);
-            y += bh + gap;
-            btn(&mut v, y, "Save & Quit to Title", Act::QuitToTitle, true);
+            match st.mp_role() {
+                Some(crate::mp::Role::Client) => {
+                    btn(&mut v, y, "Disconnect", Act::QuitToTitle, true);
+                }
+                role => {
+                    if role == Some(crate::mp::Role::Host) {
+                        btn(&mut v, y, "Invite Friends", Act::InviteMenu, true);
+                    } else if st.session.is_some() {
+                        btn(&mut v, y, "Open to Friends", Act::OpenToFriends, true);
+                    } else {
+                        btn(&mut v, y, "Open to Friends  (Sign in first)", Act::OpenToFriends, false);
+                    }
+                    y += bh + gap;
+                    btn(&mut v, y, "Save World", Act::SaveWorld, true);
+                    y += bh + gap;
+                    btn(&mut v, y, "Save & Quit to Title", Act::QuitToTitle, true);
+                    if let Some(m) = st.mp.as_ref() {
+                        let n = m.players.len();
+                        let txt = format!("Open to friends - {} player{} connected", n, if n == 1 { "" } else { "s" });
+                        v.push(Item { x: cx, y: y + bh + 10.0 * u, w: 0.0, h: 0.0, kind: Kind::Label(txt, u, [0.5, 1.0, 0.7, 1.0]) });
+                    }
+                }
+            }
+        }
+        Screen::Invite => {
+            let top = h * 0.12;
+            v.push(Item { x: cx, y: top, w: 0.0, h: 0.0, kind: Kind::Label("Invite Friends".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            let lw = 240.0 * u;
+            let rh = 20.0 * u;
+            let mut y = top + 28.0 * u;
+            if st.social.friends.is_empty() {
+                v.push(Item { x: cx, y: y + 10.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("No friends yet - add them in the launcher".into(), u, [0.85, 0.85, 1.0, 0.9]) });
+                y += 30.0 * u;
+            }
+            let inside: Vec<String> = st.mp.as_ref().map(|m| m.players.values().map(|p| p.name.to_lowercase()).collect()).unwrap_or_default();
+            for (i, f) in st.social.friends.iter().enumerate().take(10) {
+                let here = inside.contains(&f.name.to_lowercase());
+                let status = if here { "In your world".to_string() } else if f.online { f.status.clone() } else { "Offline".to_string() };
+                v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label(f.name.clone(), u * 1.2, if f.online { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 0.9] }) });
+                v.push(Item { x: cx - lw * 0.5, y: y + 11.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(status, (u * 0.75).max(1.0), [0.7, 0.75, 0.9, 0.9]) });
+                v.push(Item { x: cx + lw * 0.5 - 70.0 * u, y, w: 70.0 * u, h: rh, kind: Kind::Button("Invite".into(), Act::InviteFriend(i), !here) });
+                y += rh + gap;
+            }
+            btn(&mut v, y + 10.0 * u, "Back", Act::BackToPause, true);
+        }
+        Screen::Multiplayer => {
+            let top = h * 0.1;
+            v.push(Item { x: cx, y: top, w: 0.0, h: 0.0, kind: Kind::Label("Multiplayer".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            let lw = 260.0 * u;
+            let rh = 20.0 * u;
+            let mut y = top + 26.0 * u;
+            if !st.mp_error.is_empty() {
+                v.push(Item { x: cx, y, w: 0.0, h: 0.0, kind: Kind::Label(st.mp_error.clone(), u, [1.0, 0.55, 0.5, 1.0]) });
+                y += 16.0 * u;
+            }
+            match &st.session {
+                None => {
+                    v.push(Item { x: cx, y: y + 10.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("Sign in with your Microsoft account in the launcher".into(), u, [1.0, 1.0, 1.0, 0.95]) });
+                    v.push(Item { x: cx, y: y + 24.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("to play with your friends.".into(), u, [1.0, 1.0, 1.0, 0.95]) });
+                    y += 50.0 * u;
+                }
+                Some(s) => {
+                    v.push(Item { x: cx, y, w: 0.0, h: 0.0, kind: Kind::Label(format!("Signed in as {}", s.name), u, [0.5, 1.0, 0.7, 1.0]) });
+                    y += 18.0 * u;
+                    let mut rows = 0;
+                    for (i, inv) in st.social.invites.iter().enumerate().take(4) {
+                        let txt = format!("invited you to {}", if inv.3.is_empty() { "their world" } else { &inv.3 });
+                        v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label(inv.1.clone(), u * 1.2, [1.0, 0.9, 0.5, 1.0]) });
+                        v.push(Item { x: cx - lw * 0.5, y: y + 11.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(txt, (u * 0.75).max(1.0), [1.0, 0.9, 0.6, 0.9]) });
+                        v.push(Item { x: cx + lw * 0.5 - 88.0 * u, y, w: 60.0 * u, h: rh, kind: Kind::Button("Join".into(), Act::AcceptInvite(i), true) });
+                        v.push(Item { x: cx + lw * 0.5 - 24.0 * u, y, w: 24.0 * u, h: rh, kind: Kind::Button("X".into(), Act::DismissInvite(i), true) });
+                        y += rh + gap;
+                        rows += 1;
+                    }
+                    v.push(Item { x: cx - lw * 0.5, y: y + 4.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("Friends".into(), u * 1.2, [0.6, 0.95, 1.0, 1.0]) });
+                    y += 18.0 * u;
+                    let mut fr: Vec<(usize, &crate::mp::FriendInfo)> = st.social.friends.iter().enumerate().collect();
+                    fr.sort_by_key(|(_, f)| (f.room.is_none(), !f.online, f.name.to_lowercase()));
+                    if fr.is_empty() {
+                        v.push(Item { x: cx, y: y + 4.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("No friends yet - add them in the launcher".into(), u, [0.85, 0.85, 1.0, 0.9]) });
+                        y += 20.0 * u;
+                    }
+                    for (i, f) in fr.into_iter().take(8 - rows.min(4)) {
+                        let status = if !f.online { "Offline".to_string() } else if let Some(w) = &f.world { if f.room.is_some() { format!("Playing {} - open to friends", w) } else { f.status.clone() } } else { f.status.clone() };
+                        v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label(f.name.clone(), u * 1.2, if f.online { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 0.9] }) });
+                        v.push(Item { x: cx - lw * 0.5, y: y + 11.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(status, (u * 0.75).max(1.0), [0.7, 0.75, 0.9, 0.9]) });
+                        if f.online && f.room.is_some() {
+                            v.push(Item { x: cx + lw * 0.5 - 60.0 * u, y, w: 60.0 * u, h: rh, kind: Kind::Button("Join".into(), Act::JoinFriend(i), true) });
+                        }
+                        y += rh + gap;
+                    }
+                    y += 6.0 * u;
+                    let half = (lw - gap) * 0.5;
+                    v.push(Item { x: cx - lw * 0.5, y: y - 11.0 * u + 6.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("Join with a code".into(), (u * 0.8).max(1.0), [0.85, 0.85, 1.0, 1.0]) });
+                    y += 6.0 * u;
+                    v.push(Item { x: cx - lw * 0.5, y, w: half, h: rh, kind: Kind::TextField(3, "ABC123".into(), st.join_code.clone(), st.focus == 3) });
+                    v.push(Item { x: cx + gap * 0.5, y, w: half, h: rh, kind: Kind::Button("Join".into(), Act::JoinCode, st.join_code.len() == 6) });
+                    y += rh + gap;
+                }
+            }
+            btn(&mut v, y + 8.0 * u, "Back", Act::BackToTitle, true);
         }
         Screen::Settings(tab) => {
             let top = h * 0.12;
@@ -372,7 +487,7 @@ pub fn click(st: &mut Stage, x: f32, y: f32) {
             Kind::Label(..) => {}
         }
     }
-    if st.screen == Screen::CreateWorld {
+    if st.screen == Screen::CreateWorld || st.screen == Screen::Multiplayer {
         st.focus = 0;
     }
 }
@@ -416,7 +531,48 @@ fn do_act(st: &mut Stage, a: Act) {
             st.refresh_worlds();
             st.screen = Screen::Singleplayer;
         }
-        Act::Multiplayer => {}
+        Act::Multiplayer => {
+            st.screen = Screen::Multiplayer;
+            st.focus = 0;
+            if st.session.is_some() {
+                st.mp_refresh_social();
+            }
+        }
+        Act::JoinFriend(i) => {
+            if let Some(code) = st.social.friends.get(i).and_then(|f| f.room.clone()) {
+                st.mp_join(&code);
+            }
+        }
+        Act::AcceptInvite(i) => {
+            if let Some(inv) = st.social.invites.get(i).cloned() {
+                st.dismiss_invite(inv.0);
+                st.mp_join(&inv.2);
+            }
+        }
+        Act::DismissInvite(i) => {
+            if let Some(inv) = st.social.invites.get(i).cloned() {
+                st.social.invites.remove(i);
+                st.dismiss_invite(inv.0);
+            }
+        }
+        Act::InviteFriend(i) => {
+            if let Some(f) = st.social.friends.get(i).cloned() {
+                st.mp_invite(f.name);
+            }
+        }
+        Act::JoinCode => {
+            let c = st.join_code.clone();
+            st.mp_join(&c);
+        }
+        Act::OpenToFriends => {
+            st.mp_open();
+            st.start_playing();
+        }
+        Act::InviteMenu => {
+            st.screen = Screen::Invite;
+            st.mp_refresh_social();
+        }
+        Act::BackToPause => st.screen = Screen::Paused,
         Act::PlaySelected => {
             if let Some(w) = st.sel_world.and_then(|i| st.worlds.get(i).cloned()) {
                 st.enter_world(w);
@@ -567,6 +723,10 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             ui.text(title, w * 0.5 - tw * 0.5 + ts * 0.6, ty + ts * 0.6, ts, [0.08, 0.0, 0.2, 0.85]);
             ui.text(title, w * 0.5 - tw * 0.5, ty, ts, [0.45 * glow, 0.95 * glow, 1.0, 1.0]);
             centered(ui, "A new voxel world awaits", w * 0.5, ty + ts * 9.0, sc, [0.85, 0.75, 1.0, 1.0]);
+            if let Some(s) = &st.session {
+                ui.text_s(&s.name, 10.0, 10.0, sc * 1.3, [0.5, 1.0, 0.7, 1.0]);
+                ui.text_s("Signed in", 10.0, 10.0 + 11.0 * sc, (sc * 0.75).max(1.0), [0.8, 0.8, 0.9, 0.8]);
+            }
             let ver = concat!("AetherBlock v", env!("CARGO_PKG_VERSION"));
             ui.text_s(ver, 10.0, h - 10.0 * sc - 10.0, sc, [0.7, 0.7, 0.8, 0.8]);
         } else if st.screen != Screen::Loading {
@@ -613,6 +773,7 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
         }
         ui.text(&format!("{}", i + 1), x + pad, y0 + pad, (sc * 0.5).max(1.0), [1.0, 1.0, 1.0, 0.5]);
     }
+    draw_chat(st, ui, y0 - 30.0 * sc);
     let (m, since) = st.msg();
     if since < 2.5 && !m.is_empty() {
         let a = (2.5 - since).min(1.0);
@@ -637,7 +798,7 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
     }
 
     match st.screen {
-        Screen::Paused | Screen::Settings(_) => {
+        Screen::Paused | Screen::Settings(_) | Screen::Invite => {
             ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.55]);
             let its = items(st);
             if let (Some(mn), Some(mx)) = (
@@ -686,5 +847,38 @@ pub fn draw_overlay(st: &Stage, b: &mut Batch) {
             b.rect(st.mouse.0 + 10.0, st.mouse.1 + 2.0, tw + 12.0, 22.0, [0.03, 0.02, 0.08, 0.92]);
             b.text_s(n, st.mouse.0 + 16.0, st.mouse.1 + 6.0, 2.0, [1.0, 1.0, 1.0, 1.0]);
         }
+    }
+}
+
+fn draw_chat(st: &Stage, ui: &mut Batch, bottom: f32) {
+    let sc = ui_scale(st);
+    let s = (sc * 0.85).max(1.0);
+    let lh = 9.0 * s;
+    let x = 8.0 * sc;
+    let open = st.chat_open;
+    let mut y = bottom;
+    if open {
+        let bw = st.screen_size.0 * 0.45;
+        ui.rect(x - 3.0, y - 2.0, bw, lh + 4.0, [0.0, 0.0, 0.0, 0.6]);
+        let caret = if (now_ms() / 500) % 2 == 0 { "_" } else { "" };
+        ui.text_s(&format!("> {}{}", st.chat_input, caret), x, y, s, [1.0, 1.0, 1.0, 1.0]);
+        y -= lh + 6.0;
+    }
+    let max = if open { 14 } else { 8 };
+    for line in st.chat.iter().rev().take(max) {
+        let age = (st.time - line.time) as f32;
+        let a = if open { 1.0 } else { (10.0 - age).clamp(0.0, 1.0) };
+        if a <= 0.0 {
+            break;
+        }
+        let tw = Batch::text_width(&line.text, s);
+        ui.rect(x - 3.0, y - 2.0, tw + 6.0, lh, [0.0, 0.0, 0.0, 0.4 * a]);
+        let mut c = line.color;
+        c[3] *= a;
+        ui.text_s(&line.text, x, y, s, c);
+        y -= lh;
+    }
+    if !open && st.mp.is_some() && st.screen == Screen::Playing && st.chat.iter().all(|l| (st.time - l.time) > 10.0) {
+        ui.text_s("Press Enter to chat", x, bottom, (sc * 0.7).max(1.0), [1.0, 1.0, 1.0, 0.3]);
     }
 }

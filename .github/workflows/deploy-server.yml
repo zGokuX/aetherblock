@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -20,5 +24,37 @@ jobs:
       - name: Check secrets
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "Cloudflare secrets are not set yet - skipping deploy"; echo "SKIP=1" >> $GITHUB_ENV
+            echo "::warning::Cloudflare secrets are not set yet - skipping deploy"
+            echo "SKIP=1" >> $GITHUB_ENV
           fi
+      - uses: actions/setup-node@v4
+        if: env.SKIP != '1'
+        with:
+          node-version: 20
+      - name: Deploy worker, database and rooms
+        if: env.SKIP != '1'
+        working-directory: server
+        run: |
+          npm i -g wrangler@4 >/dev/null
+          find_db() { wrangler d1 list --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);const d=a.find(x=>x.name==='aetherblock');console.log(d?d.uuid:'')})"; }
+          DBID=$(find_db)
+          if [ -z "$DBID" ]; then
+            wrangler d1 create aetherblock
+            DBID=$(find_db)
+          fi
+          echo "Database: $DBID"
+          sed -i "s/__DATABASE_ID__/$DBID/" wrangler.toml
+          wrangler d1 migrations apply aetherblock --remote
+          wrangler deploy 2>&1 | tee deploy.log
+          URL=$(grep -o 'https://[a-zA-Z0-9.-]*\.workers\.dev' deploy.log | head -1)
+          echo "Server URL: $URL"
+          test -n "$URL"
+          curl -fsS "$URL/health"
+          echo "$URL" > ../release/server.txt
+      - name: Publish server address for launchers
+        if: env.SKIP != '1'
+        run: |
+          git config user.name "AetherBlock Bot"
+          git config user.email "bot@aetherblock.local"
+          git add release/server.txt
+          git diff --cached --quiet || (git commit -m "Update server address" && git push)

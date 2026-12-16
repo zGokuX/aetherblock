@@ -45,6 +45,9 @@ pub struct World {
     /// chunks the player changed (kept even when unloaded, saved to disk)
     pub saved: HashMap<(i32, i32), Arc<Vec<u8>>>,
     pub seed: u64,
+    /// multiplayer host: every block change is recorded here and broadcast
+    pub log: Vec<([i32; 3], BlockId)>,
+    pub logging: bool,
 }
 
 pub fn chunk_of(x: i32, z: i32) -> (i32, i32) {
@@ -59,7 +62,7 @@ pub struct Hit {
 
 impl World {
     pub fn new(seed: u64) -> Self {
-        World { chunks: HashMap::new(), saved: HashMap::new(), seed }
+        World { chunks: HashMap::new(), saved: HashMap::new(), seed, log: Vec::new(), logging: false }
     }
 
     /// None when the chunk isn't loaded
@@ -112,6 +115,9 @@ impl World {
             let Some(b) = slot.blocks.as_mut() else { return false };
             Arc::make_mut(b)[idx(lx, y as usize, lz)] = id;
             slot.modified = true;
+            if self.logging {
+                self.log.push(([x, y, z], id));
+            }
             let snapshot = b.clone();
             self.saved.insert((cx, cz), snapshot);
         }

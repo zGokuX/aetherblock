@@ -3,3 +3,7 @@
 *.tmp
 aetherblock_settings.txt
 aetherblock_crash.txt
+.dev.vars
+server/.wrangler
+server/node_modules
+server/wrangler.dev.toml

@@ -16,6 +16,9 @@ mod blocks;
 #[path = "../ui.rs"]
 #[allow(dead_code)]
 mod ui;
+#[path = "../http.rs"]
+#[allow(dead_code)]
+mod http;
 
 use miniquad::*;
 use std::path::PathBuf;
@@ -64,6 +67,84 @@ struct Latest {
 enum Msg {
     Remote(Option<Latest>),
     Downloaded(Result<Latest, String>),
+    Api(Option<String>, Option<String>),
+    DeviceCode { user_code: String, uri: String },
+    SignedIn { token: String, name: Option<String>, expires: u64 },
+    AuthError(String),
+    NameResult(Result<String, String>),
+    MeCheck(Option<Option<String>>),
+    Friends(Social),
+    FriendOp(Result<String, String>),
+}
+
+#[derive(Clone, Default)]
+struct Friend {
+    name: String,
+    online: bool,
+    status: String,
+    room: Option<String>,
+    world: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct Social {
+    friends: Vec<Friend>,
+    incoming: Vec<String>,
+    outgoing: Vec<String>,
+    invites: Vec<(i64, String, String, String)>, // id, from, room, world
+}
+
+#[derive(Clone)]
+struct Account {
+    token: String,
+    name: Option<String>,
+    expires: u64,
+}
+
+const SERVER_TXT: &str = "https://raw.githubusercontent.com/zGokuX/aetherblock/main/release/server.txt";
+const MS_AUTH: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn load_account() -> Option<Account> {
+    let txt = std::fs::read_to_string(base_dir().join("account.txt")).ok()?;
+    let mut it = txt.lines();
+    let token = it.next()?.trim().to_string();
+    let name = it.next().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let expires = it.next()?.trim().parse().ok()?;
+    if token.is_empty() || expires < now_secs() {
+        return None;
+    }
+    Some(Account { token, name, expires })
+}
+
+fn save_account(a: Option<&Account>) {
+    let p = base_dir().join("account.txt");
+    match a {
+        Some(a) => {
+            let _ = std::fs::write(p, format!("{}\n{}\n{}\n", a.token, a.name.clone().unwrap_or_default(), a.expires));
+        }
+        None => {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// API address: env override, else the address published by the server deploy
+fn find_api() -> Option<String> {
+    if let Ok(v) = std::env::var("AETHER_API") {
+        return Some(v);
+    }
+    let url = format!("{}?t={}", SERVER_TXT, now_secs());
+    let r = http::request("GET", &url, None, &[]).ok()?;
+    let s = r.body.trim().to_string();
+    if r.ok() && s.starts_with("http") {
+        Some(s)
+    } else {
+        None
+    }
 }
 
 fn base_dir() -> PathBuf {
@@ -145,11 +226,32 @@ fn installed() -> Option<String> {
     Some(std::fs::read_to_string(g.join("version.txt")).map(|s| s.trim().to_string()).unwrap_or_else(|_| "0.0.0".into()))
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Btn {
+#[derive(Clone, PartialEq)]
+enum Auth {
+    Checking,
+    LoggedOut,
+    Waiting { code: String, uri: String },
+    ChooseName,
+    LoggedIn,
+}
+
+#[derive(Clone, PartialEq)]
+enum Act {
     Play,
+    PlayOffline,
     Update,
     Folder,
+    SignIn,
+    SignOut,
+    OpenLink,
+    ConfirmName,
+    AddFriend,
+    Accept(String),
+    Decline(String),
+    Remove(String),
+    Join(String),
+    Dismiss(i64),
+    Focus(u8),
 }
 
 struct Launcher {
@@ -174,6 +276,19 @@ struct Launcher {
     tx: std::sync::mpsc::Sender<Msg>,
     rx: std::sync::mpsc::Receiver<Msg>,
     scroll: f32,
+    // account
+    api: Option<String>,
+    ms_client: Option<String>,
+    api_checked: bool,
+    account: Option<Account>,
+    auth: Auth,
+    auth_err: String,
+    name_input: String,
+    friend_input: String,
+    focus: u8, // 1 name, 2 friend
+    social: Social,
+    social_t: f64,
+    hits: Vec<(f32, f32, f32, f32, Act)>,
 }
 
 impl Launcher {
@@ -194,8 +309,8 @@ impl Launcher {
                 ..Default::default()
             },
         );
-        let vb = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<f32>(20000 * 4 * 8));
-        let ib = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Stream, BufferSource::empty::<u32>(20000 * 6));
+        let vb = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<f32>(30000 * 4 * 8));
+        let ib = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Stream, BufferSource::empty::<u32>(30000 * 6));
         let font = ctx.new_texture_from_rgba8(ui::FONT_W as u16, ui::FONT_H as u16, &ui::font_texture());
         ctx.texture_set_filter(font, FilterMode::Nearest, MipmapFilterMode::None);
         let (apx, _) = atlas::build();
@@ -203,6 +318,7 @@ impl Launcher {
         ctx.texture_set_filter(atlas, FilterMode::Nearest, MipmapFilterMode::None);
         let now = date::now();
         let (tx, rx) = std::sync::mpsc::channel();
+        let account = load_account();
         let mut l = Launcher {
             ctx,
             pipe,
@@ -225,8 +341,27 @@ impl Launcher {
             tx,
             rx,
             scroll: 0.0,
+            api: None,
+            ms_client: None,
+            api_checked: false,
+            auth: if account.is_some() { Auth::Checking } else { Auth::LoggedOut },
+            account,
+            auth_err: String::new(),
+            name_input: String::new(),
+            friend_input: String::new(),
+            focus: 0,
+            social: Social::default(),
+            social_t: -1000.0,
+            hits: Vec::new(),
         };
         l.rescan();
+        // find the server, then check the saved session
+        let tx = l.tx.clone();
+        std::thread::spawn(move || {
+            let api = find_api();
+            let ms = api.as_ref().and_then(|a| http::request("GET", &format!("{}/config", a), None, &[]).ok()).and_then(|r| r.json()["ms_client_id"].as_str().map(|s| s.to_string()));
+            let _ = tx.send(Msg::Api(api, ms));
+        });
         l
     }
 
@@ -258,22 +393,196 @@ impl Launcher {
         (self.size.1 / 300.0).clamp(1.5, 4.0).round()
     }
 
-    fn buttons(&self) -> Vec<(Btn, f32, f32, f32, f32)> {
-        let (w, h) = self.size;
-        let u = self.sc();
-        let bw = 120.0 * u;
-        let bh = 26.0 * u;
-        let x = w - bw - 20.0 * u;
-        let y = h - bh - 20.0 * u;
-        vec![
-            (Btn::Play, x, y, bw, bh),
-            (Btn::Update, x - bw - 8.0 * u, y, bw, bh),
-            (Btn::Folder, 20.0 * u, y + bh - 14.0 * u, 90.0 * u, 14.0 * u),
-        ]
-    }
-
     fn set_status(&mut self, s: &str, c: [f32; 4]) {
         self.status = (s.to_string(), c);
+    }
+
+    fn logged_in(&self) -> bool {
+        self.auth == Auth::LoggedIn && self.account.as_ref().map(|a| a.name.is_some()).unwrap_or(false)
+    }
+
+    // ---------------- account actions (all network work happens on threads)
+    fn api_call(&self, method: &'static str, path: &'static str, body: Option<serde_json::Value>, done: fn(Result<http::Resp, String>) -> Msg) {
+        let (Some(api), Some(acc)) = (self.api.clone(), self.account.clone()) else { return };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = http::api(&api, &acc.token, method, path, body);
+            let _ = tx.send(done(r));
+        });
+    }
+
+    fn sign_in(&mut self) {
+        let Some(client) = self.ms_client.clone().filter(|c| !c.starts_with("__")) else {
+            self.auth_err = if self.api.is_none() { "Can't reach the AetherBlock server - check your internet".into() } else { "Microsoft sign-in is not configured on the server yet".into() };
+            return;
+        };
+        let Some(api) = self.api.clone() else { return };
+        self.auth_err.clear();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = match http::form(&format!("{}/devicecode", MS_AUTH), &[("client_id", &client), ("scope", "openid profile")]) {
+                Ok(r) if r.ok() => r.json(),
+                Ok(r) => {
+                    let _ = tx.send(Msg::AuthError(format!("Microsoft: {}", r.json()["error_description"].as_str().unwrap_or("error"))));
+                    return;
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::AuthError(e));
+                    return;
+                }
+            };
+            let device = r["device_code"].as_str().unwrap_or("").to_string();
+            let code = r["user_code"].as_str().unwrap_or("").to_string();
+            let uri = r["verification_uri"].as_str().unwrap_or("https://microsoft.com/link").to_string();
+            let mut interval = r["interval"].as_u64().unwrap_or(5);
+            let expires = now_secs() + r["expires_in"].as_u64().unwrap_or(900);
+            http::copy_to_clipboard(&code);
+            http::open_url(&uri);
+            let _ = tx.send(Msg::DeviceCode { user_code: code, uri });
+            while now_secs() < expires {
+                std::thread::sleep(std::time::Duration::from_secs(interval));
+                let t = match http::form(&format!("{}/token", MS_AUTH), &[("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("client_id", &client), ("device_code", &device)]) {
+                    Ok(t) => t,
+                    Err(_) => continue,
+                };
+                let j = t.json();
+                match j["error"].as_str() {
+                    Some("authorization_pending") => continue,
+                    Some("slow_down") => {
+                        interval += 5;
+                        continue;
+                    }
+                    Some(e) => {
+                        let _ = tx.send(Msg::AuthError(match e {
+                            "authorization_declined" => "Sign-in was cancelled".to_string(),
+                            "expired_token" => "The code expired, try again".to_string(),
+                            other => format!("Microsoft: {}", other),
+                        }));
+                        return;
+                    }
+                    None => {}
+                }
+                let id_token = j["id_token"].as_str().unwrap_or("").to_string();
+                let r = http::api(&api, "", "POST", "/auth/microsoft", Some(serde_json::json!({ "id_token": id_token })));
+                match r {
+                    Ok(r) if r.ok() => {
+                        let j = r.json();
+                        let _ = tx.send(Msg::SignedIn {
+                            token: j["token"].as_str().unwrap_or("").to_string(),
+                            name: j["name"].as_str().map(|s| s.to_string()),
+                            expires: j["expires"].as_u64().unwrap_or(0),
+                        });
+                    }
+                    Ok(r) => {
+                        let _ = tx.send(Msg::AuthError(r.error()));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Msg::AuthError(e));
+                    }
+                }
+                return;
+            }
+            let _ = tx.send(Msg::AuthError("The code expired, try again".into()));
+        });
+    }
+
+    /// local testing only: the dev server accepts a fake login
+    fn dev_sign_in(&mut self, id: String) {
+        let Some(api) = self.api.clone() else { return };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            if let Ok(r) = http::api(&api, "", "POST", "/auth/dev", Some(serde_json::json!({ "id": id }))) {
+                let j = r.json();
+                let _ = tx.send(Msg::SignedIn { token: j["token"].as_str().unwrap_or("").to_string(), name: j["name"].as_str().map(|s| s.to_string()), expires: j["expires"].as_u64().unwrap_or(0) });
+            }
+        });
+    }
+
+    fn confirm_name(&mut self) {
+        let name = self.name_input.trim().to_string();
+        let ok = name.len() >= 3 && name.len() <= 16 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !ok {
+            self.auth_err = "3-16 characters: letters, numbers and _".into();
+            return;
+        }
+        self.auth_err = "Checking name...".into();
+        let (Some(api), Some(acc)) = (self.api.clone(), self.account.clone()) else { return };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = http::api(&api, &acc.token, "POST", "/name", Some(serde_json::json!({ "name": name })));
+            let _ = tx.send(Msg::NameResult(match r {
+                Ok(r) if r.ok() => Ok(r.json()["name"].as_str().unwrap_or("").to_string()),
+                Ok(r) => Err(r.error()),
+                Err(e) => Err(e),
+            }));
+        });
+    }
+
+    fn sign_out(&mut self) {
+        self.account = None;
+        save_account(None);
+        self.auth = Auth::LoggedOut;
+        self.social = Social::default();
+        self.set_status("Signed out", [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    fn refresh_social(&mut self) {
+        if !self.logged_in() {
+            return;
+        }
+        let (Some(api), Some(acc)) = (self.api.clone(), self.account.clone()) else { return };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = http::api(&api, &acc.token, "POST", "/presence", Some(serde_json::json!({ "status": "In the launcher" })));
+            let Ok(r) = http::api(&api, &acc.token, "GET", "/friends", None) else { return };
+            if r.status == 401 {
+                let _ = tx.send(Msg::MeCheck(None));
+                return;
+            }
+            let j = r.json();
+            let mut s = Social::default();
+            for f in j["friends"].as_array().cloned().unwrap_or_default() {
+                s.friends.push(Friend {
+                    name: f["name"].as_str().unwrap_or("").into(),
+                    online: f["online"].as_bool().unwrap_or(false),
+                    status: f["status"].as_str().unwrap_or("").into(),
+                    room: f["room"].as_str().map(|x| x.to_string()),
+                    world: f["world"].as_str().map(|x| x.to_string()),
+                });
+            }
+            s.incoming = j["incoming"].as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
+            s.outgoing = j["outgoing"].as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
+            if let Ok(r) = http::api(&api, &acc.token, "GET", "/invites", None) {
+                for i in r.json()["invites"].as_array().cloned().unwrap_or_default() {
+                    s.invites.push((i["id"].as_i64().unwrap_or(0), i["from_name"].as_str().unwrap_or("").into(), i["room"].as_str().unwrap_or("").into(), i["world"].as_str().unwrap_or("").into()));
+                }
+            }
+            let _ = tx.send(Msg::Friends(s));
+        });
+    }
+
+    fn friend_op(&mut self, path: &'static str, name: String) {
+        let (Some(api), Some(acc)) = (self.api.clone(), self.account.clone()) else { return };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = http::api(&api, &acc.token, "POST", path, Some(serde_json::json!({ "name": name })));
+            let res = match r {
+                Ok(r) if r.ok() => {
+                    let j = r.json();
+                    Ok(if j["accepted"].as_bool() == Some(true) {
+                        format!("You and {} are now friends!", name)
+                    } else if j["pending"].as_bool() == Some(true) {
+                        format!("Friend request sent to {}", name)
+                    } else {
+                        "Done".to_string()
+                    })
+                }
+                Ok(r) => Err(r.error()),
+                Err(e) => Err(e),
+            };
+            let _ = tx.send(Msg::FriendOp(res));
+        });
+        self.social_t = -1000.0;
     }
 
     fn start_update(&mut self) {
@@ -335,14 +644,47 @@ impl Launcher {
         self.set_status(&format!("Updated to v{} - ready to play!", l.version), [0.5, 1.0, 0.7, 1.0]);
     }
 
-    fn play(&mut self) {
+
+    /// online services can't be reached (or aren't set up yet): singleplayer still works
+    fn offline_allowed(&self) -> bool {
+        self.api_checked && (self.api.is_none() || self.ms_client.as_deref().map(|c| c.starts_with("__") || c.is_empty()).unwrap_or(true))
+    }
+
+    fn play(&mut self, join: Option<String>) {
+        if join.is_none() && !self.logged_in() && self.offline_allowed() {
+            let game = base_dir().join("game");
+            let exe = game.join("AetherBlock.exe");
+            if !exe.exists() {
+                self.set_status("Game not installed yet - click Install", [1.0, 0.7, 0.4, 1.0]);
+                return;
+            }
+            match std::process::Command::new(&exe).current_dir(&game).spawn() {
+                Ok(_) => window::order_quit(),
+                Err(e) => self.set_status(&format!("Could not start the game: {}", e), [1.0, 0.5, 0.5, 1.0]),
+            }
+            return;
+        }
+        if !self.logged_in() {
+            self.set_status("Sign in first", [1.0, 0.7, 0.4, 1.0]);
+            return;
+        }
         let game = base_dir().join("game");
         let exe = game.join("AetherBlock.exe");
         if !exe.exists() {
             self.set_status("Game not installed yet - click Install", [1.0, 0.7, 0.4, 1.0]);
             return;
         }
-        match std::process::Command::new(&exe).current_dir(&game).spawn() {
+        let acc = self.account.clone().unwrap();
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.current_dir(&game);
+        cmd.args(["--token", &acc.token, "--name", acc.name.as_deref().unwrap_or(""), "--expires", &acc.expires.to_string()]);
+        if let Some(api) = &self.api {
+            cmd.args(["--api", api]);
+        }
+        if let Some(code) = join {
+            cmd.args(["--join", &code]);
+        }
+        match cmd.spawn() {
             Ok(_) => window::order_quit(),
             Err(e) => self.set_status(&format!("Could not start the game: {}", e), [1.0, 0.5, 0.5, 1.0]),
         }
@@ -373,12 +715,110 @@ impl Launcher {
         b.i.extend_from_slice(&[bi, bi + 1, bi + 2, bi, bi + 2, bi + 3]);
     }
 
+
+    fn button(&mut self, b: &mut Batch, x: f32, y: f32, w: f32, h: f32, label: &str, enabled: bool, accent: [f32; 4], scale: f32, act: Act) {
+        let hover = self.mouse.0 >= x && self.mouse.0 < x + w && self.mouse.1 >= y && self.mouse.1 < y + h;
+        let col = if !enabled {
+            [0.15, 0.15, 0.2, 0.85]
+        } else if hover {
+            [accent[0] * 1.25, accent[1] * 1.25, accent[2] * 1.25, 1.0]
+        } else {
+            accent
+        };
+        b.rect(x, y, w, h, col);
+        b.rect(x, y + h - scale * 0.8, w, scale * 0.8, [0.0, 0.0, 0.0, 0.25]);
+        let tw = Batch::text_width(label, scale);
+        b.text_s(label, x + (w - tw) * 0.5, y + (h - 7.0 * scale) * 0.5, scale, if enabled { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 1.0] });
+        if enabled {
+            self.hits.push((x, y, w, h, act));
+        }
+    }
+
+    fn field(&mut self, b: &mut Batch, x: f32, y: f32, w: f32, h: f32, value: &str, hint: &str, id: u8, u: f32) {
+        let focused = self.focus == id;
+        b.rect(x, y, w, h, [0.05, 0.05, 0.1, 0.95]);
+        let c = if focused { [0.5, 0.95, 1.0, 1.0] } else { [0.3, 0.45, 0.6, 0.8] };
+        b.rect(x, y, w, u, c);
+        b.rect(x, y + h - u, w, u, c);
+        b.rect(x, y, u, h, c);
+        b.rect(x + w - u, y, u, h, c);
+        let ty = y + (h - 7.0 * u) * 0.5;
+        if value.is_empty() && !focused {
+            b.text_s(hint, x + 5.0 * u, ty, u, [0.6, 0.6, 0.7, 0.8]);
+        } else {
+            b.text_s(value, x + 5.0 * u, ty, u, [1.0, 1.0, 1.0, 1.0]);
+            if focused && ((self.t * 2.0) as i64) % 2 == 0 {
+                b.rect(x + 5.0 * u + Batch::text_width(value, u) + u, ty - u, u, 9.0 * u, [1.0; 4]);
+            }
+        }
+        self.hits.push((x, y, w, h, Act::Focus(id)));
+    }
+
+    fn panel(b: &mut Batch, x: f32, y: f32, w: f32, h: f32, u: f32) {
+        b.rect(x, y, w, h, [0.04, 0.035, 0.09, 0.85]);
+        let bc = [0.35, 0.8, 0.95, 0.55];
+        b.rect(x, y, w, u, bc);
+        b.rect(x, y + h - u, w, u, bc);
+        b.rect(x, y, u, h, bc);
+        b.rect(x + w - u, y, u, h, bc);
+    }
+
+    fn act(&mut self, a: Act) {
+        match a {
+            Act::Play | Act::PlayOffline => self.play(None),
+            Act::Join(code) => self.play(Some(code)),
+            Act::Update => {
+                if self.update_available() && !self.busy {
+                    self.set_status("Updating...", [1.0, 1.0, 1.0, 1.0]);
+                    self.start_update();
+                }
+            }
+            Act::Folder => {
+                let g = base_dir().join("game");
+                let _ = std::fs::create_dir_all(&g);
+                let _ = std::process::Command::new("explorer").arg(g).spawn();
+            }
+            Act::SignIn => {
+                if let Ok(id) = std::env::var("AETHER_DEV_LOGIN") {
+                    self.dev_sign_in(id);
+                } else {
+                    self.sign_in();
+                }
+            }
+            Act::SignOut => self.sign_out(),
+            Act::OpenLink => {
+                if let Auth::Waiting { uri, code } = &self.auth {
+                    http::copy_to_clipboard(code);
+                    http::open_url(uri);
+                }
+            }
+            Act::ConfirmName => self.confirm_name(),
+            Act::AddFriend => {
+                let n = self.friend_input.trim().to_string();
+                if !n.is_empty() {
+                    self.friend_input.clear();
+                    self.friend_op("/friends/add", n);
+                }
+            }
+            Act::Accept(n) => self.friend_op("/friends/accept", n),
+            Act::Decline(n) | Act::Remove(n) => self.friend_op("/friends/remove", n),
+            Act::Dismiss(id) => {
+                self.social.invites.retain(|i| i.0 != id);
+                let (Some(api), Some(acc)) = (self.api.clone(), self.account.clone()) else { return };
+                std::thread::spawn(move || {
+                    let _ = http::api(&api, &acc.token, "POST", "/invites/dismiss", Some(serde_json::json!({ "id": id })));
+                });
+            }
+            Act::Focus(f) => self.focus = f,
+        }
+    }
+
     fn flush(&mut self, b: &Batch, tex: TextureId) {
         if b.i.is_empty() {
             return;
         }
-        let n = b.i.len().min(20000 * 6);
-        self.ctx.buffer_update(self.vb, BufferSource::slice(&b.v[..b.v.len().min(20000 * 4 * 8)]));
+        let n = b.i.len().min(30000 * 6);
+        self.ctx.buffer_update(self.vb, BufferSource::slice(&b.v[..b.v.len().min(30000 * 4 * 8)]));
         self.ctx.buffer_update(self.ib, BufferSource::slice(&b.i[..n]));
         self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.vb], index_buffer: self.ib, images: vec![tex] });
         self.ctx.draw(0, n as i32, 1);
@@ -388,9 +828,23 @@ impl Launcher {
 impl EventHandler for Launcher {
     fn update(&mut self) {
         self.t = date::now() - self.start;
+        if self.t - self.scan_t > 2.0 {
+            self.scan_t = self.t;
+            self.rescan();
+        }
         if self.t - self.remote_t > 300.0 {
             self.remote_t = self.t;
             self.check_online();
+        }
+        if self.logged_in() && self.t - self.social_t > 15.0 {
+            self.social_t = self.t;
+            self.refresh_social();
+        }
+        if let Some(a) = &self.account {
+            if a.expires < now_secs() && self.auth == Auth::LoggedIn {
+                self.sign_out();
+                self.auth_err = "Your session expired - please sign in again".into();
+            }
         }
         while let Ok(m) = self.rx.try_recv() {
             match m {
@@ -408,11 +862,73 @@ impl EventHandler for Launcher {
                         Err(e) => self.set_status(&format!("Update failed: {}", e), [1.0, 0.5, 0.5, 1.0]),
                     }
                 }
+                Msg::Api(api, ms) => {
+                    self.api_checked = true;
+                    self.api = api;
+                    self.ms_client = ms;
+                    if let (Some(api), Some(acc)) = (self.api.clone(), self.account.clone()) {
+                        let tx = self.tx.clone();
+                        std::thread::spawn(move || {
+                            let r = http::api(&api, &acc.token, "GET", "/me", None);
+                            let _ = tx.send(Msg::MeCheck(match r {
+                                Ok(r) if r.ok() => Some(r.json()["name"].as_str().map(|s| s.to_string())),
+                                Ok(_) => None,
+                                Err(_) => Some(acc.name.clone()), // offline: trust the saved session
+                            }));
+                        });
+                    } else if self.account.is_some() {
+                        // no server reachable: keep the saved session for offline play
+                        self.auth = if self.account.as_ref().unwrap().name.is_some() { Auth::LoggedIn } else { Auth::ChooseName };
+                    }
+                }
+                Msg::MeCheck(r) => match r {
+                    Some(name) => {
+                        if let Some(a) = self.account.as_mut() {
+                            a.name = name.clone();
+                        }
+                        save_account(self.account.as_ref());
+                        self.auth = if name.is_some() { Auth::LoggedIn } else { Auth::ChooseName };
+                    }
+                    None => {
+                        self.sign_out();
+                        self.auth_err = "Your session expired - please sign in again".into();
+                    }
+                },
+                Msg::DeviceCode { user_code, uri } => {
+                    self.auth = Auth::Waiting { code: user_code, uri };
+                }
+                Msg::SignedIn { token, name, expires } => {
+                    let has = name.is_some();
+                    self.account = Some(Account { token, name, expires });
+                    save_account(self.account.as_ref());
+                    self.auth = if has { Auth::LoggedIn } else { Auth::ChooseName };
+                    self.focus = if has { 0 } else { 1 };
+                    self.auth_err.clear();
+                    self.social_t = -1000.0;
+                }
+                Msg::AuthError(e) => {
+                    self.auth = if self.account.is_some() { Auth::ChooseName } else { Auth::LoggedOut };
+                    self.auth_err = e;
+                }
+                Msg::NameResult(r) => match r {
+                    Ok(n) => {
+                        if let Some(a) = self.account.as_mut() {
+                            a.name = Some(n.clone());
+                        }
+                        save_account(self.account.as_ref());
+                        self.auth = Auth::LoggedIn;
+                        self.auth_err.clear();
+                        self.set_status(&format!("Welcome, {}!", n), [0.5, 1.0, 0.7, 1.0]);
+                        self.social_t = -1000.0;
+                    }
+                    Err(e) => self.auth_err = e,
+                },
+                Msg::Friends(s) => self.social = s,
+                Msg::FriendOp(r) => match r {
+                    Ok(s) => self.set_status(&s, [0.5, 1.0, 0.7, 1.0]),
+                    Err(e) => self.set_status(&e, [1.0, 0.6, 0.5, 1.0]),
+                },
             }
-        }
-        if self.t - self.scan_t > 2.0 {
-            self.scan_t = self.t;
-            self.rescan();
         }
     }
 
@@ -420,11 +936,11 @@ impl EventHandler for Launcher {
         let (w, h) = self.size;
         let u = self.sc();
         let t = self.t as f32;
+        self.hits.clear();
         let mut bg = Batch::default();
         let mut icons = Batch::default();
         let mut fg = Batch::default();
 
-        // sky gradient + drifting blocks
         Self::grad(&mut bg, 0.0, 0.0, w, h, [0.10, 0.12, 0.30, 1.0], [0.35, 0.18, 0.45, 1.0]);
         Self::grad(&mut bg, 0.0, h * 0.6, w, h * 0.4, [0.0, 0.0, 0.0, 0.0], [0.03, 0.02, 0.08, 0.7]);
         let ids = [1u8, 3, 26, 6, 25, 9, 27, 16, 10, 33];
@@ -437,121 +953,213 @@ impl EventHandler for Launcher {
             self.iso(&mut icons, ids[i % ids.len()], x, y, s, 0.35 + (fi % 3.0) * 0.15);
         }
 
-        // title
-        let ts = 5.0 * u;
+        // ---- top bar: account (left) and title
+        let top = 8.0 * u;
+        if self.logged_in() {
+            let name = self.account.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
+            self.iso(&mut icons, 1, 16.0 * u, top + 7.0 * u, 6.0 * u, 1.0);
+            fg.text_s(&name, 26.0 * u, top + 2.0 * u, u * 1.4, [1.0, 1.0, 1.0, 1.0]);
+            let days = self.account.as_ref().map(|a| (a.expires.saturating_sub(now_secs()) + 43199) / 86400).unwrap_or(0);
+            fg.text_s(&format!("Signed in - {} day{} left", days, if days == 1 { "" } else { "s" }), 26.0 * u, top + 13.0 * u, u * 0.75, [0.7, 0.75, 0.9, 0.9]);
+            let sub = format!("Signed in - {} day{} left", days, if days == 1 { "" } else { "s" });
+            let nx = 26.0 * u + Batch::text_width(&name, u * 1.4).max(Batch::text_width(&sub, u * 0.75)) + 8.0 * u;
+            self.button(&mut fg, nx, top + 1.0 * u, 50.0 * u, 11.0 * u, "Sign out", true, [0.35, 0.25, 0.4, 0.9], u, Act::SignOut);
+        }
+        let ts = 4.0 * u;
         let title = "AETHERBLOCK";
         let tw = Batch::text_width(title, ts);
+        let tx0 = w * 0.5 - tw * 0.5;
+        let ty0 = top + 26.0 * u;
         let glow = 0.85 + 0.15 * (t * 2.0).sin();
-        fg.text(title, 20.0 * u + ts * 0.5, 16.0 * u + ts * 0.5, ts, [0.05, 0.0, 0.15, 0.8]);
-        fg.text(title, 20.0 * u, 16.0 * u, ts, [0.45 * glow, 0.95 * glow, 1.0, 1.0]);
-        fg.text_s("Launcher", 20.0 * u + tw + 8.0 * u, 16.0 * u + ts * 7.0 - 7.0 * u, u, [0.85, 0.75, 1.0, 1.0]);
-
-        // info panel
-        let px = 20.0 * u;
-        let py = 16.0 * u + ts * 7.0 + 14.0 * u;
-        let pw = w - 40.0 * u;
-        let ph = h - py - 60.0 * u;
-        fg.rect(px, py, pw, ph, [0.04, 0.035, 0.09, 0.82]);
-        let bc = [0.35, 0.8, 0.95, 0.55];
-        fg.rect(px, py, pw, u, bc);
-        fg.rect(px, py + ph - u, pw, u, bc);
-        fg.rect(px, py, u, ph, bc);
-        fg.rect(px + pw - u, py, u, ph, bc);
-
-        let inst = self.installed.clone().map(|v| format!("v{}", v)).unwrap_or_else(|| "not installed".into());
-        let avail = self.latest.as_ref().map(|l| format!("v{}", l.version)).unwrap_or_else(|| "-".into());
-        let ux = px + 10.0 * u;
-        let mut y = py + 10.0 * u;
-        fg.text_s("Installed:", ux, y, u, [0.6, 0.95, 1.0, 1.0]);
-        fg.text_s(&inst, ux + 70.0 * u, y, u, [1.0, 1.0, 1.0, 1.0]);
-        fg.text_s("Latest:", ux + 170.0 * u, y, u, [0.6, 0.95, 1.0, 1.0]);
-        let newer = self.update_available();
-        fg.text_s(&avail, ux + 220.0 * u, y, u, if newer { [0.5, 1.0, 0.7, 1.0] } else { [1.0, 1.0, 1.0, 1.0] });
+        fg.text(title, tx0 + ts * 0.5, ty0 + ts * 0.5, ts, [0.05, 0.0, 0.15, 0.8]);
+        fg.text(title, tx0, ty0, ts, [0.45 * glow, 0.95 * glow, 1.0, 1.0]);
         let (os, oc) = match self.online {
-            None => ("checking online...", [0.8, 0.8, 0.9, 0.8]),
+            None => ("checking...", [0.8, 0.8, 0.9, 0.8]),
             Some(true) => ("online", [0.5, 1.0, 0.7, 0.9]),
             Some(false) => ("offline", [1.0, 0.7, 0.5, 0.9]),
         };
-        fg.text_s(os, px + pw - Batch::text_width(os, u) - 10.0 * u, y, u, oc);
-        if newer {
-            let a = 0.6 + 0.4 * (t * 4.0).sin();
-            fg.text_s("NEW UPDATE AVAILABLE!", ux + 280.0 * u, y, u, [0.5, 1.0, 0.7, a]);
-        }
-        y += 14.0 * u;
-        fg.rect(ux, y, pw - 20.0 * u, u.max(1.0), [0.35, 0.5, 0.7, 0.5]);
-        y += 6.0 * u;
-        fg.text_s("What's new", ux, y, u, [0.85, 0.75, 1.0, 1.0]);
-        y += 12.0 * u;
-        let raw: Vec<String> = if let Some(l) = &self.latest {
-            l.notes.clone()
+        fg.text_s(os, w - Batch::text_width(os, u) - 10.0 * u, top + 2.0 * u, u, oc);
+
+        let py = ty0 + ts * 7.0 + 10.0 * u;
+        let ph = h - py - 50.0 * u;
+
+        if !self.logged_in() {
+            // ---- sign-in card
+            let cw = 260.0 * u;
+            let ch = 120.0 * u;
+            let cx = w * 0.5 - cw * 0.5;
+            let cy = py + (ph - ch) * 0.3;
+            Self::panel(&mut fg, cx, cy, cw, ch, u);
+            let auth = self.auth.clone();
+            match auth {
+                Auth::Checking => {
+                    let s = "Checking your account...";
+                    fg.text_s(s, w * 0.5 - Batch::text_width(s, u * 1.3) * 0.5, cy + 50.0 * u, u * 1.3, [1.0; 4]);
+                }
+                Auth::LoggedOut => {
+                    let s = "Sign in to play";
+                    fg.text_s(s, w * 0.5 - Batch::text_width(s, u * 2.0) * 0.5, cy + 14.0 * u, u * 2.0, [0.6, 0.95, 1.0, 1.0]);
+                    let s2 = "Use your Microsoft account. You'll stay signed in for 7 days.";
+                    fg.text_s(s2, w * 0.5 - Batch::text_width(s2, u * 0.8) * 0.5, cy + 36.0 * u, u * 0.8, [0.85, 0.85, 1.0, 0.9]);
+                    self.button(&mut fg, w * 0.5 - 90.0 * u, cy + 54.0 * u, 180.0 * u, 26.0 * u, "Sign in with Microsoft", self.api.is_some(), [0.18, 0.45, 0.85, 0.95], u * 1.2, Act::SignIn);
+                    if self.offline_allowed() {
+                        let s3 = "Online services are unavailable right now";
+                        fg.text_s(s3, w * 0.5 - Batch::text_width(s3, u * 0.8) * 0.5, cy + 86.0 * u, u * 0.8, [1.0, 0.75, 0.55, 0.95]);
+                        self.button(&mut fg, w * 0.5 - 60.0 * u, cy + 97.0 * u, 120.0 * u, 16.0 * u, "Play Offline", true, [0.25, 0.6, 0.45, 0.95], u, Act::PlayOffline);
+                    }
+                }
+                Auth::Waiting { code, .. } => {
+                    let s = "Enter this code on the Microsoft page:";
+                    fg.text_s(s, w * 0.5 - Batch::text_width(s, u) * 0.5, cy + 10.0 * u, u, [0.85, 0.85, 1.0, 1.0]);
+                    fg.text_s(&code, w * 0.5 - Batch::text_width(&code, u * 3.0) * 0.5, cy + 26.0 * u, u * 3.0, [1.0, 1.0, 1.0, 1.0]);
+                    let s3 = "(already copied - just paste it)";
+                    fg.text_s(s3, w * 0.5 - Batch::text_width(s3, u * 0.8) * 0.5, cy + 52.0 * u, u * 0.8, [0.7, 0.75, 0.9, 0.9]);
+                    self.button(&mut fg, w * 0.5 - 80.0 * u, cy + 66.0 * u, 160.0 * u, 20.0 * u, "Open sign-in page", true, [0.18, 0.45, 0.85, 0.95], u, Act::OpenLink);
+                    let dots = ".".repeat(((t * 2.0) as usize) % 4);
+                    let s4 = format!("Waiting for you to finish signing in{}", dots);
+                    fg.text_s(&s4, w * 0.5 - Batch::text_width(&s4, u * 0.8) * 0.5, cy + 95.0 * u, u * 0.8, [0.8, 0.8, 0.9, 0.9]);
+                }
+                Auth::ChooseName => {
+                    let s = "Choose your player name";
+                    fg.text_s(s, w * 0.5 - Batch::text_width(s, u * 1.6) * 0.5, cy + 10.0 * u, u * 1.6, [0.6, 0.95, 1.0, 1.0]);
+                    let s2 = "It must be unique - other players will see it. 3-16 letters, numbers or _";
+                    fg.text_s(s2, w * 0.5 - Batch::text_width(s2, u * 0.75) * 0.5, cy + 28.0 * u, u * 0.75, [0.85, 0.85, 1.0, 0.9]);
+                    let v = self.name_input.clone();
+                    self.field(&mut fg, w * 0.5 - 90.0 * u, cy + 42.0 * u, 180.0 * u, 20.0 * u, &v, "Your name", 1, u);
+                    self.button(&mut fg, w * 0.5 - 50.0 * u, cy + 70.0 * u, 100.0 * u, 20.0 * u, "Confirm", true, [0.25, 0.7, 0.5, 0.95], u, Act::ConfirmName);
+                }
+                Auth::LoggedIn => {}
+            }
+            if !self.auth_err.is_empty() {
+                let e = self.auth_err.clone();
+                fg.text_s(&e, w * 0.5 - Batch::text_width(&e, u) * 0.5, cy + ch + 8.0 * u, u, [1.0, 0.65, 0.55, 1.0]);
+            }
         } else {
-            std::fs::read_to_string(base_dir().join("game").join("changelog.txt")).map(|s| s.lines().map(|x| x.to_string()).collect()).unwrap_or_default()
-        };
-        let line_h = 10.0 * u;
-        let max_lines = ((py + ph - 8.0 * u - y) / line_h).max(1.0) as usize;
-        let max_chars = ((pw - 30.0 * u) / (6.0 * u)) as usize;
-        // word wrap
-        let mut notes: Vec<String> = Vec::new();
-        for line in raw {
-            let indent = if line.starts_with("- ") { "  " } else { "" };
-            let mut cur = String::new();
-            for word in line.split(' ') {
-                if cur.chars().count() + word.chars().count() + 1 > max_chars && !cur.is_empty() {
-                    notes.push(cur);
-                    cur = indent.to_string();
+            // ---- news (left) and friends (right)
+            let px = 16.0 * u;
+            let fw = (w * 0.36).min(220.0 * u);
+            let pw = w - px * 2.0 - fw - 8.0 * u;
+            Self::panel(&mut fg, px, py, pw, ph, u);
+            let ux = px + 8.0 * u;
+            let mut y = py + 8.0 * u;
+            let inst = self.installed.clone().map(|v| format!("v{}", v)).unwrap_or_else(|| "not installed".into());
+            let avail = self.latest.as_ref().map(|l| format!("v{}", l.version)).unwrap_or_else(|| "-".into());
+            let newer = self.update_available();
+            fg.text_s("Installed:", ux, y, u, [0.6, 0.95, 1.0, 1.0]);
+            fg.text_s(&inst, ux + 64.0 * u, y, u, [1.0; 4]);
+            fg.text_s("Latest:", ux + 140.0 * u, y, u, [0.6, 0.95, 1.0, 1.0]);
+            fg.text_s(&avail, ux + 186.0 * u, y, u, if newer { [0.5, 1.0, 0.7, 1.0] } else { [1.0; 4] });
+            y += 12.0 * u;
+            if newer {
+                let a = 0.6 + 0.4 * (t * 4.0).sin();
+                fg.text_s("NEW UPDATE AVAILABLE!", ux, y, u, [0.5, 1.0, 0.7, a]);
+            }
+            y += 12.0 * u;
+            fg.text_s("What's new", ux, y, u, [0.85, 0.75, 1.0, 1.0]);
+            y += 12.0 * u;
+            let raw: Vec<String> = self.latest.as_ref().map(|l| l.notes.clone()).unwrap_or_default();
+            let max_chars = ((pw - 20.0 * u) / (6.0 * u * 0.85)) as usize;
+            let mut notes: Vec<String> = Vec::new();
+            for line in raw {
+                let indent = if line.starts_with("- ") { "  " } else { "" };
+                let mut cur = String::new();
+                for word in line.split(' ') {
+                    if cur.chars().count() + word.chars().count() + 1 > max_chars && !cur.is_empty() {
+                        notes.push(cur);
+                        cur = indent.to_string();
+                    }
+                    if !cur.is_empty() && !cur.ends_with(' ') {
+                        cur.push(' ');
+                    }
+                    cur.push_str(word);
                 }
-                if !cur.is_empty() && !cur.ends_with(' ') {
-                    cur.push(' ');
+                notes.push(cur);
+            }
+            let lh = 9.0 * u;
+            let max_lines = ((py + ph - 6.0 * u - y) / lh).max(1.0) as usize;
+            let start = (self.scroll as usize).min(notes.len().saturating_sub(max_lines));
+            for line in notes.iter().skip(start).take(max_lines) {
+                let c = if line.starts_with('v') { [0.6, 0.95, 1.0, 1.0] } else { [0.92, 0.92, 1.0, 0.95] };
+                fg.text_s(line, ux, y, u * 0.85, c);
+                y += lh;
+            }
+
+            // friends panel
+            let fx = w - px - fw;
+            Self::panel(&mut fg, fx, py, fw, ph, u);
+            let mut fy = py + 8.0 * u;
+            let fxx = fx + 8.0 * u;
+            let inner = fw - 16.0 * u;
+            let online = self.social.friends.iter().filter(|f| f.online).count();
+            fg.text_s(&format!("Friends  ({} online)", online), fxx, fy, u * 1.1, [0.6, 0.95, 1.0, 1.0]);
+            fy += 14.0 * u;
+            let fv = self.friend_input.clone();
+            self.field(&mut fg, fxx, fy, inner - 44.0 * u, 16.0 * u, &fv, "Add a friend by name", 2, u);
+            self.button(&mut fg, fxx + inner - 40.0 * u, fy, 40.0 * u, 16.0 * u, "Add", true, [0.25, 0.6, 0.45, 0.95], u, Act::AddFriend);
+            fy += 22.0 * u;
+            let social = self.social.clone();
+            for (id, from, room, world) in social.invites.iter().take(3) {
+                fg.rect(fxx, fy, inner, 24.0 * u, [0.3, 0.2, 0.45, 0.9]);
+                fg.text_s(&format!("{} invited you", from), fxx + 4.0 * u, fy + 3.0 * u, u * 0.9, [1.0, 0.9, 0.6, 1.0]);
+                fg.text_s(world, fxx + 4.0 * u, fy + 13.0 * u, u * 0.75, [0.85, 0.85, 1.0, 0.9]);
+                self.button(&mut fg, fxx + inner - 70.0 * u, fy + 4.0 * u, 34.0 * u, 16.0 * u, "Join", true, [0.25, 0.7, 0.5, 0.95], u * 0.9, Act::Join(room.clone()));
+                self.button(&mut fg, fxx + inner - 33.0 * u, fy + 4.0 * u, 30.0 * u, 16.0 * u, "X", true, [0.45, 0.25, 0.3, 0.95], u * 0.9, Act::Dismiss(*id));
+                fy += 27.0 * u;
+            }
+            for n in social.incoming.iter().take(3) {
+                fg.rect(fxx, fy, inner, 18.0 * u, [0.12, 0.14, 0.25, 0.9]);
+                fg.text_s(&format!("{} wants to be friends", n), fxx + 4.0 * u, fy + 5.0 * u, u * 0.8, [1.0; 4]);
+                self.button(&mut fg, fxx + inner - 58.0 * u, fy + 2.0 * u, 28.0 * u, 14.0 * u, "Yes", true, [0.25, 0.7, 0.5, 0.95], u * 0.8, Act::Accept(n.clone()));
+                self.button(&mut fg, fxx + inner - 28.0 * u, fy + 2.0 * u, 26.0 * u, 14.0 * u, "No", true, [0.45, 0.25, 0.3, 0.95], u * 0.8, Act::Decline(n.clone()));
+                fy += 21.0 * u;
+            }
+            if social.friends.is_empty() && social.incoming.is_empty() {
+                fg.text_s("No friends yet.", fxx, fy, u * 0.9, [0.8, 0.8, 0.9, 0.9]);
+                fg.text_s("Add someone by their player name!", fxx, fy + 10.0 * u, u * 0.8, [0.7, 0.7, 0.85, 0.85]);
+            }
+            for f in social.friends.iter() {
+                if fy + 20.0 * u > py + ph - 4.0 * u {
+                    break;
                 }
-                cur.push_str(word);
+                let dot = if f.online { [0.35, 1.0, 0.5, 1.0] } else { [0.5, 0.5, 0.55, 1.0] };
+                fg.rect(fxx + 1.0 * u, fy + 3.0 * u, 4.0 * u, 4.0 * u, dot);
+                fg.text_s(&f.name, fxx + 8.0 * u, fy, u, [1.0; 4]);
+                let st = match (&f.world, f.online) {
+                    (Some(wn), true) if f.room.is_some() => format!("Playing {} - open to friends", wn),
+                    (_, true) => f.status.clone(),
+                    _ => "Offline".to_string(),
+                };
+                fg.text_s(&st, fxx + 8.0 * u, fy + 9.0 * u, u * 0.7, [0.7, 0.75, 0.9, 0.9]);
+                if let (Some(room), true) = (&f.room, f.online) {
+                    self.button(&mut fg, fxx + inner - 34.0 * u, fy + 1.0 * u, 34.0 * u, 15.0 * u, "Join", true, [0.25, 0.7, 0.5, 0.95], u * 0.85, Act::Join(room.clone()));
+                }
+                fy += 20.0 * u;
             }
-            notes.push(cur);
-        }
-        let start = (self.scroll as usize).min(notes.len().saturating_sub(max_lines));
-        let mut shown = 0;
-        for line in notes.iter().skip(start) {
-            if shown >= max_lines {
-                break;
+            for n in social.outgoing.iter() {
+                if fy + 12.0 * u > py + ph - 4.0 * u {
+                    break;
+                }
+                fg.text_s(&format!("{} (request sent)", n), fxx + 8.0 * u, fy, u * 0.8, [0.65, 0.65, 0.8, 0.85]);
+                fy += 11.0 * u;
             }
-            let mut l = line.clone();
-            if l.chars().count() > max_chars {
-                l = l.chars().take(max_chars.saturating_sub(3)).collect::<String>() + "...";
-            }
-            let c = if l.starts_with('v') || l.starts_with('#') { [0.6, 0.95, 1.0, 1.0] } else { [0.92, 0.92, 1.0, 0.95] };
-            fg.text_s(&l, ux, y, u, c);
-            y += line_h;
-            shown += 1;
         }
 
-        // buttons
-        for (b, x, by, bw, bh) in self.buttons() {
-            let hover = self.mouse.0 >= x && self.mouse.0 < x + bw && self.mouse.1 >= by && self.mouse.1 < by + bh;
-            let (label, enabled, accent) = match b {
-                Btn::Play => ("PLAY", self.installed.is_some(), [0.25, 0.75, 0.5, 1.0]),
-                Btn::Update => (
-                    if self.busy { "DOWNLOADING" } else if self.installed.is_none() { "INSTALL" } else if newer { "UPDATE" } else { "UP TO DATE" },
-                    newer && !self.busy,
-                    [0.3, 0.55, 0.95, 1.0],
-                ),
-                Btn::Folder => ("Open game folder", true, [0.3, 0.3, 0.45, 1.0]),
-            };
-            let pulse = if b == Btn::Update && newer { 0.15 * (t * 3.0).sin() } else { 0.0 };
-            let col = if !enabled {
-                [0.15, 0.15, 0.2, 0.85]
-            } else if hover {
-                [accent[0] * 1.25, accent[1] * 1.25, accent[2] * 1.25, 1.0]
-            } else {
-                [accent[0] + pulse, accent[1] + pulse, accent[2] + pulse, 0.95]
-            };
-            fg.rect(x, by, bw, bh, col);
-            fg.rect(x, by + bh - 2.0 * u, bw, 2.0 * u, [0.0, 0.0, 0.0, 0.25]);
-            let s = if b == Btn::Folder { u } else { u * 2.0 };
-            let tw = Batch::text_width(label, s);
-            fg.text_s(label, x + (bw - tw) * 0.5, by + (bh - 7.0 * s) * 0.5, s, if enabled { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 1.0] });
-        }
+        // ---- bottom buttons
+        let bw = 110.0 * u;
+        let bh = 24.0 * u;
+        let bx = w - bw - 16.0 * u;
+        let by = h - bh - 14.0 * u;
+        let newer = self.update_available();
+        let li = self.logged_in();
+        let inst = self.installed.is_some();
+        self.button(&mut fg, bx, by, bw, bh, "PLAY", li && inst, [0.25, 0.75, 0.5, 0.95], u * 2.0, Act::Play);
+        let ul = if self.busy { "DOWNLOADING" } else if !inst { "INSTALL" } else if newer { "UPDATE" } else { "UP TO DATE" };
+        let pulse = if newer { 0.12 * (t * 3.0).sin() } else { 0.0 };
+        self.button(&mut fg, bx - bw - 8.0 * u, by, bw, bh, ul, newer && !self.busy, [0.3 + pulse, 0.55 + pulse, 0.95, 0.95], u * 1.6, Act::Update);
+        self.button(&mut fg, 16.0 * u, by + bh - 14.0 * u, 90.0 * u, 14.0 * u, "Open game folder", true, [0.3, 0.3, 0.45, 0.95], u, Act::Folder);
         if !self.status.0.is_empty() {
             let (s, c) = self.status.clone();
-            fg.text_s(&s, 20.0 * u, h - 46.0 * u, u, c);
+            fg.text_s(&s, 16.0 * u, by - 4.0 * u, u, c);
         }
 
         self.ctx.begin_default_pass(PassAction::clear_color(0.05, 0.05, 0.1, 1.0));
@@ -578,23 +1186,50 @@ impl EventHandler for Launcher {
         if b != MouseButton::Left {
             return;
         }
-        for (btn, bx, by, bw, bh) in self.buttons() {
-            if x >= bx && x < bx + bw && y >= by && y < by + bh {
-                match btn {
-                    Btn::Play => self.play(),
-                    Btn::Update => {
-                        if self.update_available() && !self.busy {
-                            self.set_status("Updating...", [1.0, 1.0, 1.0, 1.0]);
-                            self.start_update();
-                        }
+        let mut hit = None;
+        for (hx, hy, hw, hh, a) in self.hits.iter().rev() {
+            if x >= *hx && x < hx + hw && y >= *hy && y < hy + hh {
+                hit = Some(a.clone());
+                break;
+            }
+        }
+        match hit {
+            Some(a) => self.act(a),
+            None => self.focus = 0,
+        }
+    }
+    fn char_event(&mut self, c: char, _m: KeyMods, _r: bool) {
+        if c.is_control() {
+            return;
+        }
+        let f = match self.focus {
+            1 => &mut self.name_input,
+            2 => &mut self.friend_input,
+            _ => return,
+        };
+        if f.chars().count() < 16 && (c.is_ascii_alphanumeric() || c == '_') {
+            f.push(c);
+        }
+    }
+    fn key_down_event(&mut self, k: KeyCode, _m: KeyMods, _r: bool) {
+        match k {
+            KeyCode::Backspace => {
+                match self.focus {
+                    1 => {
+                        self.name_input.pop();
                     }
-                    Btn::Folder => {
-                        let g = base_dir().join("game");
-                        let _ = std::fs::create_dir_all(&g);
-                        let _ = std::process::Command::new("explorer").arg(g).spawn();
+                    2 => {
+                        self.friend_input.pop();
                     }
+                    _ => {}
                 }
             }
+            KeyCode::Enter | KeyCode::KpEnter => match self.focus {
+                1 => self.confirm_name(),
+                2 => self.act(Act::AddFriend),
+                _ => {}
+            },
+            _ => {}
         }
     }
 }
@@ -603,8 +1238,8 @@ fn main() {
     miniquad::start(
         conf::Conf {
             window_title: "AetherBlock Launcher".into(),
-            window_width: 960,
-            window_height: 600,
+            window_width: 1100,
+            window_height: 660,
             window_resizable: true,
             ..Default::default()
         },
