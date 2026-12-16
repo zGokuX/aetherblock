@@ -1890,7 +1890,7 @@ impl EventHandler for Stage {
                     }
                     self.show_debug = std::env::var("AETHER_DEBUG").is_ok();
                     if let Ok(v) = std::env::var("AETHER_SLOT") {
-                        self.slot = v.parse().unwrap_or(0);
+                        self.slot = v.parse::<usize>().unwrap_or(0).min(8);
                     }
                     if std::env::var("AETHER_SURVIVAL").is_ok() {
                         self.set_mode(true);
@@ -2524,21 +2524,21 @@ impl EventHandler for Stage {
                 * Mat4::from_scale(Vec3::splat(0.5));
             let arm = hand;
             // the held block sits in front of the knuckles and follows the hand
-            let model = if survival::is_block(held_it) || held_it == 0 {
+            let model = if !survival::is_block(held_it) && held_it != 0 && survival::tool(held_it).0 == survival::Tool::None {
+                // plain items (sticks, coal, ingots, food) rest on the knuckles
+                hand * Mat4::from_translation(Vec3::new(0.0, 0.34, 0.12)) * Mat4::from_rotation_x(1.2) * Mat4::from_rotation_y(0.62) * Mat4::from_scale(Vec3::splat(0.42))
+            } else if survival::is_block(held_it) || held_it == 0 {
                 hand * Mat4::from_translation(Vec3::new(0.0, 0.42, 0.26))
                     * Mat4::from_rotation_x(1.2)
                     * Mat4::from_rotation_y(0.62)
                     * Mat4::from_scale(Vec3::splat(if def(self.hotbar[self.slot]).shape == Shape::Cube { 0.44 } else { 0.62 }))
             } else {
-                // tools: gripped at the handle, head up and to the left, swinging down when used
-                Mat4::from_translation(Vec3::new(0.46, -0.4, -0.72) + anim)
-                    * Mat4::from_rotation_y(-lag.x * 0.6 + 0.4 * s1)
-                    * Mat4::from_rotation_x(-1.1 * s3 + lag.y * 0.5 - pl * 0.3)
-                    * Mat4::from_rotation_y(-0.2)
-                    * Mat4::from_rotation_x(-0.35)
-                    * Mat4::from_rotation_z(0.3)
-                    * Mat4::from_translation(Vec3::new(0.0, 0.3, 0.0))
-                    * Mat4::from_scale(Vec3::splat(0.5))
+                // tools: the handle goes through the fist, so the tool follows the hand
+                hand * Mat4::from_translation(Vec3::new(0.0, 0.3, 0.0))
+                    * Mat4::from_rotation_x(1.2)
+                    * Mat4::from_rotation_y(-0.5)
+                    * Mat4::from_rotation_z(0.35)
+                    * Mat4::from_translation(Vec3::new(0.0, 0.25, 0.0))
             };
             let mut hu = BlockU { mvp: mat(hproj * arm), ..bu };
             hu.cam = [0.0, -100.0, 0.0, t];
