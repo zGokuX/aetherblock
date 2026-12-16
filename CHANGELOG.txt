@@ -1,3 +1,12 @@
+v0.7.0 - Your own character
+- Brand new player model: chunky stylised proportions, big expressive head with eyes, eyebrows, nose and mouth, 3D hair, mitten hands, belt and shoes
+- Character editor (main menu > Character) with a live 3D preview
+- Customise: skin tone, 8 hair styles, 10 hair colours, eye colour, facial hair, 4 outfits (Tunic, T-Shirt, Hoodie, Jacket) and their colours, pants, shoes
+- Accessories: Scarf, Backpack, Glasses, Headband, Cape - with their own colour
+- Randomize button for a quick new look
+- Your first-person arm now matches your outfit and skin
+- In multiplayer everyone sees your character, and changes show up live
+
 v0.6.1 - Google sign-in
 - Sign in with your Google account (replaces Microsoft)
 - Online services are now live

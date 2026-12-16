@@ -4,6 +4,7 @@
 mod atlas;
 mod audio;
 mod blocks;
+mod character;
 mod http;
 mod menu;
 mod mp;
@@ -103,6 +104,7 @@ pub enum Screen {
     CreateWorld,
     Multiplayer,
     Invite,
+    Character,
     Loading,
     Playing,
     Paused,
@@ -200,6 +202,8 @@ pub struct Stage {
     pending_edits: HashMap<(i32, i32), Vec<(usize, u8)>>,
     pub join_code: String,
     pub test_built: bool,
+    pub look: character::Look,
+    pub look_spin: f32,
     avatar_buf: DynBuf,
     rain: f32,
     hand_lag: Vec2,
@@ -281,7 +285,7 @@ impl Stage {
         let icon_buf = DynBuf::new(&mut *ctx, 800 * 4 * 8, 800 * 6);
         let held_buf = DynBuf::new(&mut *ctx, 300 * 12, 450);
         let item_buf = DynBuf::new(&mut *ctx, 128 * 120 * 12, 128 * 180);
-        let avatar_buf = DynBuf::new(&mut *ctx, 32 * 144 * 12, 32 * 216);
+        let avatar_buf = DynBuf::new(&mut *ctx, 33 * 2600 * 12, 33 * 3900);
         let (mp_tx, mp_rx) = std::sync::mpsc::channel();
 
         // --- world ---
@@ -400,6 +404,12 @@ impl Stage {
             pending_edits: HashMap::new(),
             join_code: String::new(),
             test_built: false,
+            look: std::env::var("AETHER_LOOKSEED").ok().and_then(|v| v.parse().ok()).map(character::Look::random).or_else(character::Look::load).unwrap_or_else(|| {
+                let l = character::Look::random((date::now() * 1000.0) as u64);
+                l.save();
+                l
+            }),
+            look_spin: 0.0,
             avatar_buf,
             rain: 0.0,
             hand_lag: Vec2::ZERO,
@@ -1351,7 +1361,7 @@ impl Stage {
         let id = self.hotbar[self.slot];
         let mut v: Vec<f32> = Vec::with_capacity(200 * 12);
         let mut ix: Vec<u32> = Vec::new();
-        arm_geom(light, &mut v, &mut ix);
+        character::fp_arm(&self.look, light, &mut v, &mut ix);
         let na = ix.len() as i32;
         if id != AIR {
             item_geom(id, light, &mut v, &mut ix);
@@ -1877,17 +1887,29 @@ impl EventHandler for Stage {
             }
         }
 
-        // other players
-        if let Some(m) = &self.mp {
-            if !m.players.is_empty() {
+        // other players (and the character preview in the editor)
+        let preview = self.screen == Screen::Character;
+        if preview || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
+            {
                 let mut v: Vec<f32> = Vec::new();
                 let mut ix: Vec<u32> = Vec::new();
-                for r in m.players.values() {
+                if preview {
+                    let dh = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::NEG_Z);
+                    let rh = Vec3::new(-dh.z, 0.0, dh.x);
+                    let feet = eye + dh * 3.0 - rh * 0.95 - Vec3::Y * 1.0;
+                    let face = (-dh.x).atan2(dh.z);
+                    let t = self.time as f32;
+                    let ang = face + (t * 0.45).sin() * 0.7 + self.look_spin;
+                    let pose = character::Pose { walk: 0.0, amount: 0.0, swing: 0.0, pitch: 0.0, time: t };
+                    character::build(&self.look, &pose, Mat4::from_translation(feet) * Mat4::from_rotation_y(-ang), (1.0, 0.0), &mut v, &mut ix);
+                }
+                let players: Vec<&mp::Remote> = self.mp.as_ref().map(|m| m.players.values().collect()).unwrap_or_default();
+                for r in players {
                     if (r.pos - eye).length_squared() > 160.0 * 160.0 {
                         continue;
                     }
                     let l = self.world.light(r.pos.x.floor() as i32, (r.pos.y + 1.0).floor() as i32, r.pos.z.floor() as i32);
-                    mp::avatar_geom(r, l, &mut v, &mut ix);
+                    mp::avatar_geom(r, self.time as f32, l, &mut v, &mut ix);
                 }
                 let n = self.avatar_buf.upload(&mut *self.ctx, &v, &ix, 12);
                 if n > 0 {
@@ -2118,7 +2140,7 @@ impl EventHandler for Stage {
         if let Some(m) = &self.mp {
             let sc = menu::ui_scale(self);
             for r in m.players.values() {
-                let head = r.pos + Vec3::new(0.0, 2.25, 0.0);
+                let head = r.pos + Vec3::new(0.0, 2.4, 0.0);
                 let c = vp * head.extend(1.0);
                 if c.w <= 0.1 || (head - eye).length() > 64.0 {
                     continue;
@@ -2382,7 +2404,7 @@ impl EventHandler for Stage {
                     self.apply_settings();
                     self.screen = self.settings_back;
                 }
-                Screen::Singleplayer | Screen::Multiplayer => self.screen = Screen::Title,
+                Screen::Singleplayer | Screen::Multiplayer | Screen::Character => self.screen = Screen::Title,
                 Screen::Invite => self.screen = Screen::Paused,
                 Screen::CreateWorld => self.screen = Screen::Singleplayer,
                 Screen::Loading if self.mp.is_some() => self.quit_to_title(),
@@ -2468,7 +2490,7 @@ impl Stage {
     /// main-menu screens (no HUD, background world only)
     pub fn in_menu(&self) -> bool {
         matches!(self.screen, Screen::Title | Screen::Singleplayer | Screen::CreateWorld | Screen::Loading)
-            || matches!(self.screen, Screen::Multiplayer)
+            || matches!(self.screen, Screen::Multiplayer | Screen::Character)
             || (matches!(self.screen, Screen::Settings(_)) && self.settings_back == Screen::Title)
     }
     pub fn quit(&mut self) {
@@ -2574,48 +2596,6 @@ pub fn item_geom(id: BlockId, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<
 
 /// one textured box for the hand rig; `uv` is a pixel rect of the tile used on every face
 #[allow(clippy::too_many_arguments)]
-fn rig_box(v: &mut Vec<f32>, ix: &mut Vec<u32>, mn: [f32; 3], mx: [f32; 3], tile: u8, uv: [f32; 4], light: (f32, f32), tint: f32) {
-    let bl = light.1;
-    let (tu, tv) = atlas::tile_uv(tile);
-    let px = 1.0 / atlas::ATLAS as f32;
-    let faces: [(usize, [[f32; 3]; 4], f32); 6] = [
-        (0, [[mx[0], mn[1], mx[2]], [mx[0], mn[1], mn[2]], [mx[0], mx[1], mn[2]], [mx[0], mx[1], mx[2]]], 0.78),
-        (1, [[mn[0], mn[1], mn[2]], [mn[0], mn[1], mx[2]], [mn[0], mx[1], mx[2]], [mn[0], mx[1], mn[2]]], 0.92),
-        (2, [[mn[0], mx[1], mx[2]], [mx[0], mx[1], mx[2]], [mx[0], mx[1], mn[2]], [mn[0], mx[1], mn[2]]], 1.0),
-        (3, [[mn[0], mn[1], mn[2]], [mx[0], mn[1], mn[2]], [mx[0], mn[1], mx[2]], [mn[0], mn[1], mx[2]]], 0.6),
-        (4, [[mn[0], mn[1], mx[2]], [mx[0], mn[1], mx[2]], [mx[0], mx[1], mx[2]], [mn[0], mx[1], mx[2]]], 0.86),
-        (5, [[mx[0], mn[1], mn[2]], [mn[0], mn[1], mn[2]], [mn[0], mx[1], mn[2]], [mx[0], mx[1], mn[2]]], 0.7),
-    ];
-    let uvs = [(uv[0], uv[3]), (uv[2], uv[3]), (uv[2], uv[1]), (uv[0], uv[1])];
-    for (f, c, sh) in faces {
-        let b = (v.len() / 12) as u32;
-        for k in 0..4 {
-            v.extend_from_slice(&[c[k][0], c[k][1], c[k][2], tu + uvs[k].0 * px, tv + uvs[k].1 * px, light.0, sh * tint, 0.0, f as f32, bl, bl * 0.8, bl * 0.6]);
-        }
-        ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
-    }
-}
-
-/// first-person hand rig (right arm). Wrist at the origin, the forearm goes down -Y,
-/// the closed fist sits on top (+Y) with knuckles facing -Z.
-pub fn arm_geom(light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
-    let w = 0.125;
-    // sleeve + golden cuff
-    rig_box(v, ix, [-w - 0.01, -1.35, -w - 0.01], [w + 0.01, -0.1, w + 0.01], t::SLEEVE, [1.0, 3.0, 15.0, 16.0], light, 1.0);
-    rig_box(v, ix, [-w - 0.014, -0.1, -w - 0.014], [w + 0.014, -0.03, w + 0.014], t::SLEEVE, [1.0, 0.0, 15.0, 2.0], light, 0.9);
-    // wrist & palm
-    rig_box(v, ix, [-w * 0.92, -0.02, -w * 0.88], [w * 0.92, 0.26, w * 0.88], t::SKIN, [2.0, 3.0, 14.0, 13.0], light, 1.0);
-    // curled fingers: four little bars wrapping the front of the fist
-    for i in 0..4 {
-        let x0 = -w * 0.9 + i as f32 * (w * 1.8 / 4.0);
-        let x1 = x0 + w * 1.8 / 4.0 - 0.006;
-        let y_off = if i == 0 || i == 3 { -0.015 } else { 0.0 };
-        rig_box(v, ix, [x0, 0.04 + y_off, -w - 0.06], [x1, 0.27 + y_off, -w * 0.55], t::SKIN, [3.0 + i as f32 * 3.0, 2.0, 5.0 + i as f32 * 3.0, 9.0], light, 0.94);
-    }
-    // thumb on the inner (left) side
-    rig_box(v, ix, [-w - 0.055, 0.02, -w * 0.7], [-w + 0.02, 0.2, w * 0.25], t::SKIN, [1.0, 4.0, 4.0, 12.0], light, 0.97);
-}
-
 fn make_icon() -> conf::Icon {
     let (atlas_px, _) = atlas::build();
     let (tu, tv) = atlas::tile_uv(t::CRYSTAL);

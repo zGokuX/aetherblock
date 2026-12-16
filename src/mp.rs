@@ -16,6 +16,7 @@ pub enum Role {
 
 pub struct Remote {
     pub name: String,
+    pub look: crate::character::Look,
     pub st: PState,
     pub pos: Vec3,
     pub yaw: f32,
@@ -203,6 +204,20 @@ impl Stage {
             flags |= 2;
         }
         PState { id: self.mp.as_ref().map(|m| m.my_id).unwrap_or(0), pos: p.pos.to_array(), yaw: p.yaw, pitch: p.pitch, held: self.hotbar[self.slot], flags }
+    }
+
+    /// tell everyone about a changed look (host: broadcast, client: ask the host to)
+    pub fn mp_send_look(&mut self) {
+        let look = self.look.to_bytes();
+        if let Some(m) = &self.mp {
+            let mut w = W::new();
+            if m.role == Role::Host {
+                w.u32(0).u8(net::M_LOOK).u32(0).bytes(&look);
+            } else {
+                w.u8(net::M_MYLOOK).bytes(&look);
+            }
+            m.conn.send(w.b);
+        }
     }
 
     /// client: a block the local player changed
@@ -465,6 +480,12 @@ impl Stage {
                 let mut w = W::new();
                 w.u32(0).u8(net::M_JOIN).u32(id).str(&name);
                 m.conn.send(w.b);
+                let mut w = W::new();
+                w.u32(id).u8(net::M_LOOK).u32(0).bytes(&self.look.to_bytes());
+                for (pid, r) in m.players.iter() {
+                    w.u8(net::M_LOOK).u32(*pid).bytes(&r.look.to_bytes());
+                }
+                m.conn.send(w.b);
                 m.players.insert(id, Remote::new(name.clone(), id, sp));
                 self.chat_add(format!("{} joined the world", name), [1.0, 0.9, 0.5, 1.0]);
                 let mut w = W::new();
@@ -519,6 +540,16 @@ impl Stage {
                         }
                     }
                 }
+                net::M_MYLOOK => {
+                    let Some(b) = r.bytes() else { return };
+                    let look = crate::character::Look::from_bytes(b);
+                    if let Some(p) = m.players.get_mut(&from) {
+                        p.look = look;
+                    }
+                    let mut w = W::new();
+                    w.u32(0).u8(net::M_LOOK).u32(from).bytes(&look.to_bytes());
+                    m.conn.send(w.b);
+                }
                 net::M_SAY => {
                     let Some(text) = r.str() else { return };
                     let name = m.players.get(&from).map(|p| p.name.clone()).unwrap_or_default();
@@ -566,6 +597,9 @@ impl Stage {
                 }
                 net::M_READY => {
                     m.ready = true;
+                    let mut w = W::new();
+                    w.u8(net::M_MYLOOK).bytes(&self.look.to_bytes());
+                    m.conn.send(w.b);
                     if let Ok(t) = std::env::var("AETHER_CHAT") {
                         let mut w = W::new();
                         w.u8(net::M_SAY).str(&t);
@@ -620,6 +654,12 @@ impl Stage {
                     let Some(id) = r.u32() else { return };
                     m.players.remove(&id);
                 }
+                net::M_LOOK => {
+                    let (Some(id), Some(b)) = (r.u32(), r.bytes()) else { return };
+                    if let Some(p) = m.players.get_mut(&id) {
+                        p.look = crate::character::Look::from_bytes(b);
+                    }
+                }
                 net::M_TIME => {
                     let (Some(tod), Some(rain), Some(storm)) = (r.f32(), r.f32(), r.u8()) else { return };
                     let mut d = tod - self.tod;
@@ -673,53 +713,13 @@ impl Stage {
 
 impl Remote {
     fn new(name: String, id: u32, pos: Vec3) -> Remote {
-        Remote { name, st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0 }
+        Remote { name, look: crate::character::Look::default_look(), st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0 }
     }
 }
 
-/// blocky player model in world space (used for other players)
-pub fn avatar_geom(r: &Remote, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+/// other players' characters in world space
+pub fn avatar_geom(r: &Remote, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    let pose = crate::character::Pose { walk: r.anim, amount: (r.speed / 4.3).min(1.0), swing: r.swing, pitch: -r.pitch, time: time + r.st.id as f32 * 1.7 };
     let base = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.yaw);
-    let swing = (r.anim).sin() * (r.speed / 5.0).min(1.0) * 0.8;
-    let punch = (r.swing * std::f32::consts::PI).sin();
-    let px = 1.0 / 16.0;
-    // (pivot, rotation x, box min, box max, tiles [+x,-x,+y,-y,+z,-z])
-    let skin = t::SKIN;
-    let parts: [(Vec3, f32, f32, [f32; 3], [f32; 3], [u8; 6]); 6] = [
-        // legs
-        (Vec3::new(-2.0, 12.0, 0.0) * px, swing, 0.0, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], [t::PANTS; 6]),
-        (Vec3::new(2.0, 12.0, 0.0) * px, -swing, 0.0, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], [t::PANTS; 6]),
-        // body
-        (Vec3::new(0.0, 12.0, 0.0) * px, 0.0, 0.0, [-4.0, 0.0, -2.0], [4.0, 12.0, 2.0], [t::SLEEVE; 6]),
-        // arms
-        (Vec3::new(-6.0, 22.0, 0.0) * px, -swing, 0.0, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], [t::SLEEVE, t::SLEEVE, t::SLEEVE, skin, t::SLEEVE, t::SLEEVE]),
-        (Vec3::new(6.0, 22.0, 0.0) * px, swing - punch * 1.4, 0.0, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], [t::SLEEVE, t::SLEEVE, t::SLEEVE, skin, t::SLEEVE, t::SLEEVE]),
-        // head
-        (Vec3::new(0.0, 24.0, 0.0) * px, -r.pitch, 0.0, [-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [t::HAIR, t::HAIR, t::HAIR, skin, t::HAIR, t::FACE]),
-    ];
-    let bl = light.1;
-    for (pivot, rx, _, mn, mx, tiles) in parts {
-        let m = base * Mat4::from_translation(pivot) * Mat4::from_rotation_x(rx);
-        let mn = Vec3::from(mn) * px;
-        let mx = Vec3::from(mx) * px;
-        let c = |x: f32, y: f32, z: f32| m.transform_point3(Vec3::new(x, y, z));
-        let faces: [([Vec3; 4], f32); 6] = [
-            ([c(mx.x, mn.y, mx.z), c(mx.x, mn.y, mn.z), c(mx.x, mx.y, mn.z), c(mx.x, mx.y, mx.z)], 0.8),
-            ([c(mn.x, mn.y, mn.z), c(mn.x, mn.y, mx.z), c(mn.x, mx.y, mx.z), c(mn.x, mx.y, mn.z)], 0.8),
-            ([c(mn.x, mx.y, mx.z), c(mx.x, mx.y, mx.z), c(mx.x, mx.y, mn.z), c(mn.x, mx.y, mn.z)], 1.0),
-            ([c(mn.x, mn.y, mn.z), c(mx.x, mn.y, mn.z), c(mx.x, mn.y, mx.z), c(mn.x, mn.y, mx.z)], 0.55),
-            ([c(mn.x, mn.y, mx.z), c(mx.x, mn.y, mx.z), c(mx.x, mx.y, mx.z), c(mn.x, mx.y, mx.z)], 0.7),
-            ([c(mx.x, mn.y, mn.z), c(mn.x, mn.y, mn.z), c(mn.x, mx.y, mn.z), c(mx.x, mx.y, mn.z)], 0.9),
-        ];
-        for (fi, (q, sh)) in faces.iter().enumerate() {
-            let (tu, tv) = crate::atlas::tile_uv(tiles[fi]);
-            let ts = 1.0 / crate::atlas::PER_ROW as f32 * 0.999;
-            let uvs = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
-            let b = (v.len() / 12) as u32;
-            for k in 0..4 {
-                v.extend_from_slice(&[q[k].x, q[k].y, q[k].z, tu + uvs[k].0 * ts, tv + uvs[k].1 * ts, light.0, *sh, 0.0, 6.0, bl, bl * 0.8, bl * 0.6]);
-            }
-            ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
-        }
-    }
+    crate::character::build(&r.look, &pose, base, light, v, ix);
 }

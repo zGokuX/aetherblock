@@ -65,6 +65,10 @@ pub enum Act {
     OpenToFriends,
     InviteMenu,
     BackToPause,
+    Character,
+    LookStep(usize, i32),
+    LookRandom,
+    LookDone,
 }
 
 pub enum Kind {
@@ -74,6 +78,7 @@ pub enum Kind {
     Slider(SliderId, String, f32),
     Toggle(ToggleId, String, bool),
     Label(String, f32, [f32; 4]),
+    Swatch([f32; 4]),
 }
 
 pub struct Item {
@@ -175,6 +180,8 @@ pub fn items(st: &Stage) -> Vec<Item> {
             y += bh + gap;
             btn(&mut v, y, "Multiplayer", Act::Multiplayer, true);
             y += bh + gap;
+            btn(&mut v, y, "Character", Act::Character, true);
+            y += bh + gap;
             btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
             btn(&mut v, y, "Quit Game", Act::Quit, true);
@@ -270,6 +277,42 @@ pub fn items(st: &Stage) -> Vec<Item> {
                     }
                 }
             }
+        }
+        Screen::Character => {
+            let pw = 250.0 * u;
+            let x0 = (w * 0.56).min(w - pw - 20.0 * u);
+            let rh = 15.0 * u;
+            let rg = 3.0 * u;
+            let rows = crate::character::LOOK_LEN as f32;
+            let total = 26.0 * u + rows * (rh + rg) + 8.0 * u + bh;
+            let mut y = ((h - total) * 0.5).max(10.0 * u);
+            v.push(Item { x: x0 + pw * 0.5, y, w: 0.0, h: 0.0, kind: Kind::Label("Character".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            y += 26.0 * u;
+            for f in 0..crate::character::LOOK_LEN {
+                let ly = y + (rh - 7.0 * u) * 0.5;
+                v.push(Item { x: x0, y: ly, w: 1.0, h: 0.0, kind: Kind::Label(crate::character::FIELD_NAMES[f].into(), u, [0.85, 0.85, 1.0, 1.0]) });
+                let bx0 = x0 + 98.0 * u;
+                let bw2 = 16.0 * u;
+                v.push(Item { x: bx0, y, w: bw2, h: rh, kind: Kind::Button("<".into(), Act::LookStep(f, -1), true) });
+                v.push(Item { x: x0 + pw - bw2, y, w: bw2, h: rh, kind: Kind::Button(">".into(), Act::LookStep(f, 1), true) });
+                let mid = (bx0 + bw2 + x0 + pw - bw2) * 0.5;
+                let name = st.look.value_name(f).to_string();
+                let tw = Batch::text_width(&name, u);
+                let mut tx = mid;
+                if let Some(c) = st.look.swatch(f) {
+                    let col = [((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0, 1.0];
+                    let sw = 9.0 * u;
+                    let sx = mid - (tw + sw + 4.0 * u) * 0.5;
+                    v.push(Item { x: sx, y: y + (rh - sw) * 0.5, w: sw, h: sw, kind: Kind::Swatch(col) });
+                    tx = sx + sw + 4.0 * u + tw * 0.5;
+                }
+                v.push(Item { x: tx, y: ly, w: 0.0, h: 0.0, kind: Kind::Label(name, u, [1.0, 1.0, 1.0, 1.0]) });
+                y += rh + rg;
+            }
+            y += 8.0 * u;
+            let half = (pw - gap) * 0.5;
+            v.push(Item { x: x0, y, w: half, h: bh, kind: Kind::Button("Randomize".into(), Act::LookRandom, true) });
+            v.push(Item { x: x0 + half + gap, y, w: half, h: bh, kind: Kind::Button("Done".into(), Act::LookDone, true) });
         }
         Screen::Invite => {
             let top = h * 0.12;
@@ -484,7 +527,7 @@ pub fn click(st: &mut Stage, x: f32, y: f32) {
                 }
                 return;
             }
-            Kind::Label(..) => {}
+            Kind::Label(..) | Kind::Swatch(..) => {}
         }
     }
     if st.screen == Screen::CreateWorld || st.screen == Screen::Multiplayer {
@@ -573,6 +616,18 @@ fn do_act(st: &mut Stage, a: Act) {
             st.mp_refresh_social();
         }
         Act::BackToPause => st.screen = Screen::Paused,
+        Act::Character => st.screen = Screen::Character,
+        Act::LookStep(f, d) => {
+            st.look.step(f, d);
+            st.look.save();
+            st.mp_send_look();
+        }
+        Act::LookRandom => {
+            st.look = crate::character::Look::random((miniquad::date::now() * 1e6) as u64);
+            st.look.save();
+            st.mp_send_look();
+        }
+        Act::LookDone => st.screen = Screen::Title,
         Act::PlaySelected => {
             if let Some(w) = st.sel_world.and_then(|i| st.worlds.get(i).cloned()) {
                 st.enter_world(w);
@@ -689,6 +744,11 @@ fn draw_items(st: &Stage, b: &mut Batch) {
                 b.text_s(name, it.x + 8.0 * u, it.y + 4.0 * u, u * 1.4, [1.0, 1.0, 1.0, 1.0]);
                 b.text_s(line2, it.x + 8.0 * u, it.y + 17.0 * u, (u * 0.75).max(1.0), [0.75, 0.75, 0.9, 0.9]);
             }
+            Kind::Swatch(c) => {
+                let t = u.max(1.0);
+                b.rect(it.x - t, it.y - t, it.w + 2.0 * t, it.h + 2.0 * t, [0.0, 0.0, 0.0, 0.8]);
+                b.rect(it.x, it.y, it.w, it.h, *c);
+            }
             Kind::Label(s, scale, c) => {
                 if it.w < 0.0 {
 
@@ -712,7 +772,11 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
     }
 
     if st.in_menu() {
-        let dim = if st.screen == Screen::Title { 0.3 } else { 0.55 };
+        let dim = match st.screen {
+            Screen::Title => 0.3,
+            Screen::Character => 0.12,
+            _ => 0.55,
+        };
         ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, dim]);
         if st.screen == Screen::Title {
             let title = "AETHERBLOCK";

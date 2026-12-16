@@ -867,6 +867,9 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         }
         f
     };
+    for (i, pt) in crate::character::palette_tiles().into_iter().enumerate() {
+        tiles[t::PALETTE0 as usize + i] = pt;
+    }
     tiles[t::PANTS as usize] = {
         let mut p = noisy(0x2c3550, 0.1, 495);
         for y in 13..TILE {
