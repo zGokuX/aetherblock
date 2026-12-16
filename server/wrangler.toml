@@ -1,11 +1,13 @@
 name = "aetherblock"
 main = "src/worker.js"
 compatibility_date = "2025-06-01"
+workers_dev = true
+keep_vars = true
 
 [vars]
 # Google OAuth client ID ("TVs and Limited Input devices"). Public value.
 # The client secret is stored as the encrypted Cloudflare secret GOOGLE_CLIENT_SECRET.
-GOOGLE_CLIENT_ID = "__GOOGLE_CLIENT_ID__"
+GOOGLE_CLIENT_ID = "375367886419-rmbkr63p2458k5p0q9ba8e7iu66bvq5p.apps.googleusercontent.com"
 DEV_LOGIN = "0"
 
 [[d1_databases]]
