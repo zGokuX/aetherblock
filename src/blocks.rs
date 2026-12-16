@@ -134,6 +134,15 @@ pub fn door_info(b: BlockId) -> (u8, bool, bool) {
     let k = b - DOOR;
     (k / 4, k & 2 != 0, k & 1 != 0)
 }
+/// world direction the closed leaf runs along, from its hinge (local +X)
+pub fn door_along(facing: u8) -> (i32, i32) {
+    match facing & 3 {
+        0 => (1, 0),
+        1 => (0, 1),
+        2 => (-1, 0),
+        _ => (0, -1),
+    }
+}
 pub fn door_id(facing: u8, open: bool, top: bool) -> BlockId {
     DOOR + (facing & 3) * 4 + (open as u8) * 2 + top as u8
 }

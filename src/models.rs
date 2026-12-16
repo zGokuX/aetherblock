@@ -202,8 +202,19 @@ pub fn bounds(id: BlockId) -> ([f32; 3], [f32; 3]) {
 /// the door leaf inside its cell (pixels), for a facing and how far it is open (0..1).
 /// Only exact at 0 and 1 (used for hit boxes); the drawn door is animated separately.
 pub fn door_box(facing: u8, open: f32) -> MBox {
-    // closed: along X on the local -Z side; open: along Z on the local -X side
-    let (mn, mx) = if open < 0.5 { ([0.0, 0.0, 0.0], [16.0, 16.0, 3.0]) } else { ([0.0, 0.0, 0.0], [3.0, 16.0, 16.0]) };
+    door_box_m(facing, open, false)
+}
+
+/// `mirrored`: the right-hand leaf of a double door (hinge on the local +X side)
+pub fn door_box_m(facing: u8, open: f32, mirrored: bool) -> MBox {
+    // closed: along X on the local -Z side; open: along Z on the hinge side
+    let (mn, mx) = if open < 0.5 {
+        ([0.0, 0.0, 0.0], [16.0, 16.0, 3.0])
+    } else if mirrored {
+        ([13.0, 0.0, 0.0], [16.0, 16.0, 16.0])
+    } else {
+        ([0.0, 0.0, 0.0], [3.0, 16.0, 16.0])
+    };
     let rot = |x: f32, z: f32| -> (f32, f32) {
         // rotate about the cell centre by -facing * 90 degrees (glam RotY convention)
         let (dx, dz) = (x - 8.0, z - 8.0);

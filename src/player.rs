@@ -87,7 +87,7 @@ impl Player {
                     if let Some(b) = w.get(x, y, z) {
                         if is_door(b) {
                             // doors only block where the leaf actually is
-                            if def(b).solid && !self.inside_door && self.hits_box(p, [x, y, z], crate::models::bounds(b)) {
+                            if def(b).solid && !self.inside_door && self.hits_box(p, [x, y, z], w.bounds_at([x, y, z], b)) {
                                 return true;
                             }
                             continue;

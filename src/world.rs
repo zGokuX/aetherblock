@@ -62,6 +62,50 @@ pub struct Hit {
 }
 
 impl World {
+    /// a door is the right-hand leaf of a double door when a matching door stands on its
+    /// hinge side (and that one isn't itself a right-hand leaf)
+    pub fn door_mirrored(&self, p: [i32; 3]) -> bool {
+        let b = self.block(p[0], p[1], p[2]);
+        if !is_door(b) {
+            return false;
+        }
+        let (f, _, top) = door_info(b);
+        let (ax, az) = door_along(f);
+        let same = |q: [i32; 3]| {
+            let o = self.block(q[0], q[1], q[2]);
+            is_door(o) && door_info(o).0 == f && door_info(o).2 == top
+        };
+        same([p[0] - ax, p[1], p[2] - az]) && !same([p[0] - 2 * ax, p[1], p[2] - 2 * az])
+    }
+
+    /// the other leaf of a double door
+    pub fn door_partner(&self, p: [i32; 3]) -> Option<[i32; 3]> {
+        let b = self.block(p[0], p[1], p[2]);
+        if !is_door(b) {
+            return None;
+        }
+        let (ax, az) = door_along(door_info(b).0);
+        if self.door_mirrored(p) {
+            return Some([p[0] - ax, p[1], p[2] - az]);
+        }
+        let q = [p[0] + ax, p[1], p[2] + az];
+        if self.door_mirrored(q) {
+            Some(q)
+        } else {
+            None
+        }
+    }
+
+    /// hit / collision box of the block at `p` (block units inside the cell)
+    pub fn bounds_at(&self, p: [i32; 3], b: BlockId) -> ([f32; 3], [f32; 3]) {
+        if is_door(b) {
+            let (f, open, _) = door_info(b);
+            let m = crate::models::door_box_m(f, if open { 1.0 } else { 0.0 }, self.door_mirrored(p));
+            return ([m.min[0] / 16.0, 0.0, m.min[2] / 16.0], [m.max[0] / 16.0, 1.0, m.max[2] / 16.0]);
+        }
+        crate::models::bounds(b)
+    }
+
     pub fn new(seed: u64) -> Self {
         World { chunks: HashMap::new(), saved: HashMap::new(), seed, log: Vec::new(), logging: false }
     }
@@ -171,7 +215,7 @@ impl World {
             }
             if s == crate::blocks::Shape::Cross || s == crate::blocks::Shape::Model {
                 // test the real shape (torches, beds, flowers, spikes...)
-                let (mn, mx) = crate::models::bounds(b);
+                let (mn, mx) = self.bounds_at(p, b);
                 let mut t0 = f32::MIN;
                 let mut t1 = f32::MAX;
                 let mut ax = 0;

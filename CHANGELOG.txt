@@ -1,3 +1,7 @@
+v0.10.3 - Double doors
+- Place two doors side by side and they become a double door: the second leaf hinges on the other side, the handles meet in the middle and both leaves swing open and closed together, with the same smooth animation and sound
+- A door placed next to another one lines up with it automatically
+
 v0.10.2 - Door fix
 - Fixed getting stuck after closing a door while standing in the doorway
 - Doors only block where the door leaf actually is, so you can stand in the doorway like in a real house

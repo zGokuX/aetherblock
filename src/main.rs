@@ -1269,7 +1269,7 @@ impl Stage {
                 self.say("Not enough room for a door");
                 return;
             }
-            id = door_id(doors::facing_for(self.player.look_dir()), false, false);
+            id = door_id(doors::facing_at(&self.world, p, self.player.look_dir()), false, false);
         }
         // a bed takes two cells: the head and the foot at +X
         let foot = [p[0] + 1, p[1], p[2]];
@@ -1993,11 +1993,23 @@ impl EventHandler for Stage {
                             let f = doors::facing_for(d);
                             self.world.set(p[0], p[1], p[2], door_id(f, false, false));
                             self.world.set(p[0], p[1] + 1, p[2], door_id(f, false, true));
+                            if std::env::var("AETHER_DOUBLE").is_ok() {
+                                let (ax, az) = door_along(f);
+                                self.world.set(p[0] + ax, p[1], p[2] + az, door_id(f, false, false));
+                                self.world.set(p[0] + ax, p[1] + 1, p[2] + az, door_id(f, false, true));
+                                eprintln!("DOUBLE partner {:?} mirrored {}", self.world.door_partner(p), self.world.door_mirrored([p[0] + ax, p[1], p[2] + az]));
+                            }
                             if std::env::var("AETHER_DOOROPEN").is_ok() {
                                 self.toggle_door(p, Some(true));
                             }
                         }
                         self.player.pitch = (-(e.y - c.y - 0.3) / 2.0).atan();
+                        if let Ok(pv) = std::env::var("AETHER_DPITCH") {
+                            self.player.pitch = pv.parse().unwrap_or(0.0);
+                        }
+                        if std::env::var("AETHER_DBACK").is_ok() {
+                            self.player.pos -= Vec3::new(d.x, 0.0, d.z).normalize_or_zero() * 2.5;
+                        }
                         if std::env::var("AETHER_DECOR_BREAK").is_ok() {
                             let tgt = self.world.raycast(e.to_array(), self.player.look_dir().to_array(), 6.0);
                             eprintln!("DECOR target {:?}", tgt.map(|h| (h.pos, h.block)));
@@ -2364,7 +2376,7 @@ impl EventHandler for Stage {
         if let Some(hit) = &self.target {
             let p = Vec3::new(hit.pos[0] as f32, hit.pos[1] as f32, hit.pos[2] as f32);
             let e = 0.004;
-            let (bmn, bmx) = models::bounds(self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]));
+            let (bmn, bmx) = self.world.bounds_at(hit.pos, self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]));
             let a = p + Vec3::from(bmn) - Vec3::splat(e);
             let b = p + Vec3::from(bmx) + Vec3::splat(e);
             let c = [[a.x, a.y, a.z], [b.x, a.y, a.z], [b.x, a.y, b.z], [a.x, a.y, b.z], [a.x, b.y, a.z], [b.x, b.y, a.z], [b.x, b.y, b.z], [a.x, b.y, b.z]];

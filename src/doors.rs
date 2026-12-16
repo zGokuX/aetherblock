@@ -36,6 +36,21 @@ pub fn facing_for(dir: Vec3) -> u8 {
     }
 }
 
+/// facing for a door placed at `p`: line up with a door next to it to make a double door
+pub fn facing_at(w: &crate::world::World, p: [i32; 3], dir: Vec3) -> u8 {
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        let o = w.block(p[0] + dx, p[1], p[2] + dz);
+        if is_door(o) && !door_info(o).2 {
+            let g = door_info(o).0;
+            let (ax, az) = door_along(g);
+            if ax.abs() == dx.abs() && az.abs() == dz.abs() {
+                return g;
+            }
+        }
+    }
+    facing_for(dir)
+}
+
 /// the bottom cell of the door that `p` belongs to
 pub fn bottom_of(b: BlockId, p: [i32; 3]) -> [i32; 3] {
     if door_info(b).2 {
@@ -46,20 +61,43 @@ pub fn bottom_of(b: BlockId, p: [i32; 3]) -> [i32; 3] {
 }
 
 impl Stage {
-    /// open or close the door at `p` (either half). `by_player` plays the sound at full volume
+    /// open or close the door at `p` (either half), together with the other leaf of a
+    /// double door. `open: None` flips it
     pub(crate) fn toggle_door(&mut self, p: [i32; 3], open: Option<bool>) -> bool {
         let b = self.world.block(p[0], p[1], p[2]);
         if !is_door(b) {
             return false;
         }
         let bot = bottom_of(b, p);
-        let (f, is_open, _) = door_info(self.world.block(bot[0], bot[1], bot[2]));
+        let is_open = door_info(self.world.block(bot[0], bot[1], bot[2])).1;
         let want = open.unwrap_or(!is_open);
+        let partner = self.world.door_partner(bot);
+        let a = self.set_door(bot, want);
+        let b2 = partner.map(|q| self.set_door(q, want)).unwrap_or(false);
+        if a || b2 {
+            // one sound for the pair, from between the two leaves
+            let at = match partner {
+                Some(q) if b2 => q,
+                _ => bot,
+            };
+            self.door_sound(if a { bot } else { at }, want);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// set one door leaf open or closed; false if it already was
+    fn set_door(&mut self, bot: [i32; 3], want: bool) -> bool {
+        let b = self.world.block(bot[0], bot[1], bot[2]);
+        if !is_door(b) {
+            return false;
+        }
+        let (f, is_open, _) = door_info(b);
         if want == is_open {
             return false;
         }
         let top = [bot[0], bot[1] + 1, bot[2]];
-        // like Minecraft: the door closes even if you stand in it; you can still walk out
         let lo = door_id(f, want, false);
         let hi = door_id(f, want, true);
         if self.world.set(bot[0], bot[1], bot[2], lo) {
@@ -68,7 +106,6 @@ impl Stage {
         if is_door(self.world.block(top[0], top[1], top[2])) && self.world.set(top[0], top[1], top[2], hi) {
             self.mp_local_set(top, hi);
         }
-        self.door_sound(bot, want);
         // keep the animation going from where it was
         let e = self.doors.anim.entry(bot).or_insert((if is_open { 1.0 } else { 0.0 }, is_open));
         e.1 = want;
@@ -171,27 +208,32 @@ impl Stage {
             }
             let (f, _, _) = door_info(b);
             let k = a * a * (3.0 - 2.0 * a); // ease in/out
-            let hinge = Vec3::new(1.5 / 16.0, 0.0, 1.5 / 16.0);
+            // the right-hand leaf of a double door hinges on the other side and swings the other way
+            let mirrored = self.world.door_mirrored(*p);
+            let hinge = Vec3::new(if mirrored { 14.5 / 16.0 } else { 1.5 / 16.0 }, 0.0, 1.5 / 16.0);
+            let swing = if mirrored { k } else { -k };
             let m = Mat4::from_translation(Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32))
                 * Mat4::from_translation(Vec3::new(0.5, 0.0, 0.5))
                 * Mat4::from_rotation_y(-(f as f32) * std::f32::consts::FRAC_PI_2)
                 * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5))
                 * Mat4::from_translation(hinge)
-                * Mat4::from_rotation_y(-k * std::f32::consts::FRAC_PI_2)
+                * Mat4::from_rotation_y(swing * std::f32::consts::FRAC_PI_2)
                 * Mat4::from_translation(-hinge);
             let l0 = self.world.light(p[0], p[1], p[2]);
             let l1 = self.world.light(p[0], p[1] + 1, p[2]);
+            // mirror the picture too, so both handles meet in the middle
+            let m = if mirrored { m * Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0)) * Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) } else { m };
             for half in 0..2 {
                 let l = if half == 0 { l0 } else { l1 };
                 let tile = if half == 0 { t::DOOR_LOW } else { t::DOOR_TOP };
-                leaf_half(&m, half as f32, tile, l, v, ix);
+                leaf_half(&m, half as f32, tile, l, mirrored, v, ix);
             }
         }
     }
 }
 
 /// one half (1 block tall) of the leaf: 16 x 16 x 3 px box in door space
-fn leaf_half(m: &Mat4, y0: f32, tile: u8, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+fn leaf_half(m: &Mat4, y0: f32, tile: u8, light: (f32, f32), flip: bool, v: &mut Vec<f32>, ix: &mut Vec<u32>) {
     let (tu, tv) = crate::atlas::tile_uv(tile);
     let ts = 1.0 / crate::atlas::PER_ROW as f32;
     let e = 0.02 * ts;
@@ -209,7 +251,8 @@ fn leaf_half(m: &Mat4, y0: f32, tile: u8, light: (f32, f32), v: &mut Vec<f32>, i
     ];
     for (k, (cs, r)) in faces.iter().enumerate() {
         let pw: Vec<Vec3> = cs.iter().map(|c| m.transform_point3(Vec3::from(*c))).collect();
-        let n = (pw[1] - pw[0]).cross(pw[3] - pw[0]).normalize_or_zero();
+        // a mirrored transform flips the winding: keep the normal pointing outwards
+        let n = (pw[1] - pw[0]).cross(pw[3] - pw[0]).normalize_or_zero() * if flip { -1.0 } else { 1.0 };
         // nearest axis for the shader's face index / shading
         let (face, shade) = if n.y > 0.7 {
             (2.0, 1.0)
@@ -228,6 +271,10 @@ fn leaf_half(m: &Mat4, y0: f32, tile: u8, light: (f32, f32), v: &mut Vec<f32>, i
             v.extend_from_slice(&[pw[i].x, pw[i].y, pw[i].z, u, vv, light.0, shade, 0.0, face, bl, bl * 0.8, bl * 0.6]);
         }
         let _ = k;
-        ix.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        if flip {
+            ix.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        } else {
+            ix.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
     }
 }
