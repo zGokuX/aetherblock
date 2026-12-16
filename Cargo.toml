@@ -1,0 +1,20 @@
+[package]
+name = "aetherblock"
+version = "0.3.2"
+edition = "2024"
+
+[dependencies]
+glam = "0.29"
+miniquad = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+quad-snd = "0.2.8"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev]
+opt-level = 2

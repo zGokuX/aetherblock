@@ -1,0 +1,215 @@
+// Player movement & collision.
+use crate::blocks::*;
+use crate::world::World;
+use glam::Vec3;
+
+pub const HALF_W: f32 = 0.3;
+pub const HEIGHT: f32 = 1.8;
+pub const EYE: f32 = 1.62;
+
+pub struct Player {
+    pub pos: Vec3, // feet
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+    pub flying: bool,
+    pub in_water: bool,
+    pub head_in_water: bool,
+    pub in_lava: bool,
+    pub head_in_lava: bool,
+    pub bob: f32,
+    pub fall_start: f32,
+    pub land_shake: f32,
+    pub step_smooth: f32,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Input {
+    pub fwd: f32,
+    pub right: f32,
+    pub jump: bool,
+    pub down: bool,
+    pub sprint: bool,
+}
+
+fn solid_at(w: &World, x: i32, y: i32, z: i32) -> bool {
+    match w.get(x, y, z) {
+        Some(b) => def(b).solid,
+        None => true, // unloaded: treat as wall
+    }
+}
+
+impl Player {
+    pub fn new(pos: Vec3) -> Self {
+        Player {
+            pos,
+            vel: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+            flying: false,
+            in_water: false,
+            head_in_water: false,
+            in_lava: false,
+            head_in_lava: false,
+            bob: 0.0,
+            fall_start: pos.y,
+            land_shake: 0.0,
+            step_smooth: 0.0,
+        }
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        self.pos + Vec3::new(0.0, EYE, 0.0)
+    }
+
+    pub fn look_dir(&self) -> Vec3 {
+        Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), -self.yaw.cos() * self.pitch.cos())
+    }
+
+    fn collides(&self, w: &World, p: Vec3) -> bool {
+        let x0 = (p.x - HALF_W).floor() as i32;
+        let x1 = (p.x + HALF_W).floor() as i32;
+        let y0 = p.y.floor() as i32;
+        let y1 = (p.y + HEIGHT).floor() as i32;
+        let z0 = (p.z - HALF_W).floor() as i32;
+        let z1 = (p.z + HALF_W).floor() as i32;
+        for y in y0..=y1 {
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    if solid_at(w, x, y, z) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub fn intersects_block(&self, b: [i32; 3]) -> bool {
+        let p = self.pos;
+        p.x + HALF_W > b[0] as f32 && p.x - HALF_W < b[0] as f32 + 1.0
+            && p.y + HEIGHT > b[1] as f32 && p.y < b[1] as f32 + 1.0
+            && p.z + HALF_W > b[2] as f32 && p.z - HALF_W < b[2] as f32 + 1.0
+    }
+
+    /// returns fall damage-ish landing intensity (for camera shake / particles)
+    pub fn update(&mut self, w: &World, inp: Input, dt: f32) -> f32 {
+        let feet = w.block(self.pos.x.floor() as i32, (self.pos.y + 0.3).floor() as i32, self.pos.z.floor() as i32);
+        let head = w.block(self.pos.x.floor() as i32, (self.pos.y + EYE).floor() as i32, self.pos.z.floor() as i32);
+        self.in_lava = is_lava(feet);
+        self.head_in_lava = is_lava(head);
+        self.in_water = liquid(feet).is_some();
+        self.head_in_water = is_water(head);
+
+        let fwd = Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
+        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let mut wish = fwd * inp.fwd + right * inp.right;
+        if wish.length_squared() > 1.0 {
+            wish = wish.normalize();
+        }
+
+        if self.flying {
+            let speed = if inp.sprint { 28.0 } else { 11.0 };
+            let mut target = wish * speed;
+            target.y = if inp.jump { speed * 0.8 } else if inp.down { -speed * 0.8 } else { 0.0 };
+            let k = 1.0 - (-10.0 * dt).exp();
+            self.vel += (target - self.vel) * k;
+        } else if self.in_water {
+            let speed = if self.in_lava { 1.6 } else if inp.sprint { 5.0 } else { 3.4 };
+            let target = wish * speed;
+            let k = 1.0 - (-6.0 * dt).exp();
+            self.vel.x += (target.x - self.vel.x) * k;
+            self.vel.z += (target.z - self.vel.z) * k;
+            self.vel.y -= 9.0 * dt;
+            if inp.jump {
+                self.vel.y += 26.0 * dt;
+            }
+            self.vel.y = self.vel.y.clamp(-4.0, 4.5);
+            self.vel.y *= (-1.5 * dt).exp();
+        } else {
+            let speed = if inp.sprint { 7.2 } else { 4.6 };
+            let target = wish * speed;
+            let accel = if self.on_ground { 16.0 } else { 3.5 };
+            let k = 1.0 - (-accel * dt).exp();
+            self.vel.x += (target.x - self.vel.x) * k;
+            self.vel.z += (target.z - self.vel.z) * k;
+            self.vel.y -= 30.0 * dt;
+            self.vel.y = self.vel.y.max(-60.0);
+            if inp.jump && self.on_ground {
+                self.vel.y = 9.3;
+                self.on_ground = false;
+            }
+        }
+
+        // integrate with collision, per axis, in small steps
+        let was_ground = self.on_ground;
+        let vel_y_before = self.vel.y;
+        let mut remaining = self.vel * dt;
+        let steps = (remaining.abs().max_element() / 0.35).ceil().max(1.0) as i32;
+        let step = remaining / steps as f32;
+        self.on_ground = false;
+        for _ in 0..steps {
+            for axis in [1usize, 0, 2] {
+                let d = step[axis];
+                if d == 0.0 {
+                    continue;
+                }
+                let mut np = self.pos;
+                np[axis] += d;
+                if self.collides(w, np) {
+                    // auto step-up for 1-high ledges while walking on ground
+                    if axis != 1 && (was_ground || self.on_ground) && !self.flying {
+                        let mut up = np;
+                        up.y = self.pos.y.floor() + 1.0 + 0.001;
+                        if up.y - self.pos.y <= 1.01 && !self.collides(w, up) && !self.collides(w, Vec3::new(self.pos.x, up.y, self.pos.z)) {
+                            self.step_smooth -= up.y - self.pos.y;
+                            self.pos = up;
+                            continue;
+                        }
+                    }
+                    // slide to contact
+                    let mut lo = 0.0;
+                    let mut hi = 1.0;
+                    for _ in 0..8 {
+                        let mid = (lo + hi) * 0.5;
+                        let mut tp = self.pos;
+                        tp[axis] += d * mid;
+                        if self.collides(w, tp) { hi = mid; } else { lo = mid; }
+                    }
+                    self.pos[axis] += d * lo;
+                    if axis == 1 && d < 0.0 {
+                        self.on_ground = true;
+                    }
+                    self.vel[axis] = 0.0;
+                    remaining[axis] = 0.0;
+                } else {
+                    self.pos = np;
+                }
+            }
+        }
+        let _ = remaining;
+
+        // landing
+        let mut impact = 0.0;
+        if self.on_ground && !was_ground && !self.in_water {
+            impact = (-vel_y_before - 8.0).max(0.0);
+            self.land_shake = (impact * 0.02).min(0.25);
+        }
+        self.land_shake *= (-8.0 * dt).exp();
+        self.step_smooth *= (-14.0 * dt).exp();
+
+        // view bobbing
+        let hs = Vec3::new(self.vel.x, 0.0, self.vel.z).length();
+        if self.on_ground && hs > 0.5 {
+            self.bob += dt * hs * 1.6;
+        }
+
+        if self.pos.y < -20.0 {
+            self.pos.y = 240.0;
+            self.vel = Vec3::ZERO;
+        }
+        impact
+    }
+}

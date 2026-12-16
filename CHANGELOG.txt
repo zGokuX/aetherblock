@@ -1,0 +1,27 @@
+v0.3.2 - Hands & dropping items
+- Press Q to drop the block in your hand: it flies out, bounces, floats on water and spins on the ground
+- Walk over dropped blocks to pick them up into a free hotbar slot (with a little pop)
+- Empty hotbar slots: you now see your own arm in first person, with punch animation
+- Right click with an empty hand does nothing, left click still breaks blocks
+
+v0.3.1 - Launcher & realistic sounds
+- New AetherBlock Launcher: one click to install, update and play
+- All block sounds rebuilt from scratch: crumbling grains, real wood / stone / glass resonances, low thuds, grass and leaf rustle
+- 4 variations for every sound and a small room reverb
+- Better splash with falling droplets and bubbles, new lava/water hiss
+
+v0.3.0 - Realistic world
+- 256-block tall world: continents and oceans, flat plains, rolling hills, huge mountain ranges up to ~240 blocks
+- Rock cliffs on steep slopes, snow above the snow line, rivers and lakes
+- New biomes: Pinewood Taiga, River, Frozen Summits
+- Flowing water and lava; obsidian / cobblestone when they meet, with steam
+- 3D torches, flowers, mushrooms, stalactites, stalagmites and crystals
+- Video settings: Quality Low / Medium / High / Ultra with automatic detection
+
+v0.2.0 - Atmosphere
+- Sun and moon shadows, bloom, light rays, coloured lights, aurora
+- Bushy 3D leaves and giant trees
+- Caves: caverns, ravines, lava and water lakes, crystal geodes, glowing lush caves
+- Sound effects, ambience and music; pause menu and settings
+
+v0.1.0 - First playable version

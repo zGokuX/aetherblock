@@ -1,0 +1,2174 @@
+#![windows_subsystem = "windows"]
+// AetherBlock - an original voxel sandbox written in Rust.
+
+mod atlas;
+mod audio;
+mod blocks;
+mod menu;
+mod models;
+mod fluids;
+mod mesh;
+mod player;
+mod render;
+mod settings;
+mod shaders;
+mod terrain;
+mod ui;
+mod worker;
+mod world;
+
+use audio::{Amb, Audio, Sfx};
+use blocks::*;
+use glam::{Mat4, Vec3, Vec4};
+use miniquad::*;
+use player::{Input, Player};
+use render::*;
+use settings::Settings;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use terrain::{Biome, Generator};
+use ui::Batch;
+use worker::{Done, Job, Workers};
+use world::{chunk_of, Hit, World, CH, CW};
+
+pub const MAX_RD: i32 = 24;
+
+struct GpuMesh {
+    opaque: Option<(BufferId, BufferId, i32)>,
+    water: Option<(BufferId, BufferId, i32)>,
+}
+
+pub struct Particle {
+    pos: Vec3,
+    vel: Vec3,
+    life: f32,
+    max_life: f32,
+    size: f32,
+    color: [f32; 4],
+    gravity: f32,
+    glow: bool,
+    collide: bool,
+    blink: f32,
+    round: bool,
+}
+
+impl Particle {
+    fn new(pos: Vec3, vel: Vec3, life: f32, size: f32, color: [f32; 4]) -> Self {
+        Particle { pos, vel, life, max_life: life, size, color, gravity: 0.0, glow: false, collide: false, blink: 0.0, round: true }
+    }
+}
+
+struct DynBuf {
+    vb: BufferId,
+    ib: BufferId,
+    vcap: usize,
+    icap: usize,
+}
+
+impl DynBuf {
+    fn new(ctx: &mut dyn RenderingBackend, vfloats: usize, idx: usize) -> Self {
+        let vb = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<f32>(vfloats));
+        let ib = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Stream, BufferSource::empty::<u32>(idx));
+        DynBuf { vb, ib, vcap: vfloats, icap: idx }
+    }
+    fn upload(&self, ctx: &mut dyn RenderingBackend, v: &[f32], i: &[u32], stride: usize) -> i32 {
+        if v.is_empty() || i.is_empty() {
+            return 0;
+        }
+        let vn = v.len().min(self.vcap);
+        let max_vert = (vn / stride) as u32;
+        // only keep whole triangles whose vertices fit
+        let mut n = i.len().min(self.icap) / 3 * 3;
+        while n >= 3 && i[..n].iter().rev().take(3).any(|&x| x >= max_vert) {
+            n -= 3;
+        }
+        if n == 0 {
+            return 0;
+        }
+        ctx.buffer_update(self.vb, BufferSource::slice(&v[..vn]));
+        ctx.buffer_update(self.ib, BufferSource::slice(&i[..n]));
+        n as i32
+    }
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum Screen {
+    Title,
+    Playing,
+    Paused,
+    Settings(menu::Tab),
+    Inventory,
+}
+
+pub struct Stage {
+    ctx: Box<dyn RenderingBackend>,
+    pipes: Pipes,
+    targets: Targets,
+    shadow: ShadowTarget,
+    atlas_tex: TextureId,
+    avg_tex: TextureId,
+    font_tex: TextureId,
+    tri_buf: (BufferId, BufferId),
+    part_buf: DynBuf,
+    glow_buf: DynBuf,
+    line_buf: DynBuf,
+    ui_buf: DynBuf,
+    icon_buf: DynBuf,
+    held_buf: DynBuf,
+
+    world: World,
+    tgen: Arc<Generator>,
+    workers: Workers,
+    meshes: HashMap<(i32, i32), GpuMesh>,
+    spiral: Vec<(i32, i32)>,
+    pub player: Player,
+    keys: HashSet<KeyCode>,
+    pub screen: Screen,
+    pub settings_back: Screen,
+    grabbed: bool,
+    tod: f32,
+    time: f64,
+    last: f64,
+    time_fast: bool,
+    hotbar: [BlockId; 9],
+    slot: usize,
+    particles: Vec<Particle>,
+    pub cfg: Settings,
+    show_debug: bool,
+    fps: f32,
+    fps_acc: (f32, u32),
+    target: Option<Hit>,
+    lmb: bool,
+    rmb: bool,
+    act_cd: f32,
+    swing: f32,
+    spawned: bool,
+    avg: Vec<u8>,
+    last_save: f64,
+    msg: (String, f64),
+    rng: u64,
+    pub screen_size: (f32, f32),
+    pub mouse: (f32, f32),
+    biome: Biome,
+    biome_t: f32,
+    fog_tint: Vec3,
+    banner: (String, f64),
+    ambient_acc: f32,
+    audio: Audio,
+    step_dist: f32,
+    swim_t: f32,
+    was_in_water: bool,
+    cave: f32,
+    emitters: Vec<(Vec3, BlockId)>,
+    scan_t: f32,
+    lava_near: f32,
+    near_water: f32,
+    drip_t: f32,
+    pub dragging: Option<menu::SliderId>,
+    fullscreen_state: bool,
+    fluids: fluids::Fluids,
+    items: Vec<ItemEnt>,
+    item_buf: DynBuf,
+    pub autotune: Option<AutoTune>,
+}
+
+pub struct ItemEnt {
+    id: BlockId,
+    pos: Vec3,
+    vel: Vec3,
+    age: f32,
+    spin: f32,
+}
+
+pub struct AutoTune {
+    level: i32,
+    timer: f32,
+    frames: u32,
+    acc: f32,
+    tried_up: bool,
+}
+
+pub fn mat(m: Mat4) -> [f32; 16] {
+    m.to_cols_array()
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn mix3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    a + (b - a) * t
+}
+
+fn lin(c: Vec3) -> Vec3 {
+    Vec3::new(c.x.max(0.0).powf(2.2), c.y.max(0.0).powf(2.2), c.z.max(0.0).powf(2.2))
+}
+
+impl Stage {
+    fn new() -> Stage {
+        let mut ctx: Box<dyn RenderingBackend> = window::new_rendering_backend();
+        let cfg = Settings::load();
+
+        let (atlas_px, avg_px) = atlas::build();
+        let atlas_tex = ctx.new_texture_from_rgba8(atlas::ATLAS as u16, atlas::ATLAS as u16, &atlas_px);
+        ctx.texture_set_filter(atlas_tex, FilterMode::Nearest, MipmapFilterMode::None);
+        let avg_tex = ctx.new_texture_from_rgba8(atlas::PER_ROW as u16, atlas::PER_ROW as u16, &avg_px);
+        ctx.texture_set_filter(avg_tex, FilterMode::Nearest, MipmapFilterMode::None);
+        let font_tex = ctx.new_texture_from_rgba8(ui::FONT_W as u16, ui::FONT_H as u16, &ui::font_texture());
+        ctx.texture_set_filter(font_tex, FilterMode::Nearest, MipmapFilterMode::None);
+
+        let pipes = Pipes::new(&mut *ctx);
+        let (w, h) = window::screen_size();
+        let targets = Targets::new(&mut *ctx, w as u32, h as u32);
+        let shadow = ShadowTarget::new(&mut *ctx, Self::shadow_size(&cfg));
+
+        let tri_v: [f32; 6] = [-1.0, -1.0, 3.0, -1.0, -1.0, 3.0];
+        let tri_i: [u32; 3] = [0, 1, 2];
+        let tri_vb = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Immutable, BufferSource::slice(&tri_v));
+        let tri_ib = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Immutable, BufferSource::slice(&tri_i));
+
+        let part_buf = DynBuf::new(&mut *ctx, 6000 * 4 * 9, 6000 * 6);
+        let glow_buf = DynBuf::new(&mut *ctx, 8000 * 4 * 9, 8000 * 6);
+        let line_buf = DynBuf::new(&mut *ctx, 24 * 9, 24);
+        let ui_buf = DynBuf::new(&mut *ctx, 16000 * 4 * 8, 16000 * 6);
+        let icon_buf = DynBuf::new(&mut *ctx, 800 * 4 * 8, 800 * 6);
+        let held_buf = DynBuf::new(&mut *ctx, 300 * 12, 450);
+        let item_buf = DynBuf::new(&mut *ctx, 128 * 120 * 12, 128 * 180);
+
+        // --- world ---
+        let save = if std::env::var("AETHER_SEED").is_ok() { None } else { world::read_save() };
+        let seed = save
+            .as_ref()
+            .map(|s| s.seed)
+            .or_else(|| std::env::var("AETHER_SEED").ok().and_then(|v| v.parse().ok()))
+            .unwrap_or_else(Self::random_seed);
+        let tgen = Arc::new(Generator::new(seed));
+        let mut world = World::new(seed);
+        let mut player;
+        let mut hotbar = HOTBAR_DEFAULT;
+        let mut tod = 0.08;
+        if let Some(s) = save {
+            for (k, b) in s.chunks {
+                world.saved.insert(k, Arc::new(b));
+            }
+            player = Player::new(Vec3::from(s.pos));
+            player.yaw = s.yaw;
+            player.pitch = s.pitch;
+            player.flying = s.flying;
+            hotbar = s.hotbar;
+            for h in hotbar.iter_mut() {
+                if *h as usize >= NUM_BLOCKS || (*h != AIR && !def(*h).placeable) {
+                    *h = AIR;
+                }
+            }
+            tod = s.time;
+        } else {
+            let (x, y, z) = tgen.spawn_point();
+            player = Player::new(Vec3::new(x, y, z));
+        }
+        Self::apply_test_spawn(&tgen, &mut player);
+        let workers = Workers::new(tgen.clone());
+
+        let mut spiral = Vec::new();
+        for dz in -(MAX_RD + 2)..=(MAX_RD + 2) {
+            for dx in -(MAX_RD + 2)..=(MAX_RD + 2) {
+                spiral.push((dx, dz));
+            }
+        }
+        spiral.sort_by_key(|&(x, z)| x * x + z * z);
+
+        let mut cfg = cfg;
+        if let Ok(v) = std::env::var("AETHER_RD") {
+            cfg.render_distance = v.parse().unwrap_or(10);
+        }
+        let audio = Audio::new();
+        let now = date::now();
+        let fs = cfg.fullscreen;
+        let mut st = Stage {
+            ctx,
+            pipes,
+            targets,
+            shadow,
+            atlas_tex,
+            avg_tex,
+            font_tex,
+            tri_buf: (tri_vb, tri_ib),
+            part_buf,
+            glow_buf,
+            line_buf,
+            ui_buf,
+            icon_buf,
+            held_buf,
+            world,
+            tgen,
+            workers,
+            meshes: HashMap::new(),
+            spiral,
+            player,
+            keys: HashSet::new(),
+            screen: Screen::Title,
+            settings_back: Screen::Title,
+            grabbed: false,
+            tod,
+            time: 0.0,
+            last: now,
+            time_fast: false,
+            hotbar,
+            slot: 0,
+            particles: Vec::new(),
+            cfg,
+            show_debug: false,
+            fps: 60.0,
+            fps_acc: (0.0, 0),
+            target: None,
+            lmb: false,
+            rmb: false,
+            act_cd: 0.0,
+            swing: 0.0,
+            spawned: false,
+            avg: avg_px,
+            last_save: 0.0,
+            msg: (String::new(), -100.0),
+            rng: seed | 1,
+            screen_size: (w, h),
+            mouse: (0.0, 0.0),
+            biome: Biome::Plains,
+            biome_t: 0.0,
+            fog_tint: Vec3::ONE,
+            banner: (String::new(), -100.0),
+            ambient_acc: 0.0,
+            audio,
+            step_dist: 0.0,
+            swim_t: 0.0,
+            was_in_water: false,
+            cave: 0.0,
+            emitters: Vec::new(),
+            scan_t: 0.0,
+            lava_near: 0.0,
+            near_water: 0.0,
+            drip_t: 5.0,
+            dragging: None,
+            fullscreen_state: false,
+            fluids: fluids::Fluids::new(),
+            items: Vec::new(),
+            item_buf,
+            autotune: None,
+        };
+        if fs {
+            st.set_fullscreen(true);
+        }
+        if !st.cfg.auto_done && std::env::var("AETHER_AUTOPLAY").is_err() {
+            st.start_autotune();
+        }
+        st
+    }
+
+    fn random_seed() -> u64 {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1337);
+        (t ^ (t >> 17) ^ 0xA37B_1C9E) % 1_000_000_000
+    }
+
+    fn apply_test_spawn(tgen: &Generator, player: &mut Player) {
+        if let (Ok(x), Ok(z)) = (std::env::var("AETHER_X"), std::env::var("AETHER_Z")) {
+            let x: f32 = x.parse().unwrap_or(0.0);
+            let z: f32 = z.parse().unwrap_or(0.0);
+            let c = tgen.column(x as i32, z as i32);
+            player.pos = Vec3::new(x, c.height as f32 + 1.5, z);
+        }
+        if let Ok(v) = std::env::var("AETHER_CAVE") {
+            let lo: i32 = v.parse().unwrap_or(14);
+            if let Some((x, y, z)) = tgen.find_cave(lo, lo + 20) {
+                player.pos = Vec3::new(x, y, z);
+            }
+        }
+        if let Ok(want) = std::env::var("AETHER_FIND") {
+            'outer: for r in 1..3000 {
+                for k in 0..16 {
+                    let a = k as f32 / 16.0 * std::f32::consts::TAU;
+                    let x = (a.cos() * r as f32 * 6.0) as i32;
+                    let z = (a.sin() * r as f32 * 6.0) as i32;
+                    let c = tgen.column(x, z);
+                    if format!("{:?}", c.biome) == want && (c.height > terrain::SEA || want == "Ocean") {
+                        player.pos = Vec3::new(x as f32 + 0.5, c.height.max(terrain::SEA) as f32 + 1.5, z as f32 + 0.5);
+                        break 'outer;
+                    }
+                }
+            }
+        }
+    }
+
+    fn shadow_size(cfg: &Settings) -> u32 {
+        [1024, 2048, 4096][cfg.shadow_quality.clamp(0, 2) as usize]
+    }
+
+    pub fn set_fullscreen(&mut self, on: bool) {
+        if self.fullscreen_state != on {
+            self.fullscreen_state = on;
+            window::set_fullscreen(on);
+        }
+    }
+
+    pub fn apply_settings(&mut self) {
+        let want = Self::shadow_size(&self.cfg);
+        if want != self.shadow.size {
+            let old = std::mem::replace(&mut self.shadow, ShadowTarget::new(&mut *self.ctx, want));
+            old.delete(&mut *self.ctx);
+        }
+        let fs = self.cfg.fullscreen;
+        self.set_fullscreen(fs);
+        self.cfg.save();
+    }
+
+    pub fn start_autotune(&mut self) {
+        self.cfg.apply_preset(2);
+        self.apply_settings();
+        self.autotune = Some(AutoTune { level: 2, timer: 0.0, frames: 0, acc: 0.0, tried_up: false });
+        self.say("Detecting best quality...");
+    }
+
+    fn autotune_step(&mut self, dt: f32) {
+        let busy = !self.spawned || self.workers.queued() > 6;
+        let Some(at) = self.autotune.as_mut() else { return };
+        if busy {
+            at.timer = 0.0;
+            at.frames = 0;
+            at.acc = 0.0;
+            return;
+        }
+        at.timer += dt;
+        if at.timer < 2.0 {
+            return; // warm up
+        }
+        at.frames += 1;
+        at.acc += dt;
+        if at.acc < 3.0 {
+            return;
+        }
+        let fps = at.frames as f32 / at.acc;
+        let lvl = at.level;
+        let mut next: Option<i32> = None;
+        match lvl {
+            2 => {
+                if fps < 38.0 {
+                    next = Some(1);
+                } else if fps >= 55.0 && !at.tried_up {
+                    at.tried_up = true;
+                    next = Some(3);
+                }
+            }
+            3 => {
+                if fps < 45.0 {
+                    // back to High and stop
+                    self.autotune = None;
+                    self.finish_autotune(2);
+                    return;
+                }
+            }
+            1 => {
+                if fps < 30.0 {
+                    next = Some(0);
+                }
+            }
+            _ => {}
+        }
+        match next {
+            Some(n) => {
+                at.level = n;
+                at.timer = 0.0;
+                at.frames = 0;
+                at.acc = 0.0;
+                self.cfg.apply_preset(n);
+                self.apply_settings();
+            }
+            None => {
+                self.autotune = None;
+                self.finish_autotune(lvl);
+            }
+        }
+    }
+
+    fn finish_autotune(&mut self, lvl: i32) {
+        self.cfg.apply_preset(lvl);
+        self.cfg.auto_done = true;
+        self.apply_settings();
+        let n = settings::QUALITY_NAMES[lvl as usize];
+        let msg = format!("Quality set to {} (auto)", n);
+        self.say(&msg);
+    }
+
+    pub fn new_world(&mut self) {
+        let _ = std::fs::remove_file(world::save_path());
+        let seed = Self::random_seed();
+        for (_, m) in self.meshes.drain() {
+            Self::free_mesh(&mut *self.ctx, m);
+        }
+        self.tgen = Arc::new(Generator::new(seed));
+        self.world = World::new(seed);
+        self.workers = Workers::new(self.tgen.clone());
+        let (x, y, z) = self.tgen.spawn_point();
+        self.player = Player::new(Vec3::new(x, y, z));
+        self.hotbar = HOTBAR_DEFAULT;
+        self.tod = 0.08;
+        self.spawned = false;
+        self.particles.clear();
+        self.rng = seed | 1;
+    }
+
+    fn rand(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    pub fn grab(&mut self, g: bool) {
+        self.grabbed = g;
+        window::set_cursor_grab(g);
+        window::show_mouse(!g);
+    }
+
+    fn say(&mut self, s: &str) {
+        self.msg = (s.to_string(), self.time);
+    }
+
+    pub fn click_sound(&mut self) {
+        self.audio.play(Sfx::Click, 0.8);
+    }
+
+    pub fn start_playing(&mut self) {
+        self.screen = Screen::Playing;
+        self.grab(true);
+        if self.spawned {
+            self.banner = (self.biome.name().to_string(), self.time);
+        }
+    }
+
+    // ------------------------------------------------------------ chunks
+    fn stream_chunks(&mut self) {
+        let (pcx, pcz) = chunk_of(self.player.pos.x.floor() as i32, self.player.pos.z.floor() as i32);
+        let rd = self.cfg.render_distance;
+        let limit = self.workers.threads * 3 + 2;
+
+        let t0 = date::now();
+        while let Ok(done) = self.workers.rx.try_recv() {
+            match done {
+                Done::Gen { cx, cz, blocks } => {
+                    if let Some(s) = self.world.chunks.get_mut(&(cx, cz)) {
+                        s.blocks = Some(Arc::new(blocks));
+                        s.gen_pending = false;
+                    }
+                }
+                Done::Mesh { cx, cz, version, mesh, light } => {
+                    let Some(s) = self.world.chunks.get_mut(&(cx, cz)) else { continue };
+                    s.mesh_pending = false;
+                    s.meshed_version = version;
+                    s.light = Some(Arc::new(light));
+                    let ctx = &mut *self.ctx;
+                    let up = |v: &Vec<f32>, i: &Vec<u32>, ctx: &mut dyn RenderingBackend| {
+                        if i.is_empty() {
+                            None
+                        } else {
+                            let vb = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Immutable, BufferSource::slice(v));
+                            let ib = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Immutable, BufferSource::slice(i));
+                            Some((vb, ib, i.len() as i32))
+                        }
+                    };
+                    let g = GpuMesh { opaque: up(&mesh.opaque_v, &mesh.opaque_i, ctx), water: up(&mesh.water_v, &mesh.water_i, ctx) };
+                    if let Some(old) = self.meshes.insert((cx, cz), g) {
+                        Self::free_mesh(ctx, old);
+                    }
+                }
+            }
+            if (date::now() - t0) * 1000.0 > 6.0 {
+                break;
+            }
+        }
+
+        let mut gen_inflight = self.world.chunks.values().filter(|s| s.gen_pending).count();
+        let mut mesh_inflight = self.world.chunks.values().filter(|s| s.mesh_pending).count();
+
+        let urgent: Vec<(i32, i32)> = self.world.chunks.iter().filter(|(_, s)| s.urgent).map(|(k, _)| *k).collect();
+        for k in urgent {
+            if self.try_mesh(k, true) {
+                mesh_inflight += 1;
+            }
+        }
+
+        let spiral = std::mem::take(&mut self.spiral);
+        for &(dx, dz) in spiral.iter() {
+            let d2 = dx * dx + dz * dz;
+            if d2 > (rd + 1) * (rd + 1) {
+                break;
+            }
+            let key = (pcx + dx, pcz + dz);
+            if !self.world.chunks.contains_key(&key) {
+                if gen_inflight >= limit {
+                    continue;
+                }
+                let mut slot = world::ChunkSlot::new();
+                if let Some(saved) = self.world.saved.get(&key) {
+                    slot.blocks = Some(saved.clone());
+                    slot.modified = true;
+                } else {
+                    slot.gen_pending = true;
+                    self.workers.push(Job::Gen { cx: key.0, cz: key.1 }, false);
+                    gen_inflight += 1;
+                }
+                self.world.chunks.insert(key, slot);
+                continue;
+            }
+            if d2 <= rd * rd && mesh_inflight < limit && self.try_mesh(key, false) {
+                mesh_inflight += 1;
+            }
+        }
+        self.spiral = spiral;
+
+        let far = (rd + 3) * (rd + 3);
+        let remove: Vec<(i32, i32)> = self.world.chunks.keys().filter(|(x, z)| (x - pcx) * (x - pcx) + (z - pcz) * (z - pcz) > far).cloned().collect();
+        for k in remove {
+            self.world.chunks.remove(&k);
+            if let Some(m) = self.meshes.remove(&k) {
+                Self::free_mesh(&mut *self.ctx, m);
+            }
+        }
+        let rdm = (rd + 1) * (rd + 1);
+        let drop: Vec<(i32, i32)> = self.meshes.keys().filter(|(x, z)| (x - pcx) * (x - pcx) + (z - pcz) * (z - pcz) > rdm).cloned().collect();
+        for k in drop {
+            if let Some(m) = self.meshes.remove(&k) {
+                Self::free_mesh(&mut *self.ctx, m);
+            }
+            if let Some(s) = self.world.chunks.get_mut(&k) {
+                s.meshed_version = 0;
+            }
+        }
+    }
+
+    fn try_mesh(&mut self, key: (i32, i32), urgent: bool) -> bool {
+        let Some(s) = self.world.chunks.get(&key) else { return false };
+        if s.mesh_pending || s.blocks.is_none() || s.meshed_version == s.version {
+            return false;
+        }
+        let mut arr: Vec<Arc<Vec<u8>>> = Vec::with_capacity(9);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                match self.world.chunks.get(&(key.0 + dx, key.1 + dz)).and_then(|c| c.blocks.clone()) {
+                    Some(b) => arr.push(b),
+                    None => return false,
+                }
+            }
+        }
+        let chunks: Box<[Arc<Vec<u8>>; 9]> = match arr.try_into() {
+            Ok(a) => Box::new(a),
+            Err(_) => return false,
+        };
+        let s = self.world.chunks.get_mut(&key).unwrap();
+        s.mesh_pending = true;
+        s.urgent = false;
+        let version = s.version;
+        self.workers.push(Job::Mesh { cx: key.0, cz: key.1, version, chunks }, urgent);
+        true
+    }
+
+    fn free_mesh(ctx: &mut dyn RenderingBackend, m: GpuMesh) {
+        for (vb, ib, _) in [m.opaque, m.water].into_iter().flatten() {
+            ctx.delete_buffer(vb);
+            ctx.delete_buffer(ib);
+        }
+    }
+
+    // ------------------------------------------------------------ effects
+    fn lin_color(&self, tile: u8) -> [f32; 3] {
+        let c = atlas::tile_color(&self.avg, tile);
+        [c[0].powf(2.2), c[1].powf(2.2), c[2].powf(2.2)]
+    }
+
+    fn spawn_break_particles(&mut self, p: [i32; 3], b: BlockId) {
+        if !self.cfg.particles {
+            return;
+        }
+        let d = def(b);
+        let c1 = self.lin_color(d.tex[1]);
+        let c0 = self.lin_color(d.tex[0]);
+        for i in 0..30 {
+            let c = if i % 3 == 0 { c0 } else { c1 };
+            let k = 0.75 + self.rand() * 0.45;
+            let pos = Vec3::new(p[0] as f32 + 0.1 + self.rand() * 0.8, p[1] as f32 + 0.1 + self.rand() * 0.8, p[2] as f32 + 0.1 + self.rand() * 0.8);
+            let center = Vec3::new(p[0] as f32 + 0.5, p[1] as f32 + 0.5, p[2] as f32 + 0.5);
+            let vel = (pos - center) * 5.0 + Vec3::new(0.0, 2.5 + self.rand() * 2.0, 0.0);
+            let life = 0.5 + self.rand() * 0.7;
+            let size = 0.06 + self.rand() * 0.07;
+            let mut pt = Particle::new(pos, vel, life, size, [c[0] * k, c[1] * k, c[2] * k, 1.0]);
+            pt.gravity = 18.0;
+            pt.collide = true;
+            pt.round = false;
+            self.particles.push(pt);
+        }
+        if d.light > 0 {
+            let lc = light_color(b);
+            for _ in 0..18 {
+                let pos = Vec3::new(p[0] as f32 + 0.5, p[1] as f32 + 0.5, p[2] as f32 + 0.5);
+                let dir = Vec3::new(self.rand() - 0.5, self.rand() - 0.3, self.rand() - 0.5).normalize_or_zero();
+                let life = 0.6 + self.rand() * 0.7;
+                let v = dir * (2.0 + self.rand() * 3.0);
+                let mut pt = Particle::new(pos, v, life, 0.08, [lc[0] * 3.0, lc[1] * 3.0, lc[2] * 3.0, 1.0]);
+                pt.gravity = -1.0;
+                pt.glow = true;
+                self.particles.push(pt);
+            }
+        }
+    }
+
+    fn spawn_place_puff(&mut self, p: [i32; 3]) {
+        if !self.cfg.particles {
+            return;
+        }
+        for _ in 0..10 {
+            let pos = Vec3::new(p[0] as f32 + self.rand(), p[1] as f32 + 0.02, p[2] as f32 + self.rand());
+            let life = 0.4 + self.rand() * 0.3;
+            let v = Vec3::new((self.rand() - 0.5) * 1.5, 0.6 + self.rand(), (self.rand() - 0.5) * 1.5);
+            let mut pt = Particle::new(pos, v, life, 0.12, [0.8, 0.8, 0.8, 0.45]);
+            pt.gravity = -0.5;
+            self.particles.push(pt);
+        }
+    }
+
+    /// scan nearby blocks for torches, lava etc. (particle emitters & sound)
+    fn scan_emitters(&mut self) {
+        self.emitters.clear();
+        let p = self.player.eye();
+        let (px, py, pz) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+        let mut lava = 0;
+        let mut water = 0;
+        let r = 12;
+        for y in (py - 8).max(1)..(py + 8).min(CH as i32 - 1) {
+            for z in pz - r..=pz + r {
+                for x in px - r..=px + r {
+                    let b = self.world.block(x, y, z);
+                    match b {
+                        TORCH | GLOW_SHROOM | CRYSTAL_SHARD | LANTERN => {
+                            if self.emitters.len() < 80 {
+                                self.emitters.push((Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5), b));
+                            }
+                        }
+                        b if is_lava(b) => {
+                            if self.world.block(x, y + 1, z) == AIR {
+                                lava += 1;
+                                if self.emitters.len() < 120 && (x + z * 3 + y) % 5 == 0 {
+                                    self.emitters.push((Vec3::new(x as f32 + 0.5, y as f32 + 0.9, z as f32 + 0.5), LAVA));
+                                }
+                            }
+                        }
+                        b if is_water(b) => {
+                            if self.world.block(x, y + 1, z) == AIR {
+                                water += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        self.lava_near = (lava as f32 / 8.0).min(1.0);
+        self.near_water = (water as f32 / 60.0).min(1.0);
+    }
+
+    fn emitter_particles(&mut self, dt: f32) {
+        if !self.cfg.particles {
+            return;
+        }
+        let em = std::mem::take(&mut self.emitters);
+        for &(p, b) in &em {
+            match b {
+                TORCH => {
+                    if self.rand() < dt * 14.0 {
+                        let pos = p + Vec3::new((self.rand() - 0.5) * 0.08, 0.72, (self.rand() - 0.5) * 0.08);
+                        let mut f = Particle::new(pos, Vec3::new(0.0, 0.6 + self.rand() * 0.4, 0.0), 0.35 + self.rand() * 0.2, 0.06, [3.0, 1.4, 0.4, 1.0]);
+                        f.glow = true;
+                        self.particles.push(f);
+                    }
+                    if self.rand() < dt * 3.0 {
+                        let pos = p + Vec3::new(0.0, 0.85, 0.0);
+                        let s = Particle::new(pos, Vec3::new((self.rand() - 0.5) * 0.2, 0.7, (self.rand() - 0.5) * 0.2), 1.6, 0.07, [0.15, 0.15, 0.15, 0.35]);
+                        self.particles.push(s);
+                    }
+                }
+                LAVA => {
+                    if self.rand() < dt * 0.8 {
+                        let v = Vec3::new((self.rand() - 0.5) * 2.0, 3.0 + self.rand() * 3.0, (self.rand() - 0.5) * 2.0);
+                        let mut f = Particle::new(p, v, 1.0 + self.rand() * 0.6, 0.06, [4.0, 1.2, 0.2, 1.0]);
+                        f.glow = true;
+                        f.gravity = 9.0;
+                        self.particles.push(f);
+                    }
+                }
+                GLOW_SHROOM | CRYSTAL_SHARD | LANTERN => {
+                    if self.rand() < dt * 0.6 {
+                        let lc = light_color(b);
+                        let pos = p + Vec3::new((self.rand() - 0.5) * 0.6, 0.4 + self.rand() * 0.4, (self.rand() - 0.5) * 0.6);
+                        let mut f = Particle::new(pos, Vec3::new(0.0, 0.25, 0.0), 2.5 + self.rand() * 2.0, 0.035, [lc[0] * 2.5, lc[1] * 2.5, lc[2] * 2.5, 1.0]);
+                        f.glow = true;
+                        f.blink = self.rand() * 6.0;
+                        self.particles.push(f);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.emitters = em;
+    }
+
+    fn ambient_particles(&mut self, dt: f32, day: f32) {
+        if !self.cfg.particles {
+            return;
+        }
+        let night = 1.0 - day;
+        let (rate, kind) = if self.cave > 0.6 {
+            (8.0, 4)
+        } else {
+            match self.biome {
+                Biome::CrystalGlade => (45.0, 0),
+                Biome::Tundra | Biome::Mountains if self.player.pos.y > 60.0 => (100.0, 1),
+                Biome::Desert => (25.0, 2),
+                Biome::Plains | Biome::Forest => (35.0 * night + 6.0 * day, 3),
+                _ => (0.0, 0),
+            }
+        };
+        self.ambient_acc += rate * dt;
+        let center = self.player.eye();
+        while self.ambient_acc >= 1.0 && self.particles.len() < 5000 {
+            self.ambient_acc -= 1.0;
+            let r = 18.0;
+            let pos = center + Vec3::new((self.rand() - 0.5) * 2.0 * r, (self.rand() - 0.4) * 12.0, (self.rand() - 0.5) * 2.0 * r);
+            if def(self.world.block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32)).opaque {
+                continue;
+            }
+            let mut p;
+            match kind {
+                0 => {
+                    let cyan = self.rand() < 0.6;
+                    let v = Vec3::new((self.rand() - 0.5) * 0.3, 0.25 + self.rand() * 0.4, (self.rand() - 0.5) * 0.3);
+                    let c = if cyan { [0.6, 2.4, 3.0, 1.0] } else { [1.8, 0.8, 3.0, 1.0] };
+                    p = Particle::new(pos, v, 4.0 + self.rand() * 4.0, 0.04 + self.rand() * 0.04, c);
+                    p.glow = true;
+                    p.blink = self.rand() * 6.0;
+                }
+                1 => {
+                    let mut q = pos;
+                    q.y = center.y + 8.0 + self.rand() * 6.0;
+                    p = Particle::new(q, Vec3::new(0.6, -1.6 - self.rand() * 0.8, 0.3), 6.0 + self.rand() * 3.0, 0.035 + self.rand() * 0.035, [1.0, 1.0, 1.0, 0.85]);
+                    p.collide = true;
+                }
+                2 => {
+                    p = Particle::new(pos, Vec3::new(2.5 + self.rand() * 2.0, (self.rand() - 0.5) * 0.3, 0.8), 3.0 + self.rand() * 3.0, 0.03, [0.9, 0.75, 0.45, 0.4]);
+                }
+                3 => {
+                    if day > 0.5 {
+                        // drifting pollen in daylight
+                        p = Particle::new(pos, Vec3::new(0.3, (self.rand() - 0.5) * 0.15, 0.15), 5.0, 0.018, [1.0, 1.0, 0.8, 0.6]);
+                    } else {
+                        let v = Vec3::new((self.rand() - 0.5) * 0.8, (self.rand() - 0.5) * 0.4, (self.rand() - 0.5) * 0.8);
+                        p = Particle::new(pos, v, 3.0 + self.rand() * 4.0, 0.035, [1.8, 3.0, 0.5, 1.0]);
+                        p.glow = true;
+                        p.blink = self.rand() * 6.0 + 100.0;
+                    }
+                }
+                _ => {
+                    let v = Vec3::new((self.rand() - 0.5) * 0.2, (self.rand() - 0.5) * 0.1, (self.rand() - 0.5) * 0.2);
+                    p = Particle::new(pos, v, 4.0 + self.rand() * 4.0, 0.02, [0.7, 0.7, 0.65, 0.35]);
+                }
+            }
+            self.particles.push(p);
+        }
+    }
+
+    fn update_particles(&mut self, dt: f32) {
+        let w = &self.world;
+        let t = self.time as f32;
+        self.particles.retain_mut(|p| {
+            p.life -= dt;
+            if p.life <= 0.0 {
+                return false;
+            }
+            p.vel.y -= p.gravity * dt;
+            if p.blink > 0.0 && p.glow {
+                p.vel.x += (t * 1.3 + p.blink).sin() * dt * 0.5;
+                p.vel.z += (t * 1.1 + p.blink * 1.7).cos() * dt * 0.5;
+            }
+            let np = p.pos + p.vel * dt;
+            if p.collide && def(w.block(np.x.floor() as i32, np.y.floor() as i32, np.z.floor() as i32)).solid {
+                if p.gravity > 0.0 {
+                    p.vel = Vec3::new(p.vel.x * 0.3, 0.0, p.vel.z * 0.3);
+                } else {
+                    p.life = p.life.min(0.3);
+                    p.vel = Vec3::ZERO;
+                }
+            } else {
+                p.pos = np;
+            }
+            true
+        });
+    }
+
+    fn act(&mut self, place: bool) {
+        let Some(hit) = self.target.take() else { return };
+        self.swing = 1.0;
+        if !place {
+            if hit.block == BEDROCK {
+                return;
+            }
+            if self.world.set(hit.pos[0], hit.pos[1], hit.pos[2], AIR) {
+                self.spawn_break_particles(hit.pos, hit.block);
+                self.audio.play(Sfx::Break(material(hit.block)), 0.9);
+                self.fluids.notify(&self.world, hit.pos);
+                let above = self.world.block(hit.pos[0], hit.pos[1] + 1, hit.pos[2]);
+                if is_decor(above) && above != STALACTITE && above != GLOW_VINES {
+                    self.world.set(hit.pos[0], hit.pos[1] + 1, hit.pos[2], AIR);
+                }
+                let below = self.world.block(hit.pos[0], hit.pos[1] - 1, hit.pos[2]);
+                if below == STALACTITE || below == GLOW_VINES {
+                    self.world.set(hit.pos[0], hit.pos[1] - 1, hit.pos[2], AIR);
+                }
+            }
+        } else {
+            let id = self.hotbar[self.slot];
+            if id == AIR {
+                return;
+            }
+            let mut p = [hit.pos[0] + hit.normal[0], hit.pos[1] + hit.normal[1], hit.pos[2] + hit.normal[2]];
+            if is_decor(hit.block) && hit.block != TORCH {
+                p = hit.pos;
+            }
+            let cur = self.world.block(p[0], p[1], p[2]);
+            if cur != AIR && liquid(cur).is_none() && !is_decor(cur) {
+                return;
+            }
+            if def(id).solid && self.player.intersects_block(p) {
+                return;
+            }
+            if is_decor(id) {
+                let below_solid = def(self.world.block(p[0], p[1] - 1, p[2])).solid;
+                let any_solid = below_solid
+                    || [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|(dx, dy, dz)| def(self.world.block(p[0] + dx, p[1] + dy, p[2] + dz)).solid);
+                let ok = if id == TORCH || id == STALACTITE || id == GLOW_VINES { any_solid } else { below_solid };
+                if !ok {
+                    return;
+                }
+            }
+            if self.world.set(p[0], p[1], p[2], id) {
+                self.fluids.notify(&self.world, p);
+                self.spawn_place_puff(p);
+                self.audio.play(Sfx::Place(material(id)), 0.9);
+            }
+        }
+    }
+
+    fn drop_item(&mut self) {
+        let id = self.hotbar[self.slot];
+        if id == AIR {
+            return;
+        }
+        self.hotbar[self.slot] = AIR;
+        let dir = self.player.look_dir();
+        let pos = self.player.eye() + dir * 0.4 - Vec3::new(0.0, 0.3, 0.0);
+        let vel = dir * 5.5 + Vec3::new(0.0, 2.0, 0.0) + self.player.vel * 0.5;
+        let spin = self.rand() * 6.0;
+        self.items.push(ItemEnt { id, pos, vel, age: 0.0, spin });
+        self.swing = 1.0;
+        self.audio.play(Sfx::Whoosh, 0.35);
+        self.say("Dropped");
+    }
+
+    fn update_items(&mut self, dt: f32) {
+        let feet = self.player.pos + Vec3::new(0.0, 0.6, 0.0);
+        let mut picked: Vec<usize> = Vec::new();
+        for (i, it) in self.items.iter_mut().enumerate() {
+            it.age += dt;
+            it.spin += dt * 1.6;
+            let to = feet - it.pos;
+            let d = to.length();
+            let free_slot = self.hotbar.iter().any(|&h| h == AIR);
+            if it.age > 1.2 && free_slot && d < 2.6 {
+                // magnet toward the player
+                it.vel = it.vel * 0.85 + to.normalize_or_zero() * 9.0 * 0.15;
+                if d < 0.7 {
+                    picked.push(i);
+                    continue;
+                }
+            } else {
+                it.vel.y -= 22.0 * dt;
+                it.vel.x *= (-2.0 * dt).exp();
+                it.vel.z *= (-2.0 * dt).exp();
+                if liquid(self.world.block(it.pos.x.floor() as i32, it.pos.y.floor() as i32, it.pos.z.floor() as i32)).is_some() {
+                    it.vel.y = it.vel.y.max(-1.0) + 20.0 * dt; // floats
+                }
+            }
+            let mut np = it.pos + it.vel * dt;
+            let solid = |p: Vec3| def(self.world.block(p.x.floor() as i32, (p.y - 0.12).floor() as i32, p.z.floor() as i32)).solid;
+            if solid(Vec3::new(np.x, it.pos.y, it.pos.z)) {
+                np.x = it.pos.x;
+                it.vel.x *= -0.3;
+            }
+            if solid(Vec3::new(np.x, it.pos.y, np.z)) {
+                np.z = it.pos.z;
+                it.vel.z *= -0.3;
+            }
+            if solid(np) {
+                np.y = (np.y - 0.12).floor() + 1.12;
+                if it.vel.y < 0.0 {
+                    it.vel.y = 0.0;
+                }
+                it.vel.x *= (-6.0 * dt).exp();
+                it.vel.z *= (-6.0 * dt).exp();
+            }
+            it.pos = np;
+        }
+        for &i in picked.iter().rev() {
+            let it = self.items.remove(i);
+            if let Some(slot) = self.hotbar.iter().position(|&h| h == AIR) {
+                self.hotbar[slot] = it.id;
+                self.audio.play(Sfx::Pop, 0.7);
+                self.say(def(it.id).name);
+            }
+        }
+        self.items.retain(|it| it.age < 300.0 && it.pos.y > -10.0);
+    }
+
+    fn save_now(&mut self) {
+        if !self.spawned {
+            return;
+        }
+        let chunks: Vec<((i32, i32), Vec<u8>)> = self.world.saved.iter().map(|(k, v)| (*k, v.as_ref().clone())).collect();
+        let s = world::SaveData {
+            seed: self.world.seed,
+            pos: self.player.pos.to_array(),
+            yaw: self.player.yaw,
+            pitch: self.player.pitch,
+            time: self.tod,
+            hotbar: self.hotbar,
+            flying: self.player.flying,
+            chunks,
+        };
+        if world::write_save(&s).is_ok() {
+            self.say("World saved");
+        }
+    }
+
+    /// returns (sun dir, horizon, zenith, daylight) in linear colour space
+    fn sky_colors(&self) -> (Vec3, Vec3, Vec3, f32) {
+        let a = self.tod * std::f32::consts::TAU;
+        let sun = Vec3::new(a.cos(), a.sin(), 0.28).normalize();
+        let day = smoothstep(-0.16, 0.28, sun.y);
+        let sunset = (1.0 - sun.y.abs() * 3.2).clamp(0.0, 1.0) * if sun.y > -0.3 { 1.0 } else { 0.0 };
+        let mut zen = mix3(Vec3::new(0.012, 0.018, 0.06), Vec3::new(0.24, 0.46, 0.92), day);
+        let mut hor = mix3(Vec3::new(0.04, 0.05, 0.11), Vec3::new(0.68, 0.81, 0.97), day);
+        hor = mix3(hor, Vec3::new(0.98, 0.55, 0.32), sunset * 0.75);
+        zen = mix3(zen, Vec3::new(0.35, 0.3, 0.55), sunset * 0.3);
+        hor *= self.fog_tint;
+        zen *= mix3(Vec3::ONE, self.fog_tint, 0.5);
+        (sun, lin(hor), lin(zen), day)
+    }
+
+    /// main directional light: (dir, colour * intensity)
+    fn main_light(&self, sun: Vec3) -> (Vec3, Vec3) {
+        let si = smoothstep(-0.04, 0.25, sun.y);
+        let mi = smoothstep(0.04, 0.3, -sun.y);
+        if si >= mi * 0.3 && sun.y > -0.05 {
+            let warm = smoothstep(0.0, 0.45, sun.y);
+            let c = mix3(Vec3::new(1.0, 0.45, 0.2), Vec3::new(1.0, 0.93, 0.84), warm);
+            (sun, c * si * 2.0)
+        } else {
+            (-sun, Vec3::new(0.5, 0.62, 1.0) * mi * 0.32)
+        }
+    }
+
+    /// uploads arm + held item; returns (arm index count, item index count)
+    fn build_held(&mut self, light: (f32, f32)) -> (i32, i32) {
+        let id = self.hotbar[self.slot];
+        let mut v: Vec<f32> = Vec::with_capacity(200 * 12);
+        let mut ix: Vec<u32> = Vec::new();
+        arm_geom(light, &mut v, &mut ix);
+        let na = ix.len() as i32;
+        if id != AIR {
+            item_geom(id, light, &mut v, &mut ix);
+        }
+        let n = self.held_buf.upload(&mut *self.ctx, &v, &ix, 12);
+        (na.min(n), (n - na).max(0))
+    }
+
+    pub fn iso_icon(&self, b: &mut Batch, id: BlockId, cx: f32, cy: f32, s: f32, alpha: f32) {
+        let d = def(id);
+        let ts = 1.0 / atlas::PER_ROW as f32;
+        let e = 0.5 / atlas::ATLAS as f32;
+        let uvq = |tile: u8| {
+            let (u, v) = atlas::tile_uv(tile);
+            [[u + e, v + e], [u + ts - e, v + e], [u + ts - e, v + ts - e], [u + e, v + ts - e]]
+        };
+        if d.shape != Shape::Cube {
+            let q = uvq(d.tex[1]);
+            b.quad([[cx - s, cy - s], [cx + s, cy - s], [cx + s, cy + s], [cx - s, cy + s]], q, [1.0, 1.0, 1.0, alpha]);
+            return;
+        }
+        let k = 0.866 * s;
+        let q = uvq(d.tex[0]);
+        b.quad([[cx, cy - s], [cx + k, cy - s * 0.5], [cx, cy], [cx - k, cy - s * 0.5]], q, [1.0, 1.0, 1.0, alpha]);
+        let q = uvq(d.tex[1]);
+        b.quad([[cx - k, cy - s * 0.5], [cx, cy], [cx, cy + s], [cx - k, cy + s * 0.5]], q, [0.78, 0.78, 0.78, alpha]);
+        b.quad([[cx, cy], [cx + k, cy - s * 0.5], [cx + k, cy + s * 0.5], [cx, cy + s]], q, [0.6, 0.6, 0.6, alpha]);
+    }
+
+    pub fn palette() -> Vec<BlockId> {
+        (1..NUM_BLOCKS as u8).filter(|&i| def(i).placeable && i != BEDROCK).collect()
+    }
+
+    pub fn inventory_layout(&self) -> (f32, f32, f32, usize) {
+        let (w, h) = self.screen_size;
+        let cols = 10usize;
+        let cell = 56.0;
+        let n = Self::palette().len();
+        let rows = n.div_ceil(cols);
+        let x0 = w * 0.5 - cols as f32 * cell * 0.5;
+        let y0 = h * 0.5 - rows as f32 * cell * 0.5 - 20.0;
+        (x0, y0, cell, cols)
+    }
+
+    fn update_audio(&mut self, dt: f32, day: f32) {
+        self.audio.vol.master = self.cfg.master;
+        self.audio.vol.sfx = self.cfg.sfx;
+        self.audio.vol.ambient = self.cfg.ambient;
+        self.audio.vol.music = self.cfg.music;
+        let active = self.screen != Screen::Title || self.spawned;
+        let u = self.cave;
+        let sur = 1.0 - u;
+        let night = 1.0 - day;
+        let uw = if self.player.head_in_water { 1.0 } else { 0.0 };
+        let dampen = 1.0 - uw * 0.75;
+        let alt = ((self.player.pos.y - 70.0) / 40.0).clamp(0.0, 1.0);
+        let (birdy, chirpy) = match self.biome {
+            Biome::Plains | Biome::Forest => (1.0, 1.0),
+            Biome::CrystalGlade => (0.4, 0.5),
+            Biome::Desert => (0.1, 0.3),
+            _ => (0.3, 0.3),
+        };
+        let a = if active { 1.0 } else { 0.4 };
+        let windy = match self.biome {
+            Biome::Tundra | Biome::Mountains | Biome::Desert => 0.3,
+            _ => 0.0,
+        };
+        self.audio.ambient(Amb::Wind, a * dampen * sur * (0.25 + 0.5 * alt + windy));
+        self.audio.ambient(Amb::Birds, a * dampen * sur * day * birdy * 0.7);
+        self.audio.ambient(Amb::Crickets, a * dampen * sur * night * chirpy * 0.6);
+        self.audio.ambient(Amb::Cave, a * dampen * u * 0.8);
+        self.audio.ambient(Amb::Ocean, a * dampen * sur * self.near_water * 0.8);
+        self.audio.ambient(Amb::Glade, a * dampen * if self.biome == Biome::CrystalGlade { 0.6 } else { 0.0 });
+        self.audio.ambient(Amb::Lava, a * self.lava_near * 0.8);
+        self.audio.ambient(Amb::Underwater, a * uw * 0.9);
+        if u > 0.6 && self.screen == Screen::Playing {
+            self.drip_t -= dt;
+            if self.drip_t <= 0.0 {
+                self.drip_t = 3.0 + self.rand() * 9.0;
+                let v = 0.25 + self.rand() * 0.4;
+                self.audio.play(Sfx::Drip, v);
+            }
+        }
+        let allow = matches!(self.screen, Screen::Playing | Screen::Inventory);
+        self.audio.update(dt, allow);
+    }
+}
+
+impl EventHandler for Stage {
+    fn update(&mut self) {
+        let now = date::now();
+        let dt = ((now - self.last) as f32).clamp(0.0, 0.1);
+        self.last = now;
+        self.time += dt as f64;
+        self.fps_acc.0 += dt;
+        self.fps_acc.1 += 1;
+        if self.fps_acc.0 > 0.5 {
+            self.fps = self.fps_acc.1 as f32 / self.fps_acc.0;
+            self.fps_acc = (0.0, 0);
+        }
+
+        self.stream_chunks();
+
+        let speed = if self.time_fast { 60.0 } else { 1.0 };
+        self.tod = (self.tod + dt * speed / 1200.0).fract();
+
+        if !self.spawned {
+            let (cx, cz) = chunk_of(self.player.pos.x.floor() as i32, self.player.pos.z.floor() as i32);
+            let ready = (-1..=1).all(|dz| (-1..=1).all(|dx| self.meshes.contains_key(&(cx + dx, cz + dz))));
+            if ready {
+                let x = self.player.pos.x.floor() as i32;
+                let z = self.player.pos.z.floor() as i32;
+                let mut y = self.player.pos.y.floor() as i32;
+                while y < CH as i32 - 2 && (def(self.world.block(x, y, z)).solid || def(self.world.block(x, y + 1, z)).solid) {
+                    y += 1;
+                }
+                self.player.pos.y = y as f32;
+                self.spawned = true;
+                if std::env::var("AETHER_AUTOPLAY").is_ok() {
+                    self.screen = Screen::Playing;
+                    let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+                    self.player.yaw = f("AETHER_YAW", self.player.yaw);
+                    self.player.pitch = f("AETHER_PITCH", self.player.pitch);
+                    self.tod = f("AETHER_TOD", self.tod);
+                    self.player.pos.y += f("AETHER_UP", 0.0);
+                    if std::env::var("AETHER_FLY").is_ok() {
+                        self.player.flying = true;
+                    }
+                    self.show_debug = std::env::var("AETHER_DEBUG").is_ok();
+                    if let Ok(v) = std::env::var("AETHER_SLOT") {
+                        self.slot = v.parse().unwrap_or(0);
+                    }
+                    if let Ok(s) = std::env::var("AETHER_SCREEN") {
+                        self.screen = match s.as_str() {
+                            "pause" => Screen::Paused,
+                            "video" => Screen::Settings(menu::Tab::Video),
+                            "audio" => Screen::Settings(menu::Tab::Audio),
+                            "inv" => Screen::Inventory,
+                            "title" => Screen::Title,
+                            _ => Screen::Playing,
+                        };
+                    }
+                }
+            }
+        }
+
+        let playing = self.screen == Screen::Playing;
+        if self.screen == Screen::Title {
+            self.player.yaw += dt * 0.04;
+        }
+        let mut inp = Input::default();
+        if playing {
+            let k = |c: KeyCode| self.keys.contains(&c);
+            inp.fwd = (k(KeyCode::W) || k(KeyCode::Up)) as i32 as f32 - (k(KeyCode::S) || k(KeyCode::Down)) as i32 as f32;
+            inp.right = (k(KeyCode::D) || k(KeyCode::Right)) as i32 as f32 - (k(KeyCode::A) || k(KeyCode::Left)) as i32 as f32;
+            inp.jump = k(KeyCode::Space);
+            inp.down = k(KeyCode::LeftShift);
+            inp.sprint = k(KeyCode::LeftControl) || k(KeyCode::R);
+        }
+        if self.spawned && self.screen != Screen::Title {
+            let before = self.player.pos;
+            let impact = self.player.update(&self.world, inp, dt);
+            // footsteps
+            let moved = Vec3::new(self.player.pos.x - before.x, 0.0, self.player.pos.z - before.z).length();
+            if self.player.on_ground && !self.player.flying && !self.player.in_water {
+                self.step_dist += moved;
+                let stride = if inp.sprint { 2.6 } else { 2.1 };
+                if self.step_dist > stride {
+                    self.step_dist = 0.0;
+                    let p = self.player.pos;
+                    let below = self.world.block(p.x.floor() as i32, (p.y - 0.2).floor() as i32, p.z.floor() as i32);
+                    if below != AIR {
+                        self.audio.play(Sfx::Step(material(below)), 0.55);
+                    }
+                }
+            } else {
+                self.step_dist = 1.5;
+            }
+            // water sounds
+            if self.player.in_water && !self.was_in_water && self.player.vel.y < -3.0 {
+                self.audio.play(Sfx::Splash, 0.9);
+                if self.cfg.particles {
+                    for _ in 0..24 {
+                        let a = self.rand() * std::f32::consts::TAU;
+                        let pos = self.player.pos + Vec3::new(a.cos() * 0.5, 0.6, a.sin() * 0.5);
+                        let v = Vec3::new(a.cos() * 2.0, 3.0 + self.rand() * 3.0, a.sin() * 2.0);
+                        let mut pt = Particle::new(pos, v, 0.8, 0.05, [0.6, 0.75, 0.9, 0.7]);
+                        pt.gravity = 14.0;
+                        self.particles.push(pt);
+                    }
+                }
+            }
+            if self.player.in_water && moved > 0.02 {
+                self.swim_t -= dt;
+                if self.swim_t <= 0.0 {
+                    self.swim_t = 0.9;
+                    self.audio.play(Sfx::Swim, 0.4);
+                }
+            }
+            self.was_in_water = self.player.in_water;
+            if impact > 2.0 {
+                self.audio.play(Sfx::Land, (impact / 10.0).clamp(0.3, 1.0));
+                let p = self.player.pos;
+                let below = self.world.block(p.x.floor() as i32, (p.y - 0.5).floor() as i32, p.z.floor() as i32);
+                if below != AIR && self.cfg.particles {
+                    let c = self.lin_color(def(below).tex[0]);
+                    for _ in 0..(impact as i32 * 2).min(20) {
+                        let a = self.rand() * std::f32::consts::TAU;
+                        let v = Vec3::new(a.cos() * 2.5, 1.5 + self.rand(), a.sin() * 2.5);
+                        let mut pt = Particle::new(p + Vec3::new(a.cos() * 0.3, 0.05, a.sin() * 0.3), v, 0.5 + self.rand() * 0.4, 0.06, [c[0], c[1], c[2], 1.0]);
+                        pt.gravity = 14.0;
+                        pt.collide = true;
+                        pt.round = false;
+                        self.particles.push(pt);
+                    }
+                }
+            }
+        }
+
+        // targeting & block actions
+        let eye = self.player.eye();
+        let dir = self.player.look_dir();
+        self.target = if playing { self.world.raycast(eye.to_array(), dir.to_array(), 6.0) } else { None };
+        self.act_cd -= dt;
+        if playing && self.act_cd <= 0.0 && (self.lmb || self.rmb) {
+            self.act(self.rmb && !self.lmb);
+            self.act_cd = 0.22;
+        }
+        self.swing = (self.swing - dt * 4.5).max(0.0);
+
+        // flowing liquids
+        if self.spawned {
+            let mut ev = Vec::new();
+            self.fluids.tick(&mut self.world, (dt * 1000.0) as u64, &mut ev);
+            for e in ev {
+                let fluids::Event::Hiss(p) = e;
+                let d = (Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) - self.player.eye()).length();
+                if d < 24.0 {
+                    self.audio.play(Sfx::Hiss, (1.0 - d / 24.0) * 0.8);
+                }
+                if self.cfg.particles {
+                    for _ in 0..12 {
+                        let pos = Vec3::new(p[0] as f32 + self.rand(), p[1] as f32 + 0.9, p[2] as f32 + self.rand());
+                        let v = Vec3::new((self.rand() - 0.5) * 0.6, 1.2 + self.rand(), (self.rand() - 0.5) * 0.6);
+                        let pt = Particle::new(pos, v, 1.5 + self.rand(), 0.15, [0.85, 0.85, 0.9, 0.5]);
+                        self.particles.push(pt);
+                    }
+                }
+            }
+        }
+        self.autotune_step(dt);
+        if self.spawned {
+            self.update_items(dt);
+        }
+
+        // biome, caves & atmosphere
+        self.biome_t -= dt;
+        if self.biome_t <= 0.0 {
+            self.biome_t = 0.3;
+            let nb = self.tgen.column(self.player.pos.x.floor() as i32, self.player.pos.z.floor() as i32).biome;
+            if nb != self.biome && self.spawned && self.cave < 0.5 && self.screen != Screen::Title {
+                self.banner = (nb.name().to_string(), self.time);
+            }
+            self.biome = nb;
+        }
+        {
+            let e = self.player.eye();
+            let (sky, _) = self.world.light(e.x.floor() as i32, e.y.floor() as i32, e.z.floor() as i32);
+            let below_surface = e.y < self.tgen.column(e.x.floor() as i32, e.z.floor() as i32).height as f32 - 3.0;
+            let target = if sky < 0.35 && below_surface { 1.0 } else if below_surface { 0.5 * (1.0 - sky) } else { 0.0 };
+            self.cave += (target - self.cave) * (1.0 - (-1.2 * dt).exp());
+        }
+        self.scan_t -= dt;
+        if self.scan_t <= 0.0 && self.spawned {
+            self.scan_t = 0.4;
+            self.scan_emitters();
+        }
+        let tint = match self.biome {
+            Biome::CrystalGlade => Vec3::new(0.85, 0.75, 1.05),
+            Biome::Desert => Vec3::new(1.06, 0.96, 0.82),
+            Biome::Tundra => Vec3::new(0.95, 1.0, 1.06),
+            Biome::Forest => Vec3::new(0.93, 1.0, 0.93),
+            _ => Vec3::ONE,
+        };
+        self.fog_tint = mix3(self.fog_tint, tint, 1.0 - (-1.5 * dt).exp());
+
+        let day = self.sky_colors().3;
+        if self.spawned {
+            self.ambient_particles(dt, day);
+            self.emitter_particles(dt);
+        }
+        self.update_particles(dt);
+        self.update_audio(dt, day);
+
+        if self.time - self.last_save > 120.0 && self.spawned && self.screen != Screen::Title {
+            self.last_save = self.time;
+            self.save_now();
+        }
+    }
+
+    fn draw(&mut self) {
+        let (w, h) = self.screen_size;
+        if self.targets.w != w as u32 || self.targets.h != h as u32 {
+            let old = std::mem::replace(&mut self.targets, Targets::new(&mut *self.ctx, w as u32, h as u32));
+            old.delete(&mut *self.ctx);
+        }
+        let aspect = w / h.max(1.0);
+        let (sun, hor, zen, day) = self.sky_colors();
+        let (ldir, lcolor) = self.main_light(sun);
+        let t = self.time as f32;
+
+        let mut eye = self.player.eye();
+        eye.y += self.player.step_smooth;
+        let bobk = if self.player.flying || !self.cfg.view_bob { 0.0 } else { 1.0 };
+        let bob_y = (self.player.bob * 2.0).sin().abs() * 0.06 * bobk;
+        let bob_x = (self.player.bob).sin() * 0.035 * bobk;
+        eye.y += bob_y - self.player.land_shake * 0.6;
+        let dir = self.player.look_dir();
+        let right = Vec3::new(self.player.yaw.cos(), 0.0, self.player.yaw.sin());
+        eye += right * bob_x;
+        let sprint = self.keys.contains(&KeyCode::LeftControl) || self.keys.contains(&KeyCode::R);
+        let moving = Vec3::new(self.player.vel.x, 0.0, self.player.vel.z).length() > 5.5;
+        let fov = self.cfg.fov + if sprint && moving { 8.0 } else { 0.0 };
+        let proj = Mat4::perspective_rh_gl(fov.to_radians(), aspect, 0.06, 1200.0);
+        let view = Mat4::look_to_rh(eye, dir, Vec3::Y);
+        let vp = proj * view;
+
+        let underwater = self.player.head_in_water;
+        let in_lava = self.player.head_in_lava;
+        let rd_blocks = (self.cfg.render_distance * CW as i32) as f32;
+        let cave = self.cave;
+        let (fog_col, fog_start, fog_end) = if underwater {
+            (lin(mix3(Vec3::new(0.02, 0.06, 0.12), Vec3::new(0.08, 0.3, 0.5), day)), 0.0, 24.0)
+        } else if in_lava {
+            (Vec3::new(1.5, 0.35, 0.05), 0.0, 3.0)
+        } else {
+            let cf = Vec3::new(0.004, 0.004, 0.007);
+            (mix3(hor, cf, cave), mix3(Vec3::splat(rd_blocks * 0.5), Vec3::splat(12.0), cave).x, mix3(Vec3::splat(rd_blocks - 6.0), Vec3::splat(80.0), cave).x)
+        };
+
+        // ---------------- shadow pass ----------------
+        let shadows_on = self.cfg.shadows && lcolor.length() > 0.05;
+        let srange = [40.0, 64.0, 96.0][self.cfg.shadow_quality.clamp(0, 2) as usize];
+        let light_vp = {
+            let center = Vec3::new(self.player.pos.x.floor(), self.player.pos.y.floor(), self.player.pos.z.floor());
+            let up = if ldir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+            let lview = Mat4::look_at_rh(center + ldir * 180.0, center, up);
+            let lproj = Mat4::orthographic_rh_gl(-srange, srange, -srange, srange, 1.0, 400.0);
+            let m = lproj * lview;
+            let o = m * Vec4::new(0.0, 0.0, 0.0, 1.0);
+            let half = self.shadow.size as f32 * 0.5;
+            let dx = (o.x * half).round() / half - o.x;
+            let dy = (o.y * half).round() / half - o.y;
+            Mat4::from_translation(Vec3::new(dx, dy, 0.0)) * m
+        };
+        if shadows_on && self.spawned {
+            let (pcx, pcz) = chunk_of(self.player.pos.x.floor() as i32, self.player.pos.z.floor() as i32);
+            let cr = (srange / 16.0).ceil() as i32 + 1;
+            self.ctx.begin_pass(Some(self.shadow.pass), PassAction::Clear { color: Some((1.0, 1.0, 1.0, 1.0)), depth: Some(1.0), stencil: None });
+            self.ctx.apply_pipeline(&self.pipes.shadow);
+            self.ctx.apply_uniforms(UniformsSource::table(&ShadowU { light_vp: mat(light_vp), cam: [eye.x, eye.y, eye.z, t] }));
+            for (k, gm) in self.meshes.iter() {
+                if (k.0 - pcx).abs() > cr || (k.1 - pcz).abs() > cr {
+                    continue;
+                }
+                if let Some((vb, ib, n)) = gm.opaque {
+                    self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![vb], index_buffer: ib, images: vec![self.atlas_tex] });
+                    self.ctx.draw(0, n, 1);
+                }
+            }
+            self.ctx.end_render_pass();
+        }
+
+        // ---------------- scene pass (HDR) ----------------
+        self.ctx.begin_pass(Some(self.targets.scene_pass), PassAction::Clear { color: Some((fog_col.x, fog_col.y, fog_col.z, 1.0)), depth: Some(1.0), stencil: None });
+
+        if !underwater && !in_lava && cave < 0.98 {
+            self.ctx.apply_pipeline(&self.pipes.sky);
+            self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.tri_buf.0], index_buffer: self.tri_buf.1, images: vec![] });
+            let (h2, z2) = (mix3(hor, fog_col, cave), mix3(zen, fog_col, cave));
+            let su = SkyU { inv_vp: mat(vp.inverse()), cam: [eye.x, eye.y, eye.z, t], sun: [sun.x, sun.y, sun.z, day * (1.0 - cave)], hor: [h2.x, h2.y, h2.z, 1.0], zen: [z2.x, z2.y, z2.z, 1.0] };
+            self.ctx.apply_uniforms(UniformsSource::table(&su));
+            self.ctx.draw(0, 3, 1);
+        }
+
+        let m = vp;
+        let rows = [m.row(0), m.row(1), m.row(2), m.row(3)];
+        let planes = [rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[3] + rows[2], rows[3] - rows[2]];
+        let visible = |cx: i32, cz: i32| -> bool {
+            let mn = Vec3::new((cx * CW as i32) as f32 - 1.0, 0.0, (cz * CW as i32) as f32 - 1.0);
+            let mx = mn + Vec3::new(CW as f32 + 2.0, CH as f32, CW as f32 + 2.0);
+            for p in planes.iter() {
+                let v = Vec3::new(if p.x >= 0.0 { mx.x } else { mn.x }, if p.y >= 0.0 { mx.y } else { mn.y }, if p.z >= 0.0 { mx.z } else { mn.z });
+                if p.x * v.x + p.y * v.y + p.z * v.z + p.w < 0.0 {
+                    return false;
+                }
+            }
+            true
+        };
+
+        // light carried in hand
+        let held = self.hotbar[self.slot];
+        let hl = def(held).light as f32 / 15.0;
+        let hc = light_color(held);
+        let hand_strength = if self.screen != Screen::Title { hl * 1.3 } else { 0.0 };
+        let bu = BlockU {
+            mvp: mat(vp),
+            light_vp: mat(light_vp),
+            cam: [eye.x, eye.y, eye.z, t],
+            sun: [sun.x, sun.y, sun.z, day],
+            ldir: [ldir.x, ldir.y, ldir.z, if shadows_on { 1.0 } else { 0.0 }],
+            lcol: [lcolor.x, lcolor.y, lcolor.z, 1.0],
+            fogc: [fog_col.x, fog_col.y, fog_col.z, fog_end],
+            misc: [fog_start, underwater as i32 as f32, cave, 0.0],
+            hand: [eye.x, eye.y - 0.3, eye.z, hand_strength],
+            handc: [hc[0], hc[1], hc[2], 1.0],
+        };
+        self.ctx.apply_pipeline(&self.pipes.block);
+        self.ctx.apply_uniforms(UniformsSource::table(&bu));
+        let mut water_list: Vec<((i32, i32), f32)> = Vec::new();
+        for (k, gm) in self.meshes.iter() {
+            if !visible(k.0, k.1) {
+                continue;
+            }
+            if let Some((vb, ib, n)) = gm.opaque {
+                self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![vb], index_buffer: ib, images: vec![self.atlas_tex, self.avg_tex, self.shadow.tex] });
+                self.ctx.draw(0, n, 1);
+            }
+            if gm.water.is_some() {
+                let c = Vec3::new((k.0 * 16 + 8) as f32, eye.y, (k.1 * 16 + 8) as f32);
+                water_list.push((*k, (c - eye).length_squared()));
+            }
+        }
+
+        // selection outline
+        if let Some(hit) = &self.target {
+            let p = Vec3::new(hit.pos[0] as f32, hit.pos[1] as f32, hit.pos[2] as f32);
+            let e = 0.004;
+            let a = p - Vec3::splat(e);
+            let b = p + Vec3::splat(1.0 + e);
+            let c = [[a.x, a.y, a.z], [b.x, a.y, a.z], [b.x, a.y, b.z], [a.x, a.y, b.z], [a.x, b.y, a.z], [b.x, b.y, a.z], [b.x, b.y, b.z], [a.x, b.y, b.z]];
+            let edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)];
+            let pulse = 0.5 + 0.25 * (t * 4.0).sin();
+            let mut lv: Vec<f32> = Vec::with_capacity(24 * 9);
+            let mut li: Vec<u32> = Vec::new();
+            for (i, (x, y)) in edges.iter().enumerate() {
+                for &k in [x, y] {
+                    lv.extend_from_slice(&[c[k][0], c[k][1], c[k][2], 1.0, 1.0, 1.0, pulse, -10.0, 0.0]);
+                }
+                li.push(i as u32 * 2);
+                li.push(i as u32 * 2 + 1);
+            }
+            let n = self.line_buf.upload(&mut *self.ctx, &lv, &li, 9);
+            self.ctx.apply_pipeline(&self.pipes.line);
+            self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.line_buf.vb], index_buffer: self.line_buf.ib, images: vec![] });
+            self.ctx.apply_uniforms(UniformsSource::table(&ColorU { mvp: mat(vp) }));
+            self.ctx.draw(0, n, 1);
+        }
+
+        // dropped items: small spinning blocks
+        if !self.items.is_empty() {
+            let mut v: Vec<f32> = Vec::new();
+            let mut ix: Vec<u32> = Vec::new();
+            let mut tv: Vec<f32> = Vec::new();
+            let mut ti: Vec<u32> = Vec::new();
+            for it in self.items.iter().take(128) {
+                if (it.pos - eye).length_squared() > 80.0 * 80.0 {
+                    continue;
+                }
+                let l = self.world.light(it.pos.x.floor() as i32, it.pos.y.floor() as i32, it.pos.z.floor() as i32);
+                tv.clear();
+                ti.clear();
+                item_geom(it.id, l, &mut tv, &mut ti);
+                let bob = (it.age * 2.5).sin() * 0.06 + 0.12;
+                let m = Mat4::from_translation(it.pos + Vec3::new(0.0, bob, 0.0)) * Mat4::from_rotation_y(it.spin) * Mat4::from_scale(Vec3::splat(0.26));
+                let base = (v.len() / 12) as u32;
+                for c in tv.chunks(12) {
+                    let p = m.transform_point3(Vec3::new(c[0], c[1], c[2]));
+                    v.extend_from_slice(&[p.x, p.y, p.z]);
+                    v.extend_from_slice(&c[3..12]);
+                    // world-space face index no longer matches after rotation: treat as foliage-ish normal
+                    let n = v.len();
+                    v[n - 4] = 6.0;
+                }
+                ix.extend(ti.iter().map(|i| i + base));
+            }
+            let n = self.item_buf.upload(&mut *self.ctx, &v, &ix, 12);
+            if n > 0 {
+                self.ctx.apply_pipeline(&self.pipes.block);
+                self.ctx.apply_uniforms(UniformsSource::table(&bu));
+                self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.item_buf.vb], index_buffer: self.item_buf.ib, images: vec![self.atlas_tex, self.avg_tex, self.shadow.tex] });
+                self.ctx.draw(0, n, 1);
+            }
+        }
+
+        // particles
+        {
+            let cam_up = right.cross(dir).normalize_or_zero();
+            let mut pv: Vec<f32> = Vec::new();
+            let mut pi: Vec<u32> = Vec::new();
+            let mut gv: Vec<f32> = Vec::new();
+            let mut gi: Vec<u32> = Vec::new();
+            let lnorm = lcolor.length();
+            // back-to-front so soft edges blend correctly (particles write depth)
+            let mut order: Vec<(f32, usize)> = self.particles.iter().enumerate().map(|(i, p)| ((p.pos - eye).length_squared(), i)).collect();
+            order.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            for &(_, pi_) in &order {
+                let p = &self.particles[pi_];
+                if (p.pos - eye).length_squared() > 60.0 * 60.0 {
+                    continue;
+                }
+                let fade = (p.life / p.max_life).min(1.0);
+                let fade_in = ((p.max_life - p.life) * 4.0).min(1.0);
+                let mut a = p.color[3] * fade.min(fade_in).max(0.0);
+                if p.glow {
+                    a = p.color[3] * (fade * 2.0).min(1.0) * fade_in;
+                    if p.blink > 99.0 {
+                        a *= ((t * 2.5 + p.blink).sin() * 0.5 + 0.5).powf(2.0);
+                    } else if p.blink > 0.0 {
+                        a *= 0.6 + 0.4 * (t * 3.0 + p.blink).sin();
+                    }
+                }
+                let (mut r, mut g, mut b) = (p.color[0], p.color[1], p.color[2]);
+                if !p.glow {
+                    let (sky, blk) = self.world.light(p.pos.x.floor() as i32, p.pos.y.floor() as i32, p.pos.z.floor() as i32);
+                    let l = (sky.powf(1.8) * (0.25 * day + lnorm * 0.5) + blk.powf(1.9) * 2.5).clamp(0.02, 2.0);
+                    r *= l;
+                    g *= l;
+                    b *= l;
+                }
+                let s = p.size;
+                let (vv, ii) = if p.glow { (&mut gv, &mut gi) } else { (&mut pv, &mut pi) };
+                let base = (vv.len() / 9) as u32;
+                let quads: &[f32] = if p.glow { &[1.6, 5.0] } else { &[1.0] };
+                for (qi, &scale) in quads.iter().enumerate() {
+                    let ss = s * scale;
+                    let aa = if qi == 0 { a } else { a * 0.2 };
+                    let b0 = base + qi as u32 * 4;
+                    for (ox, oy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                        let q = p.pos + right * (ox * ss) + cam_up * (oy * ss);
+                        let (u, v) = if p.glow || p.round { (ox, oy) } else { (-10.0, 0.0) };
+                        vv.extend_from_slice(&[q.x, q.y, q.z, r, g, b, aa, u, v]);
+                    }
+                    ii.extend_from_slice(&[b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3]);
+                }
+            }
+            let ucol = ColorU { mvp: mat(vp) };
+            let n = self.part_buf.upload(&mut *self.ctx, &pv, &pi, 9);
+            if n > 0 {
+                self.ctx.apply_pipeline(&self.pipes.part);
+                self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.part_buf.vb], index_buffer: self.part_buf.ib, images: vec![] });
+                self.ctx.apply_uniforms(UniformsSource::table(&ucol));
+                self.ctx.draw(0, n, 1);
+            }
+            let n = self.glow_buf.upload(&mut *self.ctx, &gv, &gi, 9);
+            if n > 0 {
+                self.ctx.apply_pipeline(&self.pipes.glow);
+                self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.glow_buf.vb], index_buffer: self.glow_buf.ib, images: vec![] });
+                self.ctx.apply_uniforms(UniformsSource::table(&ucol));
+                self.ctx.draw(0, n, 1);
+            }
+        }
+
+        // water, back to front
+        water_list.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        if !water_list.is_empty() {
+            self.ctx.apply_pipeline(&self.pipes.water);
+            let wu = WaterU { mvp: bu.mvp, cam: bu.cam, sun: bu.sun, fogc: bu.fogc, misc: bu.misc, skyz: [zen.x, zen.y, zen.z, 1.0], lcol: bu.lcol };
+            self.ctx.apply_uniforms(UniformsSource::table(&wu));
+            for (k, _) in &water_list {
+                if !visible(k.0, k.1) {
+                    continue;
+                }
+                if let Some((vb, ib, n)) = self.meshes[k].water {
+                    self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![vb], index_buffer: ib, images: vec![] });
+                    self.ctx.draw(0, n, 1);
+                }
+            }
+        }
+
+        // held item
+        if self.screen != Screen::Title {
+            let e = self.player.eye();
+            let light = self.world.light(e.x.floor() as i32, e.y.floor() as i32, e.z.floor() as i32);
+            let (na, nb) = self.build_held(light);
+            let hproj = Mat4::perspective_rh_gl(70f32.to_radians(), aspect, 0.01, 10.0);
+            let swing_a = (self.swing * std::f32::consts::PI).sin();
+            let swing_b = (self.swing * std::f32::consts::PI * 2.0).sin();
+            let empty = self.hotbar[self.slot] == AIR;
+            // arm: fist toward the centre of the screen, shoulder off-screen bottom right
+            let arm_base = if empty { Vec3::new(0.36, -0.3, -0.78) } else { Vec3::new(0.6, -0.56, -1.08) };
+            let arm = Mat4::from_translation(arm_base + Vec3::new(bob_x * 0.6 - swing_a * 0.22, bob_y * 0.5 + swing_b * 0.08, -swing_a * 0.35))
+                * Mat4::from_rotation_y(0.5 + swing_a * 0.25)
+                * Mat4::from_rotation_x(-1.0 + swing_a * 0.45)
+                * Mat4::from_rotation_z(-0.12)
+                * Mat4::from_scale(Vec3::splat(0.55));
+            let model = Mat4::from_translation(Vec3::new(0.78 + bob_x * 0.6 - swing_a * 0.18, -0.62 + bob_y * 0.5 - swing_a * 0.1, -1.25 - swing_a * 0.1))
+                * Mat4::from_rotation_y(0.75 - swing_a * 0.4)
+                * Mat4::from_rotation_x(0.15 - swing_a * 0.6)
+                * Mat4::from_scale(Vec3::splat(0.34));
+            let mut hu = BlockU { mvp: mat(hproj * arm), ..bu };
+            hu.cam = [0.0, -100.0, 0.0, t];
+            hu.fogc = [0.0, 0.0, 0.0, 1.0e6];
+            hu.misc = [1.0e5, 0.0, 0.0, 1.0];
+            hu.ldir = [ldir.x, ldir.y, ldir.z, 0.0];
+            hu.hand = [0.0, 0.0, 0.0, 0.0];
+            self.ctx.apply_pipeline(&self.pipes.held);
+            self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.held_buf.vb], index_buffer: self.held_buf.ib, images: vec![self.atlas_tex, self.avg_tex, self.shadow.tex] });
+            if na > 0 {
+                self.ctx.apply_uniforms(UniformsSource::table(&hu));
+                self.ctx.draw(0, na, 1);
+            }
+            if nb > 0 {
+                hu.mvp = mat(hproj * model);
+                self.ctx.apply_uniforms(UniformsSource::table(&hu));
+                self.ctx.draw(na, nb, 1);
+            }
+        }
+        self.ctx.end_render_pass();
+
+        // ---------------- post processing ----------------
+        let (qw, qh) = ((self.targets.w / 4).max(1) as f32, (self.targets.h / 4).max(1) as f32);
+        let tri = Bindings { vertex_buffers: vec![self.tri_buf.0], index_buffer: self.tri_buf.1, images: vec![] };
+        let bloom_on = self.cfg.bloom;
+        if bloom_on {
+            self.ctx.begin_pass(Some(self.targets.bright_pass), PassAction::Nothing);
+            self.ctx.apply_pipeline(&self.pipes.bright);
+            self.ctx.apply_bindings(&Bindings { images: vec![self.targets.scene], ..tri.clone() });
+            self.ctx.apply_uniforms(UniformsSource::table(&PostU { params: [1.0, 0.6, 1.0 / w, 1.0 / h] }));
+            self.ctx.draw(0, 3, 1);
+            self.ctx.end_render_pass();
+            for _ in 0..2 {
+                self.ctx.begin_pass(Some(self.targets.blur_pass), PassAction::Nothing);
+                self.ctx.apply_pipeline(&self.pipes.blur);
+                self.ctx.apply_bindings(&Bindings { images: vec![self.targets.bright], ..tri.clone() });
+                self.ctx.apply_uniforms(UniformsSource::table(&PostU { params: [1.6 / qw, 0.0, 0.0, 0.0] }));
+                self.ctx.draw(0, 3, 1);
+                self.ctx.end_render_pass();
+                self.ctx.begin_pass(Some(self.targets.bright_pass), PassAction::Nothing);
+                self.ctx.apply_bindings(&Bindings { images: vec![self.targets.blur], ..tri.clone() });
+                self.ctx.apply_uniforms(UniformsSource::table(&PostU { params: [0.0, 1.6 / qh, 0.0, 0.0] }));
+                self.ctx.draw(0, 3, 1);
+                self.ctx.end_render_pass();
+            }
+        }
+        // god rays toward the sun (or moon)
+        let mut rays_strength = 0.0;
+        let mut rays_tint = lcolor;
+        if self.cfg.god_rays && !underwater && cave < 0.7 {
+            let lp = vp * (eye + ldir * 1000.0).extend(1.0);
+            if lp.w > 0.0 {
+                let sx = lp.x / lp.w * 0.5 + 0.5;
+                let sy = lp.y / lp.w * 0.5 + 0.5;
+                let facing = dir.dot(ldir).max(0.0);
+                rays_strength = smoothstep(0.2, 0.9, facing) * (1.0 - cave) * 1.2;
+                if ldir.dot(sun) < 0.0 {
+                    rays_tint = Vec3::new(0.5, 0.6, 1.0) * 0.6;
+                }
+                if rays_strength > 0.01 {
+                    self.ctx.begin_pass(Some(self.targets.rays_pass), PassAction::Nothing);
+                    self.ctx.apply_pipeline(&self.pipes.rays);
+                    self.ctx.apply_bindings(&Bindings { images: vec![self.targets.scene], ..tri.clone() });
+                    self.ctx.apply_uniforms(UniformsSource::table(&PostU { params: [sx, sy, 1.0, aspect] }));
+                    self.ctx.draw(0, 3, 1);
+                    self.ctx.end_render_pass();
+                }
+            }
+        }
+        rays_tint = rays_tint.normalize_or_zero() * 1.2;
+
+        self.ctx.begin_default_pass(PassAction::clear_color(0.0, 0.0, 0.0, 1.0));
+        self.ctx.apply_pipeline(&self.pipes.comp);
+        self.ctx.apply_bindings(&Bindings { images: vec![self.targets.scene, self.targets.bright, self.targets.rays], ..tri.clone() });
+        let exposure = 0.95 + cave * 0.3;
+        self.ctx.apply_uniforms(UniformsSource::table(&CompU {
+            params: [if bloom_on { 0.22 } else { 0.0 }, rays_strength, exposure, t],
+            params2: [underwater as i32 as f32, in_lava as i32 as f32, 1.0 / w, 1.0 / h],
+            tint: [rays_tint.x, rays_tint.y, rays_tint.z, 1.0],
+        }));
+        self.ctx.draw(0, 3, 1);
+
+        // ---------------- UI ----------------
+        let mut uib = Batch::default();
+        let mut icons = Batch::default();
+        menu::draw_ui(self, &mut uib, &mut icons, t);
+        let uu = UiU { screen: [w, h, 0.0, 0.0] };
+        let n = self.ui_buf.upload(&mut *self.ctx, &uib.v, &uib.i, 8);
+        self.ctx.apply_pipeline(&self.pipes.ui);
+        self.ctx.apply_uniforms(UniformsSource::table(&uu));
+        if n > 0 {
+            self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.ui_buf.vb], index_buffer: self.ui_buf.ib, images: vec![self.font_tex] });
+            self.ctx.draw(0, n, 1);
+        }
+        let n = self.icon_buf.upload(&mut *self.ctx, &icons.v, &icons.i, 8);
+        if n > 0 {
+            self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.icon_buf.vb], index_buffer: self.icon_buf.ib, images: vec![self.atlas_tex] });
+            self.ctx.draw(0, n, 1);
+        }
+        // text that must be above icons (tooltips)
+        let mut top = Batch::default();
+        menu::draw_overlay(self, &mut top);
+        let n = self.ui_buf.upload(&mut *self.ctx, &top.v, &top.i, 8);
+        if n > 0 {
+            self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.ui_buf.vb], index_buffer: self.ui_buf.ib, images: vec![self.font_tex] });
+            self.ctx.draw(0, n, 1);
+        }
+
+        self.ctx.end_render_pass();
+        self.ctx.commit_frame();
+    }
+
+    fn resize_event(&mut self, w: f32, h: f32) {
+        self.screen_size = (w, h);
+    }
+
+    fn raw_mouse_motion(&mut self, dx: f32, dy: f32) {
+        if self.screen == Screen::Playing && self.grabbed {
+            let s = 0.0022 * self.cfg.sensitivity;
+            let dy = if self.cfg.invert_y { -dy } else { dy };
+            self.player.yaw += dx * s;
+            self.player.pitch = (self.player.pitch - dy * s).clamp(-1.55, 1.55);
+        }
+    }
+
+    fn mouse_motion_event(&mut self, x: f32, y: f32) {
+        self.mouse = (x, y);
+        if self.dragging.is_some() {
+            menu::drag(self);
+        }
+    }
+
+    fn mouse_wheel_event(&mut self, _x: f32, y: f32) {
+        if self.screen != Screen::Playing || y == 0.0 {
+            return;
+        }
+        if y < 0.0 {
+            self.slot = (self.slot + 1) % 9;
+        } else {
+            self.slot = (self.slot + 8) % 9;
+        }
+        let n = if self.hotbar[self.slot] == AIR { "Empty Hand" } else { def(self.hotbar[self.slot]).name };
+        self.say(n);
+    }
+
+    fn mouse_button_down_event(&mut self, b: MouseButton, x: f32, y: f32) {
+        self.mouse = (x, y);
+        match self.screen {
+            Screen::Playing => {
+                if !self.grabbed {
+                    self.grab(true);
+                    return;
+                }
+                match b {
+                    MouseButton::Left => {
+                        self.lmb = true;
+                        self.act(false);
+                        self.act_cd = 0.3;
+                    }
+                    MouseButton::Right => {
+                        self.rmb = true;
+                        self.act(true);
+                        self.act_cd = 0.3;
+                    }
+                    MouseButton::Middle => {
+                        if let Some(hit) = &self.target {
+                            let id = hit.block;
+                            if def(id).placeable && id != BEDROCK {
+                                if let Some(i) = self.hotbar.iter().position(|&h| h == id) {
+                                    self.slot = i;
+                                } else {
+                                    self.hotbar[self.slot] = id;
+                                }
+                                self.say(def(id).name);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Screen::Inventory => {
+                let (x0, y0, cell, cols) = self.inventory_layout();
+                let pal = Self::palette();
+                for (i, &id) in pal.iter().enumerate() {
+                    let cx = x0 + (i % cols) as f32 * cell;
+                    let cy = y0 + (i / cols) as f32 * cell;
+                    if x >= cx && x < cx + cell && y >= cy && y < cy + cell {
+                        self.hotbar[self.slot] = id;
+                        self.say(def(id).name);
+                        self.click_sound();
+                    }
+                }
+            }
+            _ => {
+                if b == MouseButton::Left {
+                    menu::click(self, x, y);
+                }
+            }
+        }
+    }
+
+    fn mouse_button_up_event(&mut self, b: MouseButton, _x: f32, _y: f32) {
+        match b {
+            MouseButton::Left => {
+                self.lmb = false;
+                if self.dragging.take().is_some() {
+                    self.apply_settings();
+                }
+            }
+            MouseButton::Right => self.rmb = false,
+            _ => {}
+        }
+    }
+
+    fn key_down_event(&mut self, k: KeyCode, _m: KeyMods, repeat: bool) {
+        self.keys.insert(k);
+        if repeat {
+            return;
+        }
+        match k {
+            KeyCode::Escape => match self.screen {
+                Screen::Playing => {
+                    self.screen = Screen::Paused;
+                    self.grab(false);
+                    self.lmb = false;
+                    self.rmb = false;
+                    self.click_sound();
+                }
+                Screen::Inventory | Screen::Paused => {
+                    self.start_playing();
+                }
+                Screen::Settings(_) => {
+                    self.apply_settings();
+                    self.screen = self.settings_back;
+                }
+                Screen::Title => {}
+            },
+            KeyCode::E => match self.screen {
+                Screen::Playing => {
+                    self.screen = Screen::Inventory;
+                    self.grab(false);
+                    self.lmb = false;
+                    self.rmb = false;
+                }
+                Screen::Inventory => self.start_playing(),
+                _ => {}
+            },
+            KeyCode::F3 => self.show_debug = !self.show_debug,
+            KeyCode::F5 => self.save_now(),
+            KeyCode::F11 => {
+                self.cfg.fullscreen = !self.cfg.fullscreen;
+                self.apply_settings();
+            }
+            KeyCode::F => {
+                if self.screen == Screen::Playing {
+                    self.player.flying = !self.player.flying;
+                    self.player.vel = Vec3::ZERO;
+                    self.audio.play(Sfx::Whoosh, 0.6);
+                    self.say(if self.player.flying { "Flight on" } else { "Flight off" });
+                }
+            }
+            KeyCode::T => self.time_fast = true,
+            KeyCode::Q => {
+                if self.screen == Screen::Playing {
+                    self.drop_item();
+                }
+            }
+            KeyCode::Equal | KeyCode::KpAdd => {
+                self.cfg.render_distance = (self.cfg.render_distance + 2).min(MAX_RD);
+                let s = format!("Render distance {}", self.cfg.render_distance);
+                self.say(&s);
+                self.cfg.save();
+            }
+            KeyCode::Minus | KeyCode::KpSubtract => {
+                self.cfg.render_distance = (self.cfg.render_distance - 2).max(4);
+                let s = format!("Render distance {}", self.cfg.render_distance);
+                self.say(&s);
+                self.cfg.save();
+            }
+            _ => {}
+        }
+        if self.screen == Screen::Playing {
+            let num = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8, KeyCode::Key9];
+            if let Some(i) = num.iter().position(|&n| n == k) {
+                self.slot = i;
+                let n = if self.hotbar[i] == AIR { "Empty Hand" } else { def(self.hotbar[i]).name };
+                self.say(n);
+            }
+        }
+    }
+
+    fn key_up_event(&mut self, k: KeyCode, _m: KeyMods) {
+        self.keys.remove(&k);
+        if k == KeyCode::T {
+            self.time_fast = false;
+        }
+    }
+
+    fn window_minimized_event(&mut self) {
+        if self.screen == Screen::Playing {
+            self.screen = Screen::Paused;
+            self.grab(false);
+        }
+        self.keys.clear();
+    }
+
+    fn quit_requested_event(&mut self) {
+        self.save_now();
+        self.cfg.save();
+    }
+}
+
+impl Stage {
+    pub fn quit(&mut self) {
+        self.save_now();
+        self.cfg.save();
+        window::order_quit();
+    }
+    pub fn save_world_public(&mut self) {
+        self.save_now();
+    }
+    pub fn fps(&self) -> f32 {
+        self.fps
+    }
+    pub fn debug_lines(&self) -> Vec<String> {
+        let p = self.player.pos;
+        let hours = ((self.tod * 24.0 + 6.0) % 24.0) as i32;
+        let mins = (((self.tod * 24.0 + 6.0) % 1.0) * 60.0) as i32;
+        vec![
+            format!("FPS {:.0}", self.fps),
+            format!("XYZ {:.1} {:.1} {:.1}", p.x, p.y, p.z),
+            format!("BIOME {}", self.biome.name()),
+            format!("CHUNKS {} MESHES {} QUEUE {}", self.world.chunks.len(), self.meshes.len(), self.workers.queued()),
+            format!("RENDER DIST {}", self.cfg.render_distance),
+            format!("TIME {:02}:{:02}", hours, mins),
+            format!("PARTICLES {}", self.particles.len()),
+            format!("FLY {}", if self.player.flying { "ON" } else { "OFF" }),
+        ]
+    }
+    pub fn show_debug(&self) -> bool {
+        self.show_debug
+    }
+    pub fn spawned(&self) -> bool {
+        self.spawned
+    }
+    pub fn seed(&self) -> u64 {
+        self.world.seed
+    }
+    pub fn hotbar(&self) -> ([BlockId; 9], usize) {
+        (self.hotbar, self.slot)
+    }
+    pub fn msg(&self) -> (&str, f32) {
+        (&self.msg.0, (self.time - self.msg.1) as f32)
+    }
+    pub fn banner(&self) -> (&str, f32) {
+        (&self.banner.0, (self.time - self.banner.1) as f32)
+    }
+    pub fn underwater_tint(&self) -> bool {
+        self.player.head_in_water
+    }
+}
+
+/// geometry of a block/item centred on the origin (unit size), appended to v/ix
+pub fn item_geom(id: BlockId, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    let d = def(id);
+    let ts = 1.0 / atlas::PER_ROW as f32;
+    let emiss = |t: u8| if tile_emissive(t) { 2.0 } else { 0.0 };
+    let bl = light.1;
+    if d.shape == Shape::Model {
+        for (pos, uv, f, em) in models::quads(id) {
+        let b = (v.len() / 12) as u32;
+        for k in 0..4 {
+            let p = pos[k];
+            let sc = 1.5;
+            v.extend_from_slice(&[(p[0] - 0.5) * sc, (p[1] - 0.45) * sc, (p[2] - 0.5) * sc, uv[k][0], uv[k][1], light.0, [0.85, 0.85, 1.0, 0.6, 0.75, 0.75][f], if em { 2.0 } else { 0.0 }, f as f32, bl, bl * 0.8, bl * 0.6]);
+        }
+        ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    } else if d.shape == Shape::Cross {
+        let tile = d.tex[1];
+        let (tu, tv) = atlas::tile_uv(tile);
+        for side in 0..2 {
+        let b = (v.len() / 12) as u32;
+        let xs: [f32; 2] = if side == 0 { [-0.5, 0.5] } else { [0.5, -0.5] };
+        let q = [(xs[0], -0.5, 0.0, 1.0), (xs[1], -0.5, 1.0, 1.0), (xs[1], 0.5, 1.0, 0.0), (xs[0], 0.5, 0.0, 0.0)];
+        for (x, y, u, vv) in q {
+            v.extend_from_slice(&[x, y, 0.0, tu + u * ts, tv + vv * ts, light.0, 1.0, emiss(tile), 6.0, bl, bl * 0.8, bl * 0.6]);
+        }
+        ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    } else {
+        let faces: [([f32; 3], [f32; 3], [f32; 3], usize, f32, f32); 6] = [
+        ([0.5, -0.5, 0.5], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], 1, 0.85, 0.0),
+        ([-0.5, -0.5, -0.5], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], 1, 0.85, 1.0),
+        ([-0.5, 0.5, 0.5], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0], 0, 1.0, 2.0),
+        ([-0.5, -0.5, -0.5], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2, 0.6, 3.0),
+        ([-0.5, -0.5, 0.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1, 0.75, 4.0),
+        ([0.5, -0.5, -0.5], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1, 0.75, 5.0),
+        ];
+        for (o, u, w, ti, sh, fi) in faces {
+        let tile = d.tex[ti];
+        let (tu, tv) = atlas::tile_uv(tile);
+        let b = (v.len() / 12) as u32;
+        for (cu, cv) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            let p = [o[0] + u[0] * cu + w[0] * cv, o[1] + u[1] * cu + w[1] * cv, o[2] + u[2] * cu + w[2] * cv];
+            let vv = if ti == 1 { 1.0 - cv } else { cv };
+            v.extend_from_slice(&[p[0], p[1], p[2], tu + cu * ts * 0.999, tv + vv * ts * 0.999, light.0, sh, emiss(tile), fi, bl, bl * 0.8, bl * 0.6]);
+        }
+        ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    }
+}
+
+/// first-person arm: sleeve + hand, fist at the origin, extending along -Y
+pub fn arm_geom(light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    let bl = light.1;
+    let ts = 1.0 / atlas::PER_ROW as f32;
+    for (y0, y1, tile, w) in [(-1.25f32, -0.32f32, t::SLEEVE, 0.135f32), (-0.32, 0.0, t::SKIN, 0.12)] {
+        let mn = [-w, y0, -w];
+        let mx = [w, y1, w];
+        let faces: [(usize, [[f32; 3]; 4], f32); 6] = [
+            (0, [[mx[0], mn[1], mx[2]], [mx[0], mn[1], mn[2]], [mx[0], mx[1], mn[2]], [mx[0], mx[1], mx[2]]], 0.8),
+            (1, [[mn[0], mn[1], mn[2]], [mn[0], mn[1], mx[2]], [mn[0], mx[1], mx[2]], [mn[0], mx[1], mn[2]]], 0.7),
+            (2, [[mn[0], mx[1], mx[2]], [mx[0], mx[1], mx[2]], [mx[0], mx[1], mn[2]], [mn[0], mx[1], mn[2]]], 1.0),
+            (3, [[mn[0], mn[1], mn[2]], [mx[0], mn[1], mn[2]], [mx[0], mn[1], mx[2]], [mn[0], mn[1], mx[2]]], 0.55),
+            (4, [[mn[0], mn[1], mx[2]], [mx[0], mn[1], mx[2]], [mx[0], mx[1], mx[2]], [mn[0], mx[1], mx[2]]], 0.9),
+            (5, [[mx[0], mn[1], mn[2]], [mn[0], mn[1], mn[2]], [mn[0], mx[1], mn[2]], [mx[0], mx[1], mn[2]]], 0.75),
+        ];
+        let (tu, tv) = atlas::tile_uv(tile);
+        for (f, c, sh) in faces {
+            let b = (v.len() / 12) as u32;
+            let uvs = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
+            for k in 0..4 {
+                v.extend_from_slice(&[c[k][0], c[k][1], c[k][2], tu + uvs[k].0 * ts * 0.999, tv + uvs[k].1 * ts * 0.999, light.0, sh, 0.0, f as f32, bl, bl * 0.8, bl * 0.6]);
+            }
+            ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    }
+}
+
+fn make_icon() -> conf::Icon {
+    let (atlas_px, _) = atlas::build();
+    let (tu, tv) = atlas::tile_uv(t::CRYSTAL);
+    let ox = (tu * atlas::ATLAS as f32) as usize;
+    let oy = (tv * atlas::ATLAS as f32) as usize;
+    let sample = |size: usize| -> Vec<u8> {
+        let mut out = vec![0u8; size * size * 4];
+        for y in 0..size {
+            for x in 0..size {
+                let sx = ox + x * atlas::TILE / size;
+                let sy = oy + y * atlas::TILE / size;
+                let o = (sy * atlas::ATLAS + sx) * 4;
+                let d = (y * size + x) * 4;
+                out[d..d + 4].copy_from_slice(&atlas_px[o..o + 4]);
+                out[d + 3] = 255;
+            }
+        }
+        out
+    };
+    let mut icon = conf::Icon { small: [0; 16 * 16 * 4], medium: [0; 32 * 32 * 4], big: [0; 64 * 64 * 4] };
+    icon.small.copy_from_slice(&sample(16));
+    icon.medium.copy_from_slice(&sample(32));
+    icon.big.copy_from_slice(&sample(64));
+    icon
+}
+
+fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let mut p = world::save_path();
+        p.set_file_name("aetherblock_crash.txt");
+        let _ = std::fs::write(p, format!("AetherBlock crashed:\n{}\n", info));
+    }));
+    let conf = conf::Conf {
+        icon: Some(make_icon()),
+        window_title: "AetherBlock".to_string(),
+        window_width: 1280,
+        window_height: 720,
+        high_dpi: false,
+        window_resizable: true,
+        sample_count: 1,
+        platform: conf::Platform { swap_interval: Some(1), ..Default::default() },
+        ..Default::default()
+    };
+    miniquad::start(conf, || Box::new(Stage::new()));
+}

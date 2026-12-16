@@ -1,0 +1,724 @@
+// Procedurally painted pixel-art texture atlas (16x16 tiles, 16 tiles per row).
+use crate::blocks::t;
+
+pub const TILE: usize = 16;
+pub const PER_ROW: usize = 16;
+pub const ATLAS: usize = TILE * PER_ROW; // 256
+
+fn hash(x: i32, y: i32, s: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(374761393)
+        ^ (y as u32).wrapping_mul(668265263)
+        ^ s.wrapping_mul(2246822519);
+    h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+    h ^= h >> 16;
+    (h & 0xffff) as f32 / 65535.0
+}
+
+type Px = [u8; 4];
+type Tile = [[Px; TILE]; TILE];
+
+fn rgb(c: u32) -> [f32; 3] {
+    [((c >> 16) & 255) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32]
+}
+fn px(c: [f32; 3], a: u8) -> Px {
+    [c[0].clamp(0., 255.) as u8, c[1].clamp(0., 255.) as u8, c[2].clamp(0., 255.) as u8, a]
+}
+fn mul(c: [f32; 3], k: f32) -> [f32; 3] {
+    [c[0] * k, c[1] * k, c[2] * k]
+}
+fn lerp(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+}
+
+/// noisy fill with a colour, variation amount v
+fn noisy(base: u32, v: f32, seed: u32) -> Tile {
+    let mut out = [[[0; 4]; TILE]; TILE];
+    let c = rgb(base);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let n = hash(x as i32, y as i32, seed);
+            let n2 = hash(x as i32 / 2, y as i32 / 2, seed + 7);
+            out[y][x] = px(mul(c, 1.0 - v + (n * 0.6 + n2 * 0.4) * v * 2.0), 255);
+        }
+    }
+    out
+}
+
+fn speckle(tile: &mut Tile, col: u32, chance: f32, seed: u32, clusters: bool) {
+    let c = rgb(col);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let n = if clusters {
+                hash(x as i32 / 2 + (y as i32 % 3), y as i32 / 2, seed)
+            } else {
+                hash(x as i32, y as i32, seed)
+            };
+            if n < chance {
+                let k = 0.8 + hash(x as i32, y as i32, seed + 3) * 0.4;
+                tile[y][x] = px(mul(c, k), 255);
+            }
+        }
+    }
+}
+
+fn ore(base: &Tile, col: u32, seed: u32) -> Tile {
+    let mut t = *base;
+    let c = rgb(col);
+    // a few blobs
+    for i in 0..5 {
+        let cx = 2 + (hash(i, 0, seed) * 11.0) as i32;
+        let cy = 2 + (hash(i, 1, seed) * 11.0) as i32;
+        for dy in -1..=1i32 {
+            for dx in -1..=1i32 {
+                if dx.abs() + dy.abs() == 2 && hash(cx + dx, cy + dy, seed + 9) < 0.6 {
+                    continue;
+                }
+                let x = (cx + dx).clamp(0, 15) as usize;
+                let y = (cy + dy).clamp(0, 15) as usize;
+                let k = 0.75 + hash(x as i32, y as i32, seed + 2) * 0.5;
+                t[y][x] = px(mul(c, k), 255);
+            }
+        }
+    }
+    t
+}
+
+fn leaves(base: u32, seed: u32, holes: f32) -> Tile {
+    let mut t = noisy(base, 0.25, seed);
+    let c = rgb(base);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let n = hash(x as i32, y as i32, seed + 1);
+            if n < holes {
+                t[y][x] = [0, 0, 0, 0];
+            } else if n > 0.85 {
+                t[y][x] = px(mul(c, 1.3), 255);
+            } else if n < holes + 0.1 {
+                t[y][x] = px(mul(c, 0.65), 255);
+            }
+        }
+    }
+    t
+}
+
+fn log_side(bark: u32, dark: u32, seed: u32) -> Tile {
+    let mut t = [[[0; 4]; TILE]; TILE];
+    let b = rgb(bark);
+    let dk = rgb(dark);
+    for x in 0..TILE {
+        let stripe = hash(x as i32, 0, seed);
+        for y in 0..TILE {
+            let n = hash(x as i32, y as i32 / 3, seed + 1);
+            let k = 0.85 + n * 0.3;
+            let c = if stripe < 0.3 || (n > 0.9) { dk } else { b };
+            t[y][x] = px(mul(c, k), 255);
+        }
+    }
+    t
+}
+
+fn log_top(outer: u32, inner: u32, seed: u32) -> Tile {
+    let mut t = [[[0; 4]; TILE]; TILE];
+    let o = rgb(outer);
+    let i = rgb(inner);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let dx = x as f32 - 7.5;
+            let dy = y as f32 - 7.5;
+            let r = (dx * dx + dy * dy).sqrt();
+            let edge = x == 0 || y == 0 || x == 15 || y == 15;
+            let ring = ((r * 0.9) as i32) % 2 == 0;
+            let n = 0.9 + hash(x as i32, y as i32, seed) * 0.2;
+            let c = if edge { o } else if ring { mul(i, 0.85) } else { i };
+            t[y][x] = px(mul(c, n), 255);
+        }
+    }
+    t
+}
+
+fn side_with_top(base: &Tile, top: u32, depth_seed: u32, var: f32) -> Tile {
+    let mut t = *base;
+    let c = rgb(top);
+    for x in 0..TILE {
+        let d = 3 + (hash(x as i32, 0, depth_seed) * 3.0) as usize;
+        for y in 0..d {
+            let k = 1.0 - var + hash(x as i32, y as i32, depth_seed + 1) * var * 2.0;
+            t[y][x] = px(mul(c, k), 255);
+        }
+    }
+    t
+}
+
+fn bricks(mortar: u32, brick: u32, bw: usize, bh: usize, seed: u32) -> Tile {
+    let mut t = [[[0; 4]; TILE]; TILE];
+    let m = rgb(mortar);
+    let b = rgb(brick);
+    for y in 0..TILE {
+        let row = y / bh;
+        let off = if row % 2 == 0 { 0 } else { bw / 2 };
+        for x in 0..TILE {
+            let is_m = y % bh == bh - 1 || (x + off) % bw == bw - 1;
+            let n = 0.85 + hash(x as i32, y as i32, seed) * 0.3;
+            let bn = 0.9 + hash(((x + off) / bw) as i32, row as i32, seed + 5) * 0.2;
+            t[y][x] = if is_m { px(mul(m, n), 255) } else { px(mul(b, n * bn), 255) };
+        }
+    }
+    t
+}
+
+fn plant(stem: u32, head: Option<u32>, seed: u32) -> Tile {
+    let mut t = [[[0u8; 4]; TILE]; TILE];
+    let s = rgb(stem);
+    // a few blades
+    for b in 0..5 {
+        let mut x = 3.0 + hash(b, 0, seed) * 10.0;
+        let h = 6 + (hash(b, 1, seed) * 9.0) as usize;
+        let lean = (hash(b, 2, seed) - 0.5) * 0.5;
+        for i in 0..h {
+            let y = 15 - i;
+            let xi = (x as i32).clamp(0, 15) as usize;
+            t[y][xi] = px(mul(s, 0.7 + i as f32 / h as f32 * 0.5), 255);
+            x += lean;
+        }
+    }
+    if let Some(hc) = head {
+        let c = rgb(hc);
+        let cx = 7i32;
+        let cy = 5i32;
+        // stem
+        for y in (cy + 1)..16 {
+            t[y as usize][cx as usize] = px(mul(s, 0.9), 255);
+        }
+        for dy in -2..=2i32 {
+            for dx in -2..=2i32 {
+                if dx * dx + dy * dy <= 4 {
+                    let k = if dx == 0 && dy == 0 { 1.4 } else { 0.85 + hash(dx, dy, seed) * 0.3 };
+                    t[(cy + dy) as usize][(cx + dx) as usize] = px(mul(c, k), 255);
+                }
+            }
+        }
+    }
+    t
+}
+
+fn crystal_tile(seed: u32) -> Tile {
+    let mut t = [[[0; 4]; TILE]; TILE];
+    let a = rgb(0x6ef3ff);
+    let b = rgb(0xb070ff);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let f = ((x as f32 + y as f32 * 0.6) / 22.0).fract();
+            let facet = ((x as i32 - y as i32).abs() % 5) as f32 / 5.0;
+            let n = hash(x as i32, y as i32, seed);
+            let mut c = lerp(a, b, (f + facet * 0.5).fract());
+            if n > 0.93 {
+                c = [255.0, 255.0, 255.0];
+            }
+            let edge = x == 0 || y == 0 || x == 15 || y == 15;
+            if edge {
+                c = mul(c, 0.7);
+            }
+            t[y][x] = px(c, 230);
+        }
+    }
+    t
+}
+
+fn tuft(base: u32, light: u32, seed: u32, needles: bool, sparkle: Option<u32>) -> Tile {
+    let mut t = [[[0u8; 4]; TILE]; TILE];
+    let b = rgb(base);
+    let l = rgb(light);
+    // many small leaves scattered inside a rough circle, darker toward the centre
+    let n = if needles { 40 } else { 26 };
+    for i in 0..n {
+        let a = hash(i, 0, seed) * std::f32::consts::TAU;
+        let r = hash(i, 1, seed).sqrt() * 6.6;
+        let cx = 7.5 + a.cos() * r;
+        let cy = 7.5 + a.sin() * r;
+        let shade = 0.65 + hash(i, 2, seed) * 0.5 + (r / 6.6) * 0.15;
+        let col = lerp(b, l, hash(i, 3, seed) * 0.7);
+        if needles {
+            let ang = a + 1.2;
+            for k in -2..=2 {
+                let x = (cx + ang.cos() * k as f32 * 0.8).round() as i32;
+                let y = (cy + ang.sin() * k as f32 * 0.8).round() as i32;
+                if (0..16).contains(&x) && (0..16).contains(&y) {
+                    t[y as usize][x as usize] = px(mul(col, shade), 255);
+                }
+            }
+        } else {
+            let rot = hash(i, 4, seed) > 0.5;
+            for dy in -1..=1i32 {
+                for dx in -2..=2i32 {
+                    let (ex, ey) = if rot { (dy, dx) } else { (dx, dy) };
+                    if dx.abs() == 2 && dy != 0 {
+                        continue;
+                    }
+                    let x = cx as i32 + ex;
+                    let y = cy as i32 + ey;
+                    if (0..16).contains(&x) && (0..16).contains(&y) {
+                        let k = if dy == -1 { 1.15 } else if dy == 1 { 0.8 } else { 1.0 };
+                        t[y as usize][x as usize] = px(mul(col, shade * k), 255);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(sp) = sparkle {
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if t[y][x][3] > 0 && hash(x as i32, y as i32, seed + 9) > 0.9 {
+                    t[y][x] = px(rgb(sp), 255);
+                }
+            }
+        }
+    }
+    t
+}
+
+fn dripstone(up: bool, seed: u32) -> Tile {
+    let mut t = [[[0u8; 4]; TILE]; TILE];
+    let c = rgb(0x8f8176);
+    for y in 0..TILE {
+        let k = if up { 15 - y } else { y } as f32; // 0 at base
+        let w = (6.5 * (1.0 - k / 16.0)).max(0.6);
+        for x in 0..TILE {
+            let d = (x as f32 - 7.5).abs();
+            if d < w {
+                let ring = if (y / 3) % 2 == 0 { 1.0 } else { 0.88 };
+                let sh = 0.75 + (1.0 - d / w) * 0.35;
+                t[y][x] = px(mul(c, sh * ring * (0.92 + hash(x as i32, y as i32, seed) * 0.16)), 255);
+            }
+        }
+    }
+    t
+}
+
+pub fn build() -> (Vec<u8>, Vec<u8>) {
+    let mut tiles: Vec<Tile> = vec![[[[0; 4]; TILE]; TILE]; t::NUM_TILES];
+
+    let dirt = {
+        let mut d = noisy(0x7a5534, 0.18, 11);
+        speckle(&mut d, 0x5e3f25, 0.12, 12, false);
+        speckle(&mut d, 0x9a7650, 0.06, 13, false);
+        d
+    };
+    let stone = {
+        let mut s = noisy(0x7f7f86, 0.12, 21);
+        speckle(&mut s, 0x6a6a72, 0.18, 22, true);
+        speckle(&mut s, 0x9496a0, 0.06, 23, false);
+        s
+    };
+    let grass_top = {
+        let mut g = noisy(0x5fae3a, 0.2, 31);
+        speckle(&mut g, 0x4a9330, 0.15, 32, false);
+        speckle(&mut g, 0x7cc84d, 0.08, 33, false);
+        g
+    };
+    tiles[t::GRASS_TOP as usize] = grass_top;
+    tiles[t::GRASS_SIDE as usize] = side_with_top(&dirt, 0x5fae3a, 34, 0.15);
+    tiles[t::DIRT as usize] = dirt;
+    tiles[t::STONE as usize] = stone;
+    tiles[t::SAND as usize] = {
+        let mut s = noisy(0xe3d39b, 0.08, 41);
+        speckle(&mut s, 0xcbb97f, 0.12, 42, false);
+        s
+    };
+    tiles[t::WATER as usize] = {
+        let mut w = noisy(0x2f6fd0, 0.1, 51);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let wave = ((x as f32 * 0.8 + (y as f32 * 0.5).sin() * 2.0).sin() * 0.5 + 0.5) * 0.15;
+                let c = mul(rgb(0x3a7ae0), 0.9 + wave);
+                w[y][x] = px(c, 200);
+            }
+        }
+        w
+    };
+    tiles[t::OAK_LOG as usize] = log_side(0x6b4a2b, 0x4c331c, 61);
+    tiles[t::LOG_TOP as usize] = log_top(0x5a3d22, 0xb8925a, 62);
+    tiles[t::OAK_LEAVES as usize] = leaves(0x3f8f2a, 71, 0.08);
+    tiles[t::SNOW as usize] = noisy(0xf2f6fb, 0.04, 81);
+    tiles[t::SNOW_SIDE as usize] = side_with_top(&tiles[t::DIRT as usize], 0xf2f6fb, 82, 0.04);
+    tiles[t::PLANKS as usize] = {
+        let mut p = bricks(0x7a5632, 0xb68952, 16, 4, 91);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if hash(x as i32, y as i32, 92) < 0.08 {
+                    p[y][x] = px(rgb(0x9a7244), 255);
+                }
+            }
+        }
+        p
+    };
+    tiles[t::COBBLE as usize] = {
+        let mut c = noisy(0x76767c, 0.15, 101);
+        // rounded stones
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let cell_x = (x as f32 / 5.0 + hash(y as i32 / 5, 0, 102) * 0.7) as i32;
+                let cell_y = (y as f32 / 5.0 + hash(x as i32 / 5, 1, 103) * 0.7) as i32;
+                let k = 0.75 + hash(cell_x, cell_y, 104) * 0.45;
+                let edge = (x as f32 / 5.0 + hash(y as i32 / 5, 0, 102) * 0.7).fract() < 0.18
+                    || (y as f32 / 5.0 + hash(x as i32 / 5, 1, 103) * 0.7).fract() < 0.18;
+                let base = rgb(0x8a8a90);
+                c[y][x] = px(mul(base, if edge { 0.55 } else { k }), 255);
+            }
+        }
+        c
+    };
+    tiles[t::GLASS as usize] = {
+        let mut g = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let edge = x == 0 || y == 0 || x == 15 || y == 15;
+                let shine = (x + y == 5 || x + y == 6 || x + y == 9) && x > 1 && y > 1;
+                g[y][x] = if edge {
+                    [200, 225, 235, 255]
+                } else if shine {
+                    [235, 250, 255, 150]
+                } else {
+                    [190, 220, 235, 40]
+                };
+            }
+        }
+        g
+    };
+    tiles[t::COAL_ORE as usize] = ore(&stone, 0x262628, 111);
+    tiles[t::IRON_ORE as usize] = ore(&stone, 0xd8a77f, 112);
+    tiles[t::GOLD_ORE as usize] = ore(&stone, 0xf5d142, 113);
+    tiles[t::AETHER_ORE as usize] = ore(&stone, 0x5ef0ff, 114);
+    tiles[t::BEDROCK as usize] = {
+        let mut b = noisy(0x3a3a3e, 0.35, 121);
+        speckle(&mut b, 0x18181a, 0.3, 122, true);
+        b
+    };
+    tiles[t::BIRCH_LOG as usize] = {
+        let mut b = noisy(0xe8e4d8, 0.05, 131);
+        for i in 0..7 {
+            let y = (hash(i, 0, 132) * 15.0) as usize;
+            let x0 = (hash(i, 1, 132) * 12.0) as usize;
+            let len = 2 + (hash(i, 2, 132) * 4.0) as usize;
+            for x in x0..(x0 + len).min(16) {
+                b[y][x] = px(rgb(0x2e2a26), 255);
+            }
+        }
+        b
+    };
+    tiles[t::BIRCH_TOP as usize] = log_top(0xdcd8cc, 0xc9b28a, 133);
+    tiles[t::BIRCH_LEAVES as usize] = leaves(0x7fb84a, 141, 0.09);
+    tiles[t::PINE_LEAVES as usize] = leaves(0x2c5e3a, 151, 0.06);
+    tiles[t::PINE_LOG as usize] = log_side(0x4a3220, 0x33221a, 152);
+    tiles[t::CACTUS_SIDE as usize] = {
+        let mut c = noisy(0x4f8a35, 0.1, 161);
+        for y in 0..TILE {
+            for x in [0usize, 4, 8, 12] {
+                c[y][x] = px(rgb(0x3a6a26), 255);
+            }
+            if y % 4 == 1 {
+                c[y][2] = [230, 230, 200, 255];
+                c[y][10] = [230, 230, 200, 255];
+            }
+        }
+        c
+    };
+    tiles[t::CACTUS_TOP as usize] = {
+        let mut c = noisy(0x5c9a40, 0.1, 162);
+        for i in 0..TILE {
+            c[0][i] = px(rgb(0x3a6a26), 255);
+            c[15][i] = px(rgb(0x3a6a26), 255);
+            c[i][0] = px(rgb(0x3a6a26), 255);
+            c[i][15] = px(rgb(0x3a6a26), 255);
+        }
+        c
+    };
+    tiles[t::TALL_GRASS as usize] = plant(0x5fae3a, None, 171);
+    tiles[t::FLOWER_RED as usize] = plant(0x4a9330, Some(0xff4a2e), 172);
+    tiles[t::FLOWER_YELLOW as usize] = plant(0x4a9330, Some(0xffd23a), 173);
+    tiles[t::DEAD_BUSH as usize] = plant(0x8a6a3a, None, 174);
+    tiles[t::GLOW_SHROOM as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for (cx, cy, r, stem) in [(5i32, 8i32, 3i32, 7i32), (11, 10, 2, 5)] {
+            for y in cy..(cy + stem).min(16) {
+                m[y as usize][cx as usize] = [210, 230, 220, 255];
+            }
+            for dy in -r..=0 {
+                for dx in -r..=r {
+                    if dx * dx + dy * dy * 2 <= r * r + 1 {
+                        let x = (cx + dx).clamp(0, 15) as usize;
+                        let y = (cy + dy).clamp(0, 15) as usize;
+                        let dot = hash(x as i32, y as i32, 175) > 0.75;
+                        m[y][x] = if dot { [230, 255, 250, 255] } else { [60, 230, 200, 255] };
+                    }
+                }
+            }
+        }
+        m
+    };
+    tiles[t::CRYSTAL_GRASS_TOP as usize] = {
+        let mut g = noisy(0x7a4fc8, 0.18, 181);
+        speckle(&mut g, 0x5ce6ff, 0.05, 182, false);
+        speckle(&mut g, 0x9d6ee8, 0.12, 183, false);
+        g
+    };
+    tiles[t::CRYSTAL_GRASS_SIDE as usize] = side_with_top(&tiles[t::DIRT as usize], 0x7a4fc8, 184, 0.15);
+    tiles[t::CRYSTAL as usize] = crystal_tile(191);
+    tiles[t::LANTERN as usize] = {
+        let mut l = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let frame = x < 2 || x > 13 || y < 2 || y > 13 || x == 7 || x == 8;
+                let n = hash(x as i32, y as i32, 201);
+                l[y][x] = if frame {
+                    px(mul(rgb(0x3b2e24), 0.9 + n * 0.2), 255)
+                } else {
+                    let dx = x as f32 - 7.5;
+                    let dy = y as f32 - 7.5;
+                    let g = 1.0 - (dx * dx + dy * dy).sqrt() / 10.0;
+                    px(lerp(rgb(0xff9a2e), rgb(0xfff0b0), g.max(0.0)), 255)
+                };
+            }
+        }
+        l
+    };
+    tiles[t::LANTERN_TOP as usize] = {
+        let mut l = tiles[t::LANTERN as usize];
+        for y in 0..TILE {
+            l[y][7] = l[y][6];
+            l[y][8] = l[y][9];
+        }
+        l
+    };
+    tiles[t::BRICKS as usize] = bricks(0xb0a898, 0x9c4a36, 8, 4, 211);
+    tiles[t::SANDSTONE as usize] = {
+        let mut s = noisy(0xd8c48a, 0.06, 221);
+        for x in 0..TILE {
+            s[3][x] = px(rgb(0xc0ab72), 255);
+            s[11][x] = px(rgb(0xc0ab72), 255);
+        }
+        s
+    };
+    tiles[t::SANDSTONE_TOP as usize] = noisy(0xdccb92, 0.06, 222);
+    tiles[t::ICE as usize] = {
+        let mut i = noisy(0x9ccbf5, 0.06, 231);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let a = if (x as i32 - y as i32 * 2).rem_euclid(11) == 0 { 255 } else { 200 };
+                i[y][x][3] = a;
+            }
+        }
+        i
+    };
+    tiles[t::GRAVEL as usize] = {
+        let mut g = noisy(0x837b76, 0.2, 241);
+        speckle(&mut g, 0x5d5753, 0.25, 242, true);
+        speckle(&mut g, 0xa69e98, 0.15, 243, true);
+        g
+    };
+    tiles[t::AETHER_LOG as usize] = {
+        let mut l = log_side(0x3b2a52, 0x251a38, 251);
+        for y in 0..TILE {
+            if hash(0, y as i32, 252) < 0.3 {
+                let x = (hash(1, y as i32, 252) * 15.0) as usize;
+                l[y][x] = px(rgb(0x6ef3ff), 255);
+            }
+        }
+        l
+    };
+    tiles[t::AETHER_LOG_TOP as usize] = log_top(0x2d2040, 0x6a4f9a, 253);
+    tiles[t::AETHER_LEAVES as usize] = {
+        let mut l = leaves(0x3fc9d8, 261, 0.08);
+        speckle(&mut l, 0xd8fbff, 0.05, 262, false);
+        l
+    };
+    tiles[t::MOSSY_STONE as usize] = {
+        let mut s = stone;
+        speckle(&mut s, 0x4f8a3a, 0.3, 271, true);
+        s
+    };
+    tiles[t::PARTICLE_SPARK as usize] = {
+        let mut p = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let dx = x as f32 - 7.5;
+                let dy = y as f32 - 7.5;
+                let a = (1.0 - (dx * dx + dy * dy).sqrt() / 8.0).max(0.0);
+                p[y][x] = [255, 255, 255, (a * a * 255.0) as u8];
+            }
+        }
+        p
+    };
+
+    tiles[t::OAK_TUFT as usize] = tuft(0x3a8a26, 0x7cc84d, 301, false, None);
+    tiles[t::BIRCH_TUFT as usize] = tuft(0x6aa83a, 0xb8e070, 302, false, None);
+    tiles[t::PINE_TUFT as usize] = tuft(0x22502f, 0x3f7a4a, 303, true, None);
+    tiles[t::AETHER_TUFT as usize] = tuft(0x34b8cc, 0x9af6ff, 304, false, Some(0xeaffff));
+    tiles[t::TORCH as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for y in 6..16 {
+            for x in 7..9 {
+                m[y][x] = px(mul(rgb(0x7a5530), 0.85 + hash(x as i32, y as i32, 311) * 0.3), 255);
+            }
+        }
+        for y in 2..7usize {
+            for x in 6..10usize {
+                let dx = x as f32 - 7.5;
+                let dy = y as f32 - 4.5;
+                if dx * dx * 1.6 + dy * dy < 5.5 {
+                    let hot = 1.0 - (dx * dx + dy * dy) / 6.0;
+                    m[y][x] = px(lerp(rgb(0xff6a1a), rgb(0xfff2a0), hot.max(0.0)), 255);
+                }
+            }
+        }
+        m
+    };
+    tiles[t::LAVA as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let n = hash(x as i32 / 2, y as i32 / 2, 321) * 0.6 + hash(x as i32, y as i32, 322) * 0.4;
+                let c = if n > 0.72 { lerp(rgb(0xffb030), rgb(0xfff090), (n - 0.72) * 3.0) } else { lerp(rgb(0xa02008), rgb(0xff5a10), n / 0.72) };
+                m[y][x] = px(c, 255);
+            }
+        }
+        m
+    };
+    tiles[t::STALACTITE as usize] = dripstone(false, 331);
+    tiles[t::STALAGMITE as usize] = dripstone(true, 332);
+    tiles[t::MOSS as usize] = {
+        let mut g = noisy(0x4d7a2e, 0.22, 341);
+        speckle(&mut g, 0x6a9a3a, 0.2, 342, true);
+        speckle(&mut g, 0x355a20, 0.15, 343, false);
+        g
+    };
+    tiles[t::GLOW_VINES as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for v in 0..4 {
+            let mut x = 2.0 + v as f32 * 3.7;
+            let len = 10 + (hash(v, 0, 351) * 6.0) as usize;
+            for y in 0..len.min(16) {
+                x += (hash(v, y as i32, 352) - 0.5) * 0.9;
+                let xi = (x as i32).clamp(0, 15) as usize;
+                m[y][xi] = px(rgb(0x2e7a4a), 255);
+                if hash(v, y as i32, 353) > 0.7 {
+                    let bx = (xi + 1).min(15);
+                    m[y][bx] = px(rgb(0x7affd8), 255);
+                }
+            }
+        }
+        m
+    };
+    tiles[t::CALCITE as usize] = {
+        let mut c = noisy(0xdcdad3, 0.06, 361);
+        speckle(&mut c, 0xc4c1b8, 0.15, 362, true);
+        c
+    };
+    tiles[t::CRYSTAL_SHARD as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for (cx, h, w) in [(7.5f32, 14i32, 2.6f32), (4.0, 9, 1.8), (11.5, 10, 1.9)] {
+            for y in 0..h {
+                let yy = 15 - y;
+                let ww = w * (1.0 - y as f32 / h as f32 * 0.8);
+                for x in 0..16 {
+                    let d = (x as f32 - cx).abs();
+                    if d < ww {
+                        let k = if (x as f32) < cx { 0.8 } else { 1.15 };
+                        let c = lerp(rgb(0x9a6cff), rgb(0x9ff6ff), y as f32 / h as f32);
+                        m[yy as usize][x] = px(mul(c, k), 255);
+                    }
+                }
+            }
+        }
+        m
+    };
+    tiles[t::DEEPSLATE as usize] = {
+        let mut d = noisy(0x4a4a52, 0.12, 371);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if hash(x as i32, y as i32 / 2, 372) > 0.82 {
+                    d[y][x] = px(rgb(0x37373e), 255);
+                }
+            }
+        }
+        d
+    };
+    tiles[t::DEEPSLATE_TOP as usize] = {
+        let mut d = noisy(0x4d4d55, 0.1, 373);
+        speckle(&mut d, 0x3a3a42, 0.2, 374, true);
+        d
+    };
+
+    tiles[t::OBSIDIAN as usize] = {
+        let mut o = noisy(0x1a1226, 0.25, 381);
+        speckle(&mut o, 0x3b2a5a, 0.12, 382, true);
+        speckle(&mut o, 0x6a4fa0, 0.03, 383, false);
+        o
+    };
+
+    tiles[t::SKIN as usize] = {
+        let mut k = noisy(0xd9a37e, 0.05, 391);
+        for x in 0..TILE {
+            k[15][x] = px(rgb(0xc48d6a), 255);
+        }
+        k
+    };
+    tiles[t::SLEEVE as usize] = {
+        // teal adventurer tunic with a trim
+        let mut c = noisy(0x2f6f86, 0.1, 392);
+        for x in 0..TILE {
+            c[0][x] = px(rgb(0xd8b45a), 255);
+            c[1][x] = px(rgb(0xb8943a), 255);
+            if x % 4 == 0 {
+                for y in 2..TILE {
+                    let p = c[y][x];
+                    c[y][x] = [(p[0] as f32 * 0.85) as u8, (p[1] as f32 * 0.85) as u8, (p[2] as f32 * 0.85) as u8, 255];
+                }
+            }
+        }
+        c
+    };
+
+    let mut atlas = vec![0u8; ATLAS * ATLAS * 4];
+    // average colour per tile -> small 16x16 texture used for distant (anti-shimmer) sampling
+    let mut avg = vec![0u8; PER_ROW * PER_ROW * 4];
+    for (i, tile) in tiles.iter().enumerate() {
+        let tx = (i % PER_ROW) * TILE;
+        let ty = (i / PER_ROW) * TILE;
+        let mut sum = [0f32; 4];
+        let mut cnt = 0.0;
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let p = tile[y][x];
+                let o = ((ty + y) * ATLAS + tx + x) * 4;
+                atlas[o..o + 4].copy_from_slice(&p);
+                if p[3] > 0 {
+                    for k in 0..3 {
+                        sum[k] += p[k] as f32;
+                    }
+                    sum[3] += p[3] as f32;
+                    cnt += 1.0;
+                }
+            }
+        }
+        let o = i * 4;
+        if cnt > 0.0 {
+            for k in 0..4 {
+                avg[o + k] = (sum[k] / cnt) as u8;
+            }
+            // keep cut-out tiles' alpha behaviour similar
+            avg[o + 3] = (sum[3] / 256.0).max(if cnt > 128.0 { 255.0 } else { 0.0 }) as u8;
+        }
+    }
+    (atlas, avg)
+}
+
+pub fn tile_uv(tile: u8) -> (f32, f32) {
+    let s = 1.0 / PER_ROW as f32;
+    ((tile as usize % PER_ROW) as f32 * s, (tile as usize / PER_ROW) as f32 * s)
+}
+
+/// average colour of a tile for particles etc.
+pub fn tile_color(avg: &[u8], tile: u8) -> [f32; 3] {
+    let o = tile as usize * 4;
+    [avg[o] as f32 / 255.0, avg[o + 1] as f32 / 255.0, avg[o + 2] as f32 / 255.0]
+}

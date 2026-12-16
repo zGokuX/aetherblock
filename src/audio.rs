@@ -1,0 +1,1036 @@
+// Procedural sound effects, ambience and music (all synthesized at startup).
+use crate::blocks::Mat;
+use std::collections::HashMap;
+use std::f32::consts::TAU;
+use std::sync::mpsc::{channel, Receiver};
+
+const SR: f32 = 44100.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Sfx {
+    Step(Mat),
+    Break(Mat),
+    Place(Mat),
+    Land,
+    Splash,
+    Swim,
+    Click,
+    Drip,
+    Whoosh,
+    Hiss,
+    Pop,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Amb {
+    Wind,
+    Birds,
+    Crickets,
+    Cave,
+    Ocean,
+    Glade,
+    Lava,
+    Underwater,
+}
+
+pub const AMBS: [Amb; 8] = [Amb::Wind, Amb::Birds, Amb::Crickets, Amb::Cave, Amb::Ocean, Amb::Glade, Amb::Lava, Amb::Underwater];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Key {
+    Sfx(Sfx, u8),
+    Amb(Amb),
+    Music(u8),
+}
+
+// ------------------------------------------------------------------ synthesis helpers
+struct Rng(u32);
+impl Rng {
+    fn f(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 & 0xffffff) as f32 / 16777216.0
+    }
+    fn u(&mut self) -> u32 {
+        self.f();
+        self.0
+    }
+    fn n(&mut self) -> f32 {
+        self.f() * 2.0 - 1.0
+    }
+}
+
+fn lp_coef(fc: f32) -> f32 {
+    1.0 - (-TAU * fc / SR).exp()
+}
+
+struct Lp {
+    y: f32,
+}
+impl Lp {
+    fn run(&mut self, x: f32, fc: f32) -> f32 {
+        self.y += lp_coef(fc) * (x - self.y);
+        self.y
+    }
+}
+
+fn buf(secs: f32) -> Vec<f32> {
+    vec![0.0; (secs * SR) as usize]
+}
+
+fn env(t: f32, a: f32, d: f32) -> f32 {
+    if t < a { t / a } else { (-(t - a) / d).exp() }
+}
+
+/// noise grain with filtering, added into `out` at time `at`
+#[allow(clippy::too_many_arguments)]
+fn grain(out: &mut [f32], seed: u32, at: f32, dur: f32, lp: f32, hp: f32, amp: f32, decay: f32) {
+    let mut rng = Rng(seed | 1);
+    let s = (at * SR) as usize;
+    let n = (dur * SR) as usize;
+    let mut l1 = Lp { y: 0.0 };
+    let mut l2 = Lp { y: 0.0 };
+    for i in 0..n {
+        if s + i >= out.len() {
+            break;
+        }
+        let t = i as f32 / SR;
+        let x = rng.n();
+        let a = l1.run(x, lp);
+        let h = a - l2.run(a, hp);
+        out[s + i] += h * amp * env(t, 0.002, decay);
+    }
+}
+
+fn tone(out: &mut [f32], at: f32, dur: f32, f0: f32, f1: f32, amp: f32, decay: f32) {
+    let s = (at * SR) as usize;
+    let n = (dur * SR) as usize;
+    let mut ph = 0.0f32;
+    for i in 0..n {
+        if s + i >= out.len() {
+            break;
+        }
+        let t = i as f32 / SR;
+        let f = f0 + (f1 - f0) * (t / dur);
+        ph += TAU * f / SR;
+        out[s + i] += ph.sin() * amp * env(t, 0.003, decay);
+    }
+}
+
+fn normalize(v: &mut [f32], peak: f32) {
+    let m = v.iter().fold(0.0f32, |a, &b| a.max(b.abs())).max(1e-6);
+    for x in v.iter_mut() {
+        *x *= peak / m;
+    }
+}
+
+/// make a loop seamless by crossfading the tail into the head
+fn make_loop(mut v: Vec<f32>, fade: f32) -> Vec<f32> {
+    let x = (fade * SR) as usize;
+    let l = v.len() - x;
+    for i in 0..x {
+        let k = i as f32 / x as f32;
+        v[i] = v[i] * k + v[l + i] * (1.0 - k);
+    }
+    v.truncate(l);
+    v
+}
+
+fn wav(samples: &[f32]) -> Vec<u8> {
+    let n = samples.len();
+    let mut out = Vec::with_capacity(44 + n * 2);
+    let data_len = (n * 2) as u32;
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&(SR as u32).to_le_bytes());
+    out.extend_from_slice(&((SR as u32) * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for &s in samples {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+// ------------------------------------------------------------------ realistic material sounds
+// Physically-inspired: noise grains (crumbling material) + resonant body modes + short room tail.
+
+struct Biquad {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+    z1: f32,
+    z2: f32,
+}
+
+impl Biquad {
+    fn new(kind: u8, f: f32, q: f32) -> Biquad {
+        let w = TAU * f.min(SR * 0.45) / SR;
+        let (s, c) = (w.sin(), w.cos());
+        let al = s / (2.0 * q);
+        let (b0, b1, b2, a0, a1, a2) = match kind {
+            0 => ((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al), // lowpass
+            1 => ((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al), // highpass
+            _ => (al, 0.0, -al, 1.0 + al, -2.0 * c, 1.0 - al), // bandpass (0 dB peak)
+        };
+        Biquad { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, z1: 0.0, z2: 0.0 }
+    }
+    fn run(&mut self, x: f32) -> f32 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+fn filt(v: &mut [f32], kind: u8, f: f32, q: f32) {
+    let mut b = Biquad::new(kind, f, q);
+    for x in v.iter_mut() {
+        *x = b.run(*x);
+    }
+}
+
+/// one tiny crackle: a few ms of noise with an exponential tail
+fn micro(o: &mut [f32], r: &mut Rng, at: f32, len: f32, amp: f32) {
+    let s = (at * SR) as usize;
+    let n = (len * SR) as usize;
+    for i in 0..n {
+        if s + i >= o.len() {
+            break;
+        }
+        let t = i as f32 / n as f32;
+        o[s + i] += r.n() * amp * (-t * 5.0).exp();
+    }
+}
+
+/// short early-reflection room so sounds sit in a space instead of a void
+fn room(v: &mut Vec<f32>, wet: f32) {
+    let taps = [(0.011, 0.5), (0.017, 0.38), (0.029, 0.27), (0.041, 0.2), (0.057, 0.13), (0.073, 0.08)];
+    let extra = (0.12 * SR) as usize;
+    let dry = v.clone();
+    v.resize(dry.len() + extra, 0.0);
+    for (d, g) in taps {
+        let off = (d * SR) as usize;
+        for i in 0..dry.len() {
+            v[i + off] += dry[i] * g * wet;
+        }
+    }
+    let mut lp = Biquad::new(0, 6000.0, 0.7);
+    for x in v.iter_mut() {
+        *x = lp.run(*x);
+    }
+}
+
+struct MatSnd {
+    grains: usize,
+    spread: f32,     // seconds over which grains happen
+    grain_len: f32,  // seconds
+    lp: f32,
+    hp: f32,
+    modes: &'static [(f32, f32, f32)], // freq, Q, gain
+    thud: f32,
+    rustle: f32,
+}
+
+fn mat_snd(m: Mat) -> MatSnd {
+    match m {
+        Mat::Grass => MatSnd { grains: 16, spread: 0.09, grain_len: 0.006, lp: 3800.0, hp: 350.0, modes: &[], thud: 0.35, rustle: 0.5 },
+        Mat::Dirt => MatSnd { grains: 14, spread: 0.08, grain_len: 0.008, lp: 2000.0, hp: 140.0, modes: &[], thud: 0.6, rustle: 0.1 },
+        Mat::Stone => MatSnd { grains: 11, spread: 0.06, grain_len: 0.003, lp: 8000.0, hp: 1200.0, modes: &[(1150.0, 9.0, 0.5), (2300.0, 12.0, 0.35), (3400.0, 14.0, 0.2)], thud: 0.45, rustle: 0.0 },
+        Mat::Wood => MatSnd { grains: 3, spread: 0.012, grain_len: 0.004, lp: 5000.0, hp: 250.0, modes: &[(185.0, 14.0, 1.0), (430.0, 16.0, 0.7), (870.0, 12.0, 0.4), (1520.0, 10.0, 0.2)], thud: 0.35, rustle: 0.0 },
+        Mat::Sand => MatSnd { grains: 28, spread: 0.14, grain_len: 0.004, lp: 6500.0, hp: 1600.0, modes: &[], thud: 0.15, rustle: 0.2 },
+        Mat::Snow => MatSnd { grains: 20, spread: 0.13, grain_len: 0.007, lp: 3200.0, hp: 900.0, modes: &[(1700.0, 3.0, 0.4)], thud: 0.25, rustle: 0.0 },
+        Mat::Leaves => MatSnd { grains: 10, spread: 0.12, grain_len: 0.01, lp: 7000.0, hp: 1800.0, modes: &[], thud: 0.05, rustle: 1.0 },
+        Mat::Glass | Mat::Crystal => MatSnd { grains: 4, spread: 0.01, grain_len: 0.002, lp: 12000.0, hp: 2500.0, modes: &[(3100.0, 40.0, 0.5), (4700.0, 50.0, 0.4), (6300.0, 45.0, 0.3)], thud: 0.1, rustle: 0.0 },
+        Mat::Liquid => MatSnd { grains: 8, spread: 0.1, grain_len: 0.01, lp: 1500.0, hp: 150.0, modes: &[], thud: 0.2, rustle: 0.0 },
+    }
+}
+
+/// generic material impact: grains (crumble) + body resonances + low thud + rustle
+fn impact(m: Mat, seed: u32, intensity: f32, dur: f32, grain_mul: f32, spread_mul: f32, thud_mul: f32) -> Vec<f32> {
+    let p = mat_snd(m);
+    let mut r = Rng(seed.wrapping_mul(2654435761) | 1);
+    let pitch = 0.88 + r.f() * 0.24; // natural variation
+    let mut grains = buf(dur);
+    let n = ((p.grains as f32) * grain_mul).max(1.0) as usize;
+    for k in 0..n {
+        // grains cluster at the start and thin out (like real crumbling)
+        let u = r.f();
+        let at = u * u * p.spread * spread_mul;
+        let amp = (1.0 - k as f32 / n as f32 * 0.5) * (0.4 + r.f() * 0.6);
+        let gl = p.grain_len * (0.6 + r.f() * 0.8);
+        micro(&mut grains, &mut r, at, gl, amp);
+    }
+    filt(&mut grains, 0, p.lp * pitch, 0.7);
+    filt(&mut grains, 1, p.hp * pitch, 0.7);
+    let mut out = grains.clone();
+    // resonant body
+    for &(f, q, g) in p.modes {
+        let mut v = grains.clone();
+        filt(&mut v, 2, f * pitch * (0.97 + r.f() * 0.06), q);
+        for i in 0..out.len() {
+            out[i] += v[i] * g * 3.0;
+        }
+    }
+    // low thud: lowpassed noise burst
+    if p.thud > 0.0 {
+        let mut th = buf(dur);
+        let len = (0.05 * SR) as usize;
+        for i in 0..len.min(th.len()) {
+            let t = i as f32 / len as f32;
+            th[i] = r.n() * (-t * 4.0).exp();
+        }
+        filt(&mut th, 0, 180.0 * pitch, 1.2);
+        filt(&mut th, 0, 260.0 * pitch, 0.7);
+        for i in 0..out.len() {
+            out[i] += th[i] * p.thud * thud_mul * 6.0;
+        }
+    }
+    // rustle: band-limited noise with fluttering amplitude
+    if p.rustle > 0.0 {
+        let mut ru = buf(dur);
+        let total = (p.spread * spread_mul * 1.6 + 0.05).min(dur);
+        let len = (total * SR) as usize;
+        let mut flutter = 0.0f32;
+        for i in 0..len.min(ru.len()) {
+            let t = i as f32 / len as f32;
+            if i % 220 == 0 {
+                flutter = r.f().powf(2.0);
+            }
+            ru[i] = r.n() * flutter * (1.0 - t).powf(1.5);
+        }
+        filt(&mut ru, 1, 2500.0, 0.7);
+        filt(&mut ru, 0, 9000.0, 0.7);
+        for i in 0..out.len() {
+            out[i] += ru[i] * p.rustle * 0.6;
+        }
+    }
+    // soft clip for a little density
+    for x in out.iter_mut() {
+        *x = (*x * 1.5).tanh();
+    }
+    room(&mut out, 0.35);
+    normalize(&mut out, intensity);
+    out
+}
+
+fn shatter(seed: u32, crystal: bool) -> Vec<f32> {
+    let mut r = Rng(seed * 7 + 3);
+    let dur = if crystal { 1.1 } else { 0.7 };
+    let mut o = buf(dur);
+    // initial crack
+    let mut crack = buf(0.03);
+    micro(&mut crack, &mut r, 0.0, 0.012, 1.0);
+    filt(&mut crack, 1, 1500.0, 0.7);
+    for i in 0..crack.len() {
+        o[i] += crack[i] * 1.2;
+    }
+    // falling shards: each a short click exciting a high resonance
+    let shards = if crystal { 26 } else { 40 };
+    for _ in 0..shards {
+        let at = 0.01 + r.f().powf(1.8) * (dur * 0.55);
+        let mut ex = buf(0.25);
+        micro(&mut ex, &mut r, 0.0, 0.002, 1.0);
+        let f = if crystal { [1760.0, 2093.0, 2349.0, 2637.0, 3136.0, 3520.0][(r.f() * 6.0) as usize % 6] } else { 2500.0 + r.f() * 6000.0 };
+        let q = if crystal { 120.0 } else { 35.0 + r.f() * 40.0 };
+        filt(&mut ex, 2, f, q);
+        let s = (at * SR) as usize;
+        let g = (0.3 + r.f() * 0.7) * if crystal { 5.0 } else { 3.0 };
+        for i in 0..ex.len() {
+            if s + i < o.len() {
+                o[s + i] += ex[i] * g;
+            }
+        }
+    }
+    room(&mut o, 0.4);
+    normalize(&mut o, 0.8);
+    o
+}
+
+fn step(m: Mat, seed: u32, loud: f32) -> Vec<f32> {
+    match m {
+        Mat::Liquid => {
+            let mut o = splash(seed + 40, false);
+            for x in o.iter_mut() {
+                *x *= 0.5;
+            }
+            o
+        }
+        _ => impact(m, seed + 1000, 0.42 * loud, 0.3, 0.45, 0.7, 0.6),
+    }
+}
+
+fn break_snd(m: Mat, seed: u32) -> Vec<f32> {
+    match m {
+        Mat::Glass => shatter(seed, false),
+        Mat::Crystal => shatter(seed, true),
+        _ => {
+            // main crunch + falling debris tail
+            let mut o = impact(m, seed + 2000, 0.85, 0.6, 1.6, 1.8, 1.2);
+            let tail = impact(m, seed + 2500, 0.25, 0.6, 0.6, 2.5, 0.3);
+            let off = (0.09 * SR) as usize;
+            for i in 0..tail.len() {
+                if i + off < o.len() {
+                    o[i + off] += tail[i];
+                }
+            }
+            normalize(&mut o, 0.85);
+            o
+        }
+    }
+}
+
+fn place_snd(m: Mat, seed: u32) -> Vec<f32> {
+    match m {
+        Mat::Glass | Mat::Crystal => impact(m, seed + 3000, 0.6, 0.4, 1.0, 1.0, 1.0),
+        _ => impact(m, seed + 3000, 0.75, 0.35, 0.7, 0.5, 1.6),
+    }
+}
+
+fn splash(seed: u32, big: bool) -> Vec<f32> {
+    let mut r = Rng(seed + 991);
+    let dur = if big { 1.1 } else { 0.55 };
+    let mut o = buf(dur);
+    // broadband splash body with a falling cutoff
+    let mut l = Lp { y: 0.0 };
+    for i in 0..o.len() {
+        let t = i as f32 / SR;
+        let fc = 4500.0 * (-t * 6.0).exp() + 400.0;
+        o[i] += l.run(r.n(), fc) * env(t, 0.008, dur * 0.25);
+    }
+    // droplets falling back
+    for _ in 0..if big { 30 } else { 10 } {
+        let at = 0.05 + r.f() * dur * 0.7;
+        let s = (at * SR) as usize;
+        let mut ex = buf(0.06);
+        micro(&mut ex, &mut r, 0.0, 0.003, 1.0);
+        filt(&mut ex, 2, 1200.0 + r.f() * 2500.0, 6.0);
+        for i in 0..ex.len() {
+            if s + i < o.len() {
+                o[s + i] += ex[i] * 0.8;
+            }
+        }
+    }
+    // bubbles: real bubbles ring with a rising pitch
+    for _ in 0..if big { 12 } else { 5 } {
+        let at = r.f() * dur * 0.8;
+        let f = 500.0 + r.f() * 900.0;
+        let s = (at * SR) as usize;
+        let n = (0.04 * SR) as usize;
+        let mut ph = 0.0f32;
+        for i in 0..n {
+            if s + i >= o.len() {
+                break;
+            }
+            let t = i as f32 / SR;
+            ph += TAU * f * (1.0 + t * 12.0) / SR;
+            o[s + i] += ph.sin() * (-t * 90.0).exp() * 0.12;
+        }
+    }
+    room(&mut o, 0.3);
+    normalize(&mut o, if big { 0.8 } else { 0.4 });
+    o
+}
+
+fn pop() -> Vec<f32> {
+    // soft "plop" for picking items up: short rising blip + tiny click
+    let mut o = buf(0.12);
+    let n = o.len();
+    let mut ph = 0.0f32;
+    for i in 0..n {
+        let t = i as f32 / SR;
+        ph += TAU * (500.0 + t * 6000.0) / SR;
+        o[i] = ph.sin() * (-t * 45.0).exp();
+    }
+    filt(&mut o, 0, 4000.0, 0.7);
+    normalize(&mut o, 0.35);
+    o
+}
+
+fn click() -> Vec<f32> {
+    let mut r = Rng(9);
+    let mut o = buf(0.05);
+    micro(&mut o, &mut r, 0.0, 0.004, 1.0);
+    filt(&mut o, 2, 2200.0, 4.0);
+    normalize(&mut o, 0.35);
+    o
+}
+
+fn drip(seed: u32) -> Vec<f32> {
+    let mut r = Rng(seed + 17);
+    let mut o = buf(1.4);
+    let f = 900.0 + r.f() * 900.0;
+    // a drop is a short rising "plip"
+    for (k, a) in [(0.0, 1.0), (0.23, 0.32), (0.47, 0.12), (0.71, 0.05)] {
+        let s = (k * SR) as usize;
+        let n = (0.05 * SR) as usize;
+        let mut ph = 0.0f32;
+        for i in 0..n {
+            if s + i >= o.len() {
+                break;
+            }
+            let t = i as f32 / SR;
+            ph += TAU * f * (1.0 + t * 18.0) / SR;
+            o[s + i] += ph.sin() * (-t * 70.0).exp() * a;
+        }
+    }
+    filt(&mut o, 0, 5000.0, 0.7);
+    normalize(&mut o, 0.45);
+    o
+}
+
+fn whoosh() -> Vec<f32> {
+    let mut r = Rng(4242);
+    let mut o = buf(0.45);
+    let n = o.len();
+    for i in 0..n {
+        let t = i as f32 / n as f32;
+        o[i] = r.n() * (t * std::f32::consts::PI).sin().powf(2.0);
+    }
+    let mut b = Biquad::new(2, 600.0, 1.2);
+    let mut b2 = Biquad::new(2, 1400.0, 1.2);
+    for i in 0..n {
+        let x = o[i];
+        o[i] = b.run(x) + b2.run(x) * 0.5;
+    }
+    normalize(&mut o, 0.3);
+    o
+}
+
+fn hiss() -> Vec<f32> {
+    let mut r = Rng(555);
+    let mut o = buf(1.1);
+    for i in 0..o.len() {
+        let t = i as f32 / SR;
+        o[i] = r.n() * env(t, 0.01, 0.35);
+    }
+    filt(&mut o, 1, 2500.0, 0.7);
+    filt(&mut o, 0, 10000.0, 0.7);
+    // crackles of the cooling lava
+    for _ in 0..14 {
+        let at = r.f() * 0.7;
+        micro(&mut o, &mut r, at, 0.004, 0.8);
+    }
+    normalize(&mut o, 0.55);
+    o
+}
+
+fn land() -> Vec<f32> {
+    let mut o = impact(Mat::Dirt, 77, 0.7, 0.4, 0.8, 0.6, 2.0);
+    filt(&mut o, 0, 1500.0, 0.7);
+    normalize(&mut o, 0.6);
+    o
+}
+
+// ----------- ambience loops
+fn brown(r: &mut Rng, n: usize) -> Vec<f32> {
+    let mut v = Vec::with_capacity(n);
+    let mut y = 0.0f32;
+    for _ in 0..n {
+        y = (y + r.n() * 0.02) * 0.998;
+        v.push(y);
+    }
+    v
+}
+
+fn amb_wind() -> Vec<f32> {
+    let mut r = Rng(1);
+    let n = (14.0 * SR) as usize;
+    let b = brown(&mut r, n);
+    let mut o = vec![0.0; n];
+    let mut l = Lp { y: 0.0 };
+    for i in 0..n {
+        let t = i as f32 / SR;
+        let gust = 0.55 + 0.3 * (t * 0.45).sin() + 0.15 * (t * 1.3 + 1.0).sin();
+        let fc = 300.0 + 700.0 * gust;
+        o[i] = l.run(b[i] * 8.0, fc) * gust;
+    }
+    normalize(&mut o, 0.5);
+    make_loop(o, 1.5)
+}
+
+fn amb_birds() -> Vec<f32> {
+    let mut r = Rng(2);
+    let mut o = buf(18.0);
+    let mut t = 0.5;
+    while t < 16.5 {
+        let base = 2200.0 + r.f() * 2200.0;
+        let notes = 2 + (r.f() * 5.0) as i32;
+        let kind = r.f();
+        for k in 0..notes {
+            let at = t + k as f32 * (0.09 + r.f() * 0.05);
+            let f0 = base * (0.85 + r.f() * 0.3);
+            let f1 = if kind < 0.5 { f0 * 1.4 } else { f0 * 0.7 };
+            let s = (at * SR) as usize;
+            let dur = 0.06 + r.f() * 0.06;
+            let mut ph = 0.0f32;
+            for i in 0..(dur * SR) as usize {
+                if s + i >= o.len() {
+                    break;
+                }
+                let tt = i as f32 / SR;
+                let f = f0 + (f1 - f0) * tt / dur + (tt * 70.0 * TAU).sin() * 120.0;
+                ph += TAU * f / SR;
+                let e = (tt / dur * std::f32::consts::PI).sin();
+                o[s + i] += ph.sin() * e * 0.4;
+            }
+        }
+        t += 0.8 + r.f() * 2.6;
+    }
+    normalize(&mut o, 0.35);
+    make_loop(o, 0.8)
+}
+
+fn amb_crickets() -> Vec<f32> {
+    let mut r = Rng(3);
+    let mut o = buf(10.0);
+    for (f, rate, amp) in [(4600.0, 2.6, 0.5), (5200.0, 1.9, 0.3), (3900.0, 3.3, 0.2)] {
+        let mut t = r.f();
+        while t < 9.5 {
+            for p in 0..3 {
+                let at = t + p as f32 * 0.035;
+                tone(&mut o, at, 0.025, f, f, amp, 0.008);
+            }
+            t += 1.0 / rate * (0.85 + r.f() * 0.3);
+        }
+    }
+    normalize(&mut o, 0.28);
+    make_loop(o, 0.5)
+}
+
+fn amb_cave() -> Vec<f32> {
+    let mut r = Rng(4);
+    let n = (16.0 * SR) as usize;
+    let b = brown(&mut r, n);
+    let mut o = vec![0.0; n];
+    let mut l = Lp { y: 0.0 };
+    for i in 0..n {
+        let t = i as f32 / SR;
+        o[i] = l.run(b[i] * 6.0, 160.0) * (0.8 + 0.2 * (t * 0.3).sin()) + (TAU * 55.0 * t).sin() * 0.03 * (0.5 + 0.5 * (t * 0.21).sin());
+    }
+    for _ in 0..5 {
+        let at = 1.0 + r.f() * 13.0;
+        let f = 1100.0 + r.f() * 900.0;
+        for (k, a) in [(0.0, 0.25), (0.25, 0.1), (0.5, 0.04)] {
+            tone(&mut o, at + k, 0.1, f, f * 1.5, a, 0.03);
+        }
+    }
+    normalize(&mut o, 0.45);
+    make_loop(o, 1.5)
+}
+
+fn amb_ocean() -> Vec<f32> {
+    let mut r = Rng(5);
+    let n = (16.0 * SR) as usize;
+    let mut o = vec![0.0; n];
+    let mut l = Lp { y: 0.0 };
+    for i in 0..n {
+        let t = i as f32 / SR;
+        let swell = ((t * TAU / 5.3).sin() * 0.5 + 0.5).powf(2.0) * 0.8 + ((t * TAU / 3.1 + 1.0).sin() * 0.5 + 0.5) * 0.2;
+        o[i] = l.run(r.n(), 400.0 + 1600.0 * swell) * (0.15 + swell);
+    }
+    normalize(&mut o, 0.45);
+    make_loop(o, 1.5)
+}
+
+fn amb_glade() -> Vec<f32> {
+    let mut r = Rng(6);
+    let mut o = buf(17.0);
+    let chord = [220.0, 261.63, 329.63, 392.0, 493.88];
+    let n = o.len();
+    for (k, &f) in chord.iter().enumerate() {
+        for i in 0..n {
+            let t = i as f32 / SR;
+            let trem = 0.6 + 0.4 * (t * TAU / (5.0 + k as f32 * 1.3) + k as f32).sin();
+            o[i] += ((TAU * f * t).sin() + 0.3 * (TAU * f * 2.003 * t).sin()) * trem * 0.12;
+        }
+    }
+    for _ in 0..22 {
+        let at = r.f() * 16.0;
+        let f = [1760.0, 2093.0, 2637.0, 3136.0, 3520.0][(r.f() * 5.0) as usize % 5];
+        tone(&mut o, at, 1.2, f, f, 0.12, 0.4);
+    }
+    normalize(&mut o, 0.3);
+    make_loop(o, 2.0)
+}
+
+fn amb_lava() -> Vec<f32> {
+    let mut r = Rng(7);
+    let n = (10.0 * SR) as usize;
+    let b = brown(&mut r, n);
+    let mut o = vec![0.0; n];
+    let mut l = Lp { y: 0.0 };
+    for i in 0..n {
+        o[i] = l.run(b[i] * 8.0, 120.0);
+    }
+    for _ in 0..18 {
+        let at = r.f() * 9.5;
+        let f = 120.0 + r.f() * 200.0;
+        tone(&mut o, at, 0.12, f, f * 2.5, 0.35, 0.03);
+    }
+    normalize(&mut o, 0.5);
+    make_loop(o, 1.0)
+}
+
+fn amb_underwater() -> Vec<f32> {
+    let mut r = Rng(8);
+    let n = (9.0 * SR) as usize;
+    let b = brown(&mut r, n);
+    let mut o = vec![0.0; n];
+    let mut l = Lp { y: 0.0 };
+    for i in 0..n {
+        let t = i as f32 / SR;
+        o[i] = l.run(b[i] * 8.0, 260.0) * (0.8 + 0.2 * (t * 0.7).sin());
+    }
+    for _ in 0..10 {
+        let at = r.f() * 8.5;
+        let f = 500.0 + r.f() * 500.0;
+        tone(&mut o, at, 0.05, f, f * 1.7, 0.08, 0.015);
+    }
+    normalize(&mut o, 0.5);
+    make_loop(o, 1.0)
+}
+
+// ----------- music: soft generative piano with reverb
+fn piano(o: &mut [f32], at: f32, f: f32, amp: f32, dur: f32) {
+    let s = (at * SR) as usize;
+    let n = (dur * SR) as usize;
+    let harm = [1.0, 0.45, 0.22, 0.12, 0.06, 0.03];
+    for i in 0..n {
+        if s + i >= o.len() {
+            break;
+        }
+        let t = i as f32 / SR;
+        let mut v = 0.0;
+        for (h, a) in harm.iter().enumerate() {
+            let hf = f * (h as f32 + 1.0) * (1.0 + 0.0004 * (h * h) as f32);
+            v += (TAU * hf * t).sin() * a * (-t * (1.2 + h as f32 * 0.9)).exp();
+        }
+        let attack = (t / 0.004).min(1.0);
+        o[s + i] += v * amp * attack;
+    }
+}
+
+fn reverb(v: &mut Vec<f32>) {
+    let dry = v.clone();
+    let delays = [1557usize, 1617, 1491, 1422, 1277, 1356];
+    let mut wet = vec![0.0f32; v.len()];
+    for &d in &delays {
+        let d = d * 2;
+        let mut line = vec![0.0f32; d];
+        let mut p = 0;
+        let mut lpz = 0.0f32;
+        for i in 0..v.len() {
+            let out = line[p];
+            lpz = lpz + 0.35 * (out - lpz);
+            line[p] = dry[i] + lpz * 0.82;
+            p = (p + 1) % d;
+            wet[i] += out;
+        }
+    }
+    for i in 0..v.len() {
+        v[i] = dry[i] * 0.7 + wet[i] * 0.09;
+    }
+}
+
+fn music(seed: u32) -> Vec<f32> {
+    let mut r = Rng(seed * 31 + 5);
+    let len = 56.0;
+    let mut o = buf(len + 4.0);
+    let midi = |m: f32| 440.0 * 2f32.powf((m - 69.0) / 12.0);
+    // progressions (root midi, chord intervals)
+    let progs: [[(f32, [f32; 4]); 4]; 2] = [
+        [(48.0, [0.0, 7.0, 11.0, 16.0]), (45.0, [0.0, 7.0, 10.0, 15.0]), (41.0, [0.0, 7.0, 11.0, 16.0]), (43.0, [0.0, 7.0, 9.0, 14.0])],
+        [(50.0, [0.0, 7.0, 10.0, 17.0]), (46.0, [0.0, 7.0, 11.0, 14.0]), (43.0, [0.0, 7.0, 10.0, 15.0]), (45.0, [0.0, 7.0, 10.0, 17.0])],
+    ];
+    let prog = progs[(seed % 2) as usize];
+    let scale = if seed % 2 == 0 { [0.0, 2.0, 4.0, 7.0, 9.0, 12.0, 14.0, 16.0] } else { [0.0, 2.0, 3.0, 7.0, 9.0, 12.0, 14.0, 15.0] };
+    let key = if seed % 2 == 0 { 60.0 } else { 62.0 };
+    let bar = 3.5;
+    let mut mel = 3i32;
+    let mut t = 0.0;
+    let mut b = 0;
+    while t < len {
+        let (root, ch) = prog[b % 4];
+        // left hand: arpeggiated chord
+        for (k, iv) in ch.iter().enumerate() {
+            piano(&mut o, t + k as f32 * 0.18, midi(root + iv), 0.16, 4.0);
+        }
+        // right hand: sparse melody
+        let notes = 2 + (r.f() * 3.0) as i32;
+        for k in 0..notes {
+            if r.f() < 0.25 {
+                continue;
+            }
+            mel = (mel + (r.f() * 5.0) as i32 - 2).clamp(0, 7);
+            let at = t + 0.9 + k as f32 * (bar - 1.0) / notes as f32 + r.f() * 0.1;
+            piano(&mut o, at, midi(key + scale[mel as usize]), 0.13, 3.0);
+        }
+        t += bar;
+        b += 1;
+    }
+    reverb(&mut o);
+    // fade in/out
+    let n = o.len();
+    for i in 0..n {
+        let tt = i as f32 / SR;
+        let fi = (tt / 2.0).min(1.0);
+        let fo = ((n as f32 / SR - tt) / 4.0).min(1.0);
+        o[i] *= fi * fo;
+    }
+    normalize(&mut o, 0.6);
+    o
+}
+
+fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
+    let mats = [Mat::Grass, Mat::Dirt, Mat::Stone, Mat::Wood, Mat::Sand, Mat::Snow, Mat::Glass, Mat::Leaves, Mat::Crystal, Mat::Liquid];
+    let send = |k: Key, v: Vec<f32>| {
+        let _ = tx.send((k, wav(&v)));
+    };
+    send(Key::Sfx(Sfx::Click, 0), click());
+    for &m in &mats {
+        for v in 0..4u8 {
+            send(Key::Sfx(Sfx::Step(m), v), step(m, v as u32 + m as u32 * 10, 1.0));
+        }
+        for v in 0..4u8 {
+            send(Key::Sfx(Sfx::Break(m), v), break_snd(m, v as u32 + m as u32 * 10));
+            send(Key::Sfx(Sfx::Place(m), v), place_snd(m, v as u32 + m as u32 * 10));
+        }
+    }
+    send(Key::Sfx(Sfx::Land, 0), land());
+    send(Key::Sfx(Sfx::Splash, 0), splash(1, true));
+    for v in 0..3u8 {
+        send(Key::Sfx(Sfx::Swim, v), splash(v as u32 + 10, false));
+        send(Key::Sfx(Sfx::Drip, v), drip(v as u32));
+    }
+    send(Key::Sfx(Sfx::Whoosh, 0), whoosh());
+    send(Key::Sfx(Sfx::Hiss, 0), hiss());
+    send(Key::Sfx(Sfx::Pop, 0), pop());
+    send(Key::Amb(Amb::Wind), amb_wind());
+    send(Key::Amb(Amb::Cave), amb_cave());
+    send(Key::Amb(Amb::Birds), amb_birds());
+    send(Key::Amb(Amb::Crickets), amb_crickets());
+    send(Key::Amb(Amb::Ocean), amb_ocean());
+    send(Key::Amb(Amb::Glade), amb_glade());
+    send(Key::Amb(Amb::Lava), amb_lava());
+    send(Key::Amb(Amb::Underwater), amb_underwater());
+    send(Key::Music(0), music(0));
+    send(Key::Music(1), music(1));
+}
+
+// ------------------------------------------------------------------ playback backend
+#[cfg(windows)]
+mod backend {
+    use quad_snd::{AudioContext, Playback, PlaySoundParams, Sound};
+    pub struct B {
+        pub ctx: AudioContext,
+    }
+    pub struct S(pub Sound);
+    pub struct P(pub Playback);
+    impl B {
+        pub fn new() -> Option<B> {
+            std::panic::catch_unwind(AudioContext::new).ok().map(|ctx| B { ctx })
+        }
+        pub fn load(&self, wav: &[u8]) -> S {
+            S(Sound::load(&self.ctx, wav))
+        }
+        pub fn play(&self, s: &S, vol: f32, looped: bool) -> P {
+            P(s.0.play(&self.ctx, PlaySoundParams { looped, volume: vol }))
+        }
+        pub fn set_volume(&self, p: &P, vol: f32) {
+            p.0.set_volume(&self.ctx, vol);
+        }
+        pub fn stop(&self, p: P) {
+            p.0.stop(&self.ctx);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod backend {
+    pub struct B;
+    pub struct S;
+    pub struct P;
+    impl B {
+        pub fn new() -> Option<B> {
+            None
+        }
+        pub fn load(&self, _wav: &[u8]) -> S {
+            S
+        }
+        pub fn play(&self, _s: &S, _vol: f32, _looped: bool) -> P {
+            P
+        }
+        pub fn set_volume(&self, _p: &P, _vol: f32) {}
+        pub fn stop(&self, _p: P) {}
+    }
+}
+
+pub struct Volumes {
+    pub master: f32,
+    pub sfx: f32,
+    pub ambient: f32,
+    pub music: f32,
+}
+
+pub struct Audio {
+    be: Option<backend::B>,
+    rx: Option<Receiver<(Key, Vec<u8>)>>,
+    sounds: HashMap<Key, backend::S>,
+    loops: HashMap<Amb, (backend::P, f32)>,
+    amb_target: HashMap<Amb, f32>,
+    music: Option<(backend::P, f32)>,
+    music_timer: f32,
+    music_idx: u8,
+    rng: Rng,
+    pub vol: Volumes,
+}
+
+impl Audio {
+    pub fn new() -> Self {
+        let be = backend::B::new();
+        let rx = if be.is_some() {
+            let (tx, rx) = channel();
+            std::thread::spawn(move || synth_all(tx));
+            Some(rx)
+        } else {
+            None
+        };
+        Audio {
+            be,
+            rx,
+            sounds: HashMap::new(),
+            loops: HashMap::new(),
+            amb_target: HashMap::new(),
+            music: None,
+            music_timer: 40.0,
+            music_idx: 0,
+            rng: Rng(0x1234567),
+            vol: Volumes { master: 0.8, sfx: 1.0, ambient: 0.7, music: 0.5 },
+        }
+    }
+
+    pub fn play(&mut self, s: Sfx, vol: f32) {
+        let Some(be) = &self.be else { return };
+        let variants = match s {
+            Sfx::Step(_) => 4,
+            Sfx::Break(_) | Sfx::Place(_) => 4,
+            Sfx::Swim | Sfx::Drip => 3,
+            _ => 1,
+        };
+        let v = (self.rng.f() * variants as f32) as u8 % variants;
+        if let Some(snd) = self.sounds.get(&Key::Sfx(s, v)) {
+            let vv = vol * self.vol.sfx * self.vol.master;
+            if vv > 0.001 {
+                let _ = be.play(snd, vv.min(1.0), false);
+            }
+        }
+    }
+
+    pub fn ambient(&mut self, a: Amb, target: f32) {
+        self.amb_target.insert(a, target);
+    }
+
+    pub fn update(&mut self, dt: f32, allow_music: bool) {
+        let Some(be) = &self.be else { return };
+        if let Some(rx) = &self.rx {
+            // load a few finished sounds per frame
+            for _ in 0..4 {
+                match rx.try_recv() {
+                    Ok((k, w)) => {
+                        let s = be.load(&w);
+                        self.sounds.insert(k, s);
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        // ambience loops: start lazily, fade volumes
+        for a in AMBS {
+            let target = self.amb_target.get(&a).copied().unwrap_or(0.0) * self.vol.ambient * self.vol.master;
+            if !self.loops.contains_key(&a) {
+                if let Some(s) = self.sounds.get(&Key::Amb(a)) {
+                    let p = be.play(s, 0.0, true);
+                    self.loops.insert(a, (p, 0.0));
+                }
+            }
+            if let Some((p, cur)) = self.loops.get_mut(&a) {
+                let k = 1.0 - (-dt * 1.5).exp();
+                let nv = *cur + (target - *cur) * k;
+                if (nv - *cur).abs() > 0.0005 {
+                    *cur = nv;
+                    be.set_volume(p, nv.clamp(0.0, 1.0));
+                }
+            }
+        }
+        // occasional music
+        let mvol = self.vol.music * self.vol.master;
+        if let Some((p, _)) = &self.music {
+            be.set_volume(p, mvol);
+        }
+        self.music_timer -= dt;
+        if self.music_timer <= 0.0 {
+            if let Some((p, _)) = self.music.take() {
+                be.stop(p);
+            }
+            if allow_music && mvol > 0.01 {
+                if let Some(s) = self.sounds.get(&Key::Music(self.music_idx)) {
+                    let p = be.play(s, mvol, false);
+                    self.music = Some((p, 0.0));
+                    self.music_idx = (self.music_idx + 1) % 2;
+                }
+            }
+            self.music_timer = 60.0 + 120.0 + self.rng.f() * 180.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn synth_ok() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = std::time::Instant::now();
+        super::synth_all(tx);
+        let mut n = 0;
+        let mut bytes = 0;
+        for (k, w) in rx.iter() {
+            assert!(w.len() > 44, "{:?}", k);
+            // check samples are not silent
+            let peak = w[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
+            assert!(peak > 1000, "{:?} too quiet {}", k, peak);
+            n += 1;
+            bytes += w.len();
+        }
+        println!("{} sounds, {} MB, {:?}", n, bytes / 1_000_000, t.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod export {
+    #[test]
+    fn export_preview() {
+        use super::*;
+        let dir = "/tmp/sfx";
+        let _ = std::fs::create_dir_all(dir);
+        let mut nan = 0;
+        for (name, m) in [("grass", Mat::Grass), ("dirt", Mat::Dirt), ("stone", Mat::Stone), ("wood", Mat::Wood), ("sand", Mat::Sand), ("snow", Mat::Snow), ("leaves", Mat::Leaves), ("glass", Mat::Glass), ("crystal", Mat::Crystal)] {
+            for (kind, v) in [("break", break_snd(m, 1)), ("place", place_snd(m, 1)), ("step", step(m, 1, 1.0))] {
+                nan += v.iter().filter(|x| !x.is_finite()).count();
+                std::fs::write(format!("{}/{}_{}.wav", dir, name, kind), wav(&v)).unwrap();
+            }
+        }
+        std::fs::write(format!("{}/splash.wav", dir), wav(&splash(1, true))).unwrap();
+        std::fs::write(format!("{}/lava_water_hiss.wav", dir), wav(&hiss())).unwrap();
+        assert_eq!(nan, 0);
+    }
+}

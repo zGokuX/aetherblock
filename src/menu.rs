@@ -1,0 +1,544 @@
+// Menus (title, pause, settings, inventory) and in-game HUD. All text in English.
+use crate::blocks::*;
+use crate::ui::Batch;
+use crate::{Screen, Stage, MAX_RD};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum Tab {
+    Video,
+    Audio,
+    Controls,
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum SliderId {
+    RenderDist,
+    Fov,
+    ShadowQ,
+    Sens,
+    Master,
+    Sfx,
+    Ambient,
+    Music,
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum ToggleId {
+    Shadows,
+    Bloom,
+    Rays,
+    Particles,
+    Bob,
+    Fullscreen,
+    ShowFps,
+    InvertY,
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum Act {
+    Play,
+    Resume,
+    OpenSettings,
+    Done,
+    SaveWorld,
+    SaveQuit,
+    Quit,
+    NewWorld,
+    Tab(Tab),
+    CycleQuality,
+    AutoDetect,
+}
+
+pub enum Kind {
+    Button(String, Act, bool),
+    Slider(SliderId, String, f32),
+    Toggle(ToggleId, String, bool),
+    Label(String, f32, [f32; 4]),
+}
+
+pub struct Item {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub kind: Kind,
+}
+
+static NEW_WORLD_CLICK: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    (miniquad::date::now() * 1000.0) as u64
+}
+
+pub fn ui_scale(st: &Stage) -> f32 {
+    (st.screen_size.1 / 360.0).clamp(1.5, 4.0).round()
+}
+
+fn slider_value(st: &Stage, id: SliderId) -> (f32, String) {
+    let c = &st.cfg;
+    match id {
+        SliderId::RenderDist => (((c.render_distance - 4) as f32 / (MAX_RD - 4) as f32), format!("Render Distance: {} chunks", c.render_distance)),
+        SliderId::Fov => ((c.fov - 50.0) / 60.0, format!("Field of View: {:.0}", c.fov)),
+        SliderId::ShadowQ => (c.shadow_quality as f32 / 2.0, format!("Shadow Quality: {}", ["Low", "Medium", "High"][c.shadow_quality.clamp(0, 2) as usize])),
+        SliderId::Sens => ((c.sensitivity - 0.1) / 2.9, format!("Mouse Sensitivity: {:.0}%", c.sensitivity * 100.0)),
+        SliderId::Master => (c.master, format!("Master Volume: {:.0}%", c.master * 100.0)),
+        SliderId::Sfx => (c.sfx, format!("Effects: {:.0}%", c.sfx * 100.0)),
+        SliderId::Ambient => (c.ambient, format!("Ambience: {:.0}%", c.ambient * 100.0)),
+        SliderId::Music => (c.music, format!("Music: {:.0}%", c.music * 100.0)),
+    }
+}
+
+fn set_slider(st: &mut Stage, id: SliderId, f: f32) {
+    let f = f.clamp(0.0, 1.0);
+    if matches!(id, SliderId::RenderDist | SliderId::ShadowQ) {
+        st.cfg.quality = 4;
+    }
+    let c = &mut st.cfg;
+    match id {
+        SliderId::RenderDist => c.render_distance = (4.0 + f * (MAX_RD - 4) as f32).round() as i32,
+        SliderId::Fov => c.fov = (50.0 + f * 60.0).round(),
+        SliderId::ShadowQ => c.shadow_quality = (f * 2.0).round() as i32,
+        SliderId::Sens => c.sensitivity = ((0.1 + f * 2.9) * 20.0).round() / 20.0,
+        SliderId::Master => c.master = (f * 20.0).round() / 20.0,
+        SliderId::Sfx => c.sfx = (f * 20.0).round() / 20.0,
+        SliderId::Ambient => c.ambient = (f * 20.0).round() / 20.0,
+        SliderId::Music => c.music = (f * 20.0).round() / 20.0,
+    }
+}
+
+fn toggle_value(st: &Stage, id: ToggleId) -> (bool, &'static str) {
+    let c = &st.cfg;
+    match id {
+        ToggleId::Shadows => (c.shadows, "Shadows"),
+        ToggleId::Bloom => (c.bloom, "Bloom & Glow"),
+        ToggleId::Rays => (c.god_rays, "Light Rays"),
+        ToggleId::Particles => (c.particles, "Particles"),
+        ToggleId::Bob => (c.view_bob, "View Bobbing"),
+        ToggleId::Fullscreen => (c.fullscreen, "Fullscreen"),
+        ToggleId::ShowFps => (c.show_fps, "Show FPS"),
+        ToggleId::InvertY => (c.invert_y, "Invert Mouse Y"),
+    }
+}
+
+fn flip_toggle(st: &mut Stage, id: ToggleId) {
+    if matches!(id, ToggleId::Shadows | ToggleId::Bloom | ToggleId::Rays | ToggleId::Particles) {
+        st.cfg.quality = 4;
+    }
+    let c = &mut st.cfg;
+    match id {
+        ToggleId::Shadows => c.shadows = !c.shadows,
+        ToggleId::Bloom => c.bloom = !c.bloom,
+        ToggleId::Rays => c.god_rays = !c.god_rays,
+        ToggleId::Particles => c.particles = !c.particles,
+        ToggleId::Bob => c.view_bob = !c.view_bob,
+        ToggleId::Fullscreen => c.fullscreen = !c.fullscreen,
+        ToggleId::ShowFps => c.show_fps = !c.show_fps,
+        ToggleId::InvertY => c.invert_y = !c.invert_y,
+    }
+}
+
+pub fn items(st: &Stage) -> Vec<Item> {
+    let (w, h) = st.screen_size;
+    let u = ui_scale(st);
+    let bw = 150.0 * u;
+    let bh = 20.0 * u;
+    let gap = 6.0 * u;
+    let cx = w * 0.5;
+    let mut v = Vec::new();
+    let btn = |v: &mut Vec<Item>, y: f32, label: &str, act: Act, enabled: bool| {
+        v.push(Item { x: cx - bw * 0.5, y, w: bw, h: bh, kind: Kind::Button(label.to_string(), act, enabled) });
+    };
+    match st.screen {
+        Screen::Title => {
+            let mut y = h * 0.5;
+            let ready = st.spawned();
+            btn(&mut v, y, if ready { "Play" } else { "Generating World..." }, Act::Play, ready);
+            y += bh + gap;
+            btn(&mut v, y, "Settings", Act::OpenSettings, true);
+            y += bh + gap;
+            let t0 = NEW_WORLD_CLICK.load(Ordering::Relaxed);
+            let confirm = t0 > 0 && now_ms().saturating_sub(t0) < 3000;
+            btn(&mut v, y, if confirm { "Click again to confirm" } else { "New World" }, Act::NewWorld, true);
+            y += bh + gap;
+            btn(&mut v, y, "Quit Game", Act::Quit, true);
+        }
+        Screen::Paused => {
+            let mut y = h * 0.34;
+            v.push(Item { x: cx, y: y - 34.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("Game Paused".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            btn(&mut v, y, "Back to Game", Act::Resume, true);
+            y += bh + gap;
+            btn(&mut v, y, "Settings", Act::OpenSettings, true);
+            y += bh + gap;
+            btn(&mut v, y, "Save World", Act::SaveWorld, true);
+            y += bh + gap;
+            btn(&mut v, y, "Save & Quit", Act::SaveQuit, true);
+        }
+        Screen::Settings(tab) => {
+            let top = h * 0.12;
+            v.push(Item { x: cx, y: top, w: 0.0, h: 0.0, kind: Kind::Label("Settings".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            let tw = 70.0 * u;
+            let ty = top + 26.0 * u;
+            for (i, (t, name)) in [(Tab::Video, "Video"), (Tab::Audio, "Audio"), (Tab::Controls, "Controls")].iter().enumerate() {
+                v.push(Item { x: cx - tw * 1.5 - gap + i as f32 * (tw + gap), y: ty, w: tw, h: 16.0 * u, kind: Kind::Button(name.to_string(), Act::Tab(*t), *t != tab) });
+            }
+            let mut y = ty + 28.0 * u;
+            let colw = 150.0 * u;
+            let left = cx - colw - gap;
+            let rightx = cx + gap;
+            let rh = 20.0 * u;
+            let slider = |v: &mut Vec<Item>, x: f32, y: f32, id: SliderId| {
+                let (f, label) = slider_value(st, id);
+                v.push(Item { x, y, w: colw, h: rh, kind: Kind::Slider(id, label, f) });
+            };
+            let toggle = |v: &mut Vec<Item>, x: f32, y: f32, id: ToggleId| {
+                let (on, label) = toggle_value(st, id);
+                v.push(Item { x, y, w: colw, h: rh, kind: Kind::Toggle(id, label.to_string(), on) });
+            };
+            match tab {
+                Tab::Video => {
+                    let detecting = st.autotune.is_some();
+                    v.push(Item { x: left, y, w: colw, h: rh, kind: Kind::Button(if detecting { "Detecting...".into() } else { "Auto Detect".into() }, Act::AutoDetect, !detecting) });
+                    let qn = crate::settings::QUALITY_NAMES[st.cfg.quality.clamp(0, 4) as usize];
+                    v.push(Item { x: rightx, y, w: colw, h: rh, kind: Kind::Button(format!("Quality: {}", qn), Act::CycleQuality, true) });
+                    y += rh + gap * 2.0;
+                    slider(&mut v, left, y, SliderId::RenderDist);
+                    slider(&mut v, rightx, y, SliderId::Fov);
+                    y += rh + gap;
+                    toggle(&mut v, left, y, ToggleId::Shadows);
+                    slider(&mut v, rightx, y, SliderId::ShadowQ);
+                    y += rh + gap;
+                    toggle(&mut v, left, y, ToggleId::Bloom);
+                    toggle(&mut v, rightx, y, ToggleId::Rays);
+                    y += rh + gap;
+                    toggle(&mut v, left, y, ToggleId::Particles);
+                    toggle(&mut v, rightx, y, ToggleId::Bob);
+                    y += rh + gap;
+                    toggle(&mut v, left, y, ToggleId::Fullscreen);
+                    toggle(&mut v, rightx, y, ToggleId::ShowFps);
+                    y += rh + gap;
+                }
+                Tab::Audio => {
+                    slider(&mut v, left, y, SliderId::Master);
+                    slider(&mut v, rightx, y, SliderId::Sfx);
+                    y += rh + gap;
+                    slider(&mut v, left, y, SliderId::Ambient);
+                    slider(&mut v, rightx, y, SliderId::Music);
+                    y += rh + gap;
+                }
+                Tab::Controls => {
+                    slider(&mut v, left, y, SliderId::Sens);
+                    toggle(&mut v, rightx, y, ToggleId::InvertY);
+                    y += rh + gap * 2.0;
+                    let lines = [
+                        ("W A S D", "Move"),
+                        ("Mouse", "Look around"),
+                        ("Space", "Jump / Swim up / Fly up"),
+                        ("Ctrl or R", "Sprint"),
+                        ("Shift", "Fly down"),
+                        ("Left Click", "Break block"),
+                        ("Right Click", "Place block"),
+                        ("Middle Click", "Pick block"),
+                        ("1-9 / Wheel", "Select hotbar slot"),
+                        ("E", "Block menu"),
+                        ("Q", "Drop held block"),
+                        ("F", "Toggle flight"),
+                        ("T (hold)", "Fast time"),
+                        ("F3 / F5 / F11", "Debug / Save / Fullscreen"),
+                        ("Esc", "Pause menu"),
+                    ];
+                    for (k, d) in lines {
+                        v.push(Item { x: cx - 4.0 * u, y, w: -1.0, h: 0.0, kind: Kind::Label(k.to_string(), u, [0.6, 0.95, 1.0, 1.0]) });
+                        v.push(Item { x: cx + 4.0 * u, y, w: 1.0, h: 0.0, kind: Kind::Label(d.to_string(), u, [1.0, 1.0, 1.0, 0.9]) });
+                        y += 10.0 * u;
+                    }
+                    y += gap;
+                }
+            }
+            y += gap * 2.0;
+            btn(&mut v, y.max(h * 0.5), "Done", Act::Done, true);
+        }
+        _ => {}
+    }
+    v
+}
+
+fn inside(it: &Item, x: f32, y: f32) -> bool {
+    x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h
+}
+
+pub fn click(st: &mut Stage, x: f32, y: f32) {
+    let its = items(st);
+    for it in &its {
+        if !inside(it, x, y) {
+            continue;
+        }
+        match &it.kind {
+            Kind::Button(_, act, enabled) => {
+                if !*enabled {
+                    return;
+                }
+                st.click_sound();
+                do_act(st, *act);
+                return;
+            }
+            Kind::Slider(id, _, _) => {
+                st.click_sound();
+                st.dragging = Some(*id);
+                let f = (x - it.x) / it.w;
+                set_slider(st, *id, f);
+                return;
+            }
+            Kind::Toggle(id, _, _) => {
+                st.click_sound();
+                flip_toggle(st, *id);
+                st.apply_settings();
+                return;
+            }
+            Kind::Label(..) => {}
+        }
+    }
+}
+
+pub fn drag(st: &mut Stage) {
+    let Some(id) = st.dragging else { return };
+    let its = items(st);
+    for it in &its {
+        if let Kind::Slider(sid, _, _) = &it.kind {
+            if *sid == id {
+                let f = (st.mouse.0 - it.x) / it.w;
+                set_slider(st, id, f);
+            }
+        }
+    }
+}
+
+fn do_act(st: &mut Stage, a: Act) {
+    match a {
+        Act::Play | Act::Resume => st.start_playing(),
+        Act::OpenSettings => {
+            st.settings_back = st.screen;
+            st.screen = Screen::Settings(Tab::Video);
+        }
+        Act::Done => {
+            st.apply_settings();
+            st.screen = st.settings_back;
+        }
+        Act::Tab(t) => st.screen = Screen::Settings(t),
+        Act::CycleQuality => {
+            let q = if st.cfg.quality >= 3 { 0 } else { st.cfg.quality + 1 };
+            st.cfg.apply_preset(q);
+            st.apply_settings();
+        }
+        Act::AutoDetect => st.start_autotune(),
+        Act::SaveWorld => st.save_world_public(),
+        Act::SaveQuit | Act::Quit => st.quit(),
+        Act::NewWorld => {
+            let t0 = NEW_WORLD_CLICK.load(Ordering::Relaxed);
+            if t0 > 0 && now_ms().saturating_sub(t0) < 3000 {
+                NEW_WORLD_CLICK.store(0, Ordering::Relaxed);
+                st.new_world();
+            } else {
+                NEW_WORLD_CLICK.store(now_ms(), Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ drawing
+fn panel(b: &mut Batch, x: f32, y: f32, w: f32, h: f32, u: f32, alpha: f32) {
+    b.rect(x, y, w, h, [0.04, 0.035, 0.09, 0.82 * alpha]);
+    let t = u.max(1.0);
+    let c = [0.35, 0.8, 0.95, 0.55 * alpha];
+    b.rect(x, y, w, t, c);
+    b.rect(x, y + h - t, w, t, c);
+    b.rect(x, y, t, h, c);
+    b.rect(x + w - t, y, t, h, c);
+}
+
+fn centered(b: &mut Batch, s: &str, cx: f32, y: f32, scale: f32, c: [f32; 4]) {
+    b.text_s(s, cx - Batch::text_width(s, scale) * 0.5, y, scale, c);
+}
+
+fn draw_items(st: &Stage, b: &mut Batch) {
+    let u = ui_scale(st);
+    let (mx, my) = st.mouse;
+    for it in items(st) {
+        let hover = inside(&it, mx, my);
+        match &it.kind {
+            Kind::Button(label, _, enabled) => {
+                let base = if !*enabled { [0.08, 0.08, 0.12, 0.7] } else if hover { [0.22, 0.42, 0.6, 0.95] } else { [0.1, 0.1, 0.2, 0.9] };
+                b.rect(it.x, it.y, it.w, it.h, base);
+                let bc = if hover && *enabled { [0.5, 0.95, 1.0, 1.0] } else { [0.3, 0.5, 0.7, 0.8] };
+                let t = u.max(1.0);
+                b.rect(it.x, it.y, it.w, t, bc);
+                b.rect(it.x, it.y + it.h - t, it.w, t, bc);
+                b.rect(it.x, it.y, t, it.h, bc);
+                b.rect(it.x + it.w - t, it.y, t, it.h, bc);
+                let tc = if *enabled { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 0.9] };
+                centered(b, label, it.x + it.w * 0.5, it.y + (it.h - 7.0 * u) * 0.5, u, tc);
+            }
+            Kind::Slider(_, label, f) => {
+                b.rect(it.x, it.y, it.w, it.h, if hover { [0.14, 0.14, 0.26, 0.95] } else { [0.08, 0.08, 0.16, 0.9] });
+                b.rect(it.x, it.y, it.w * f, it.h, [0.2, 0.45, 0.6, 0.8]);
+                let kx = it.x + it.w * f - 2.0 * u;
+                b.rect(kx, it.y - u, 4.0 * u, it.h + 2.0 * u, [0.6, 0.95, 1.0, 1.0]);
+                centered(b, label, it.x + it.w * 0.5, it.y + (it.h - 7.0 * u) * 0.5, u, [1.0, 1.0, 1.0, 1.0]);
+            }
+            Kind::Toggle(_, label, on) => {
+                b.rect(it.x, it.y, it.w, it.h, if hover { [0.14, 0.14, 0.26, 0.95] } else { [0.08, 0.08, 0.16, 0.9] });
+                let sw = 22.0 * u;
+                let sx = it.x + it.w - sw - 4.0 * u;
+                let sy = it.y + 4.0 * u;
+                let sh = it.h - 8.0 * u;
+                b.rect(sx, sy, sw, sh, if *on { [0.2, 0.7, 0.55, 1.0] } else { [0.3, 0.2, 0.25, 1.0] });
+                let kx = if *on { sx + sw - sh } else { sx };
+                b.rect(kx, sy, sh, sh, [0.95, 0.95, 1.0, 1.0]);
+                b.text_s(label, it.x + 6.0 * u, it.y + (it.h - 7.0 * u) * 0.5, u, [1.0, 1.0, 1.0, 1.0]);
+                let st_txt = if *on { "ON" } else { "OFF" };
+                b.text_s(st_txt, sx - Batch::text_width(st_txt, u) - 5.0 * u, it.y + (it.h - 7.0 * u) * 0.5, u, if *on { [0.5, 1.0, 0.8, 1.0] } else { [1.0, 0.6, 0.6, 1.0] });
+            }
+            Kind::Label(s, scale, c) => {
+                if it.w < 0.0 {
+                    b.text_s(s, it.x - Batch::text_width(s, *scale), it.y, *scale, *c);
+                } else if it.w > 0.0 {
+                    b.text_s(s, it.x, it.y, *scale, *c);
+                } else {
+                    centered(b, s, it.x, it.y, *scale, *c);
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
+    let (w, h) = st.screen_size;
+    let sc = ui_scale(st);
+
+    if st.underwater_tint() {
+        ui.rect(0.0, 0.0, w, h, [0.05, 0.25, 0.45, 0.18]);
+    }
+
+    match st.screen {
+        Screen::Title => {
+            ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.35]);
+            let title = "AETHERBLOCK";
+            let ts = sc * 5.0;
+            let tw = Batch::text_width(title, ts);
+            let glow = 0.85 + 0.15 * (t * 2.0).sin();
+            let ty = h * 0.2;
+            ui.text(title, w * 0.5 - tw * 0.5 + ts * 0.6, ty + ts * 0.6, ts, [0.08, 0.0, 0.2, 0.85]);
+            ui.text(title, w * 0.5 - tw * 0.5, ty, ts, [0.45 * glow, 0.95 * glow, 1.0, 1.0]);
+            centered(ui, "A new voxel world awaits", w * 0.5, ty + ts * 9.0, sc, [0.85, 0.75, 1.0, 1.0]);
+            draw_items(st, ui);
+            ui.text_s(&format!("Seed {}", st.seed()), 10.0, h - 10.0 * sc - 10.0, sc, [0.7, 0.7, 0.8, 0.8]);
+            let ver = concat!("v", env!("CARGO_PKG_VERSION"));
+            ui.text_s(ver, w - Batch::text_width(ver, sc) - 10.0, h - 10.0 * sc - 10.0, sc, [0.7, 0.7, 0.8, 0.8]);
+            return;
+        }
+        _ => {}
+    }
+
+    // ---- HUD ----
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    if st.screen == Screen::Playing {
+        let l = 7.0 * sc / 2.0;
+        let th = (sc * 0.75).max(1.0);
+        ui.rect(cx - l, cy - th * 0.5, l * 2.0, th, [1.0, 1.0, 1.0, 0.85]);
+        ui.rect(cx - th * 0.5, cy - l, th, l * 2.0, [1.0, 1.0, 1.0, 0.85]);
+    }
+    let (hotbar, sel) = st.hotbar();
+    let slot = 20.0 * sc;
+    let pad = 2.0 * sc;
+    let total = slot * 9.0 + pad * 8.0;
+    let x0 = w * 0.5 - total * 0.5;
+    let y0 = h - slot - 8.0 * sc;
+    ui.rect(x0 - pad * 2.0, y0 - pad * 2.0, total + pad * 4.0, slot + pad * 4.0, [0.05, 0.04, 0.1, 0.55]);
+    for i in 0..9 {
+        let x = x0 + i as f32 * (slot + pad);
+        let s = i == sel;
+        if s {
+            ui.rect(x - pad, y0 - pad, slot + pad * 2.0, slot + pad * 2.0, [0.45, 0.95, 1.0, 0.95]);
+        }
+        ui.rect(x, y0, slot, slot, if s { [0.18, 0.16, 0.3, 0.95] } else { [0.12, 0.11, 0.2, 0.85] });
+        if hotbar[i] != AIR {
+            st.iso_icon(icons, hotbar[i], x + slot * 0.5, y0 + slot * 0.5, slot * 0.36, 1.0);
+        }
+        ui.text(&format!("{}", i + 1), x + pad, y0 + pad, (sc * 0.5).max(1.0), [1.0, 1.0, 1.0, 0.5]);
+    }
+    let (m, since) = st.msg();
+    if since < 2.5 && !m.is_empty() {
+        let a = (2.5 - since).min(1.0);
+        let s = m.to_uppercase();
+        centered(ui, &s, w * 0.5, y0 - 14.0 * sc, sc, [1.0, 1.0, 1.0, a]);
+    }
+    let (bn, bs) = st.banner();
+    if bs < 4.0 && !bn.is_empty() && st.screen == Screen::Playing {
+        let a = (bs * 2.0).min(1.0) * (4.0 - bs).min(1.0);
+        let s = bn.to_uppercase();
+        let s2 = sc * 2.0;
+        let bw = Batch::text_width(&s, s2);
+        ui.rect(w * 0.5 - bw * 0.5 - 20.0, h * 0.16 - 10.0, bw + 40.0, 7.0 * s2 + 20.0, [0.03, 0.02, 0.08, 0.45 * a]);
+        ui.text_s(&s, w * 0.5 - bw * 0.5, h * 0.16, s2, [0.9, 0.85, 1.0, a]);
+    }
+    if st.show_debug() {
+        for (i, l) in st.debug_lines().iter().enumerate() {
+            ui.text_s(l, 8.0, 8.0 + i as f32 * 9.0 * sc * 0.75, sc * 0.75, [1.0, 1.0, 1.0, 0.9]);
+        }
+    } else if st.cfg.show_fps {
+        ui.text_s(&format!("{:.0} FPS", st.fps()), 8.0, 8.0, sc * 0.75, [1.0, 1.0, 1.0, 0.55]);
+    }
+
+    match st.screen {
+        Screen::Paused | Screen::Settings(_) => {
+            ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.55]);
+            let its = items(st);
+            if let (Some(mn), Some(mx)) = (
+                its.iter().filter(|i| i.w > 1.0).map(|i| (i.x, i.y)).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))),
+                its.iter().filter(|i| i.w > 1.0).map(|i| (i.x + i.w, i.y + i.h)).reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))),
+            ) {
+                let top = its.iter().map(|i| i.y).fold(f32::MAX, f32::min);
+                let p = 14.0 * sc;
+                panel(ui, mn.0 - p, top - p, mx.0 - mn.0 + p * 2.0, mx.1 - top + p * 2.0, sc, 1.0);
+            }
+            draw_items(st, ui);
+        }
+        Screen::Inventory => {
+            ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.5]);
+            let (x0, y0, cell, cols) = st.inventory_layout();
+            let pal = Stage::palette();
+            let rows = pal.len().div_ceil(cols);
+            panel(ui, x0 - 16.0, y0 - 46.0, cols as f32 * cell + 32.0, rows as f32 * cell + 74.0, sc, 1.0);
+            ui.text_s("BLOCKS", x0, y0 - 34.0, 2.0, [0.6, 0.95, 1.0, 1.0]);
+            for (i, &id) in pal.iter().enumerate() {
+                let x = x0 + (i % cols) as f32 * cell;
+                let y = y0 + (i / cols) as f32 * cell;
+                let inside = st.mouse.0 >= x && st.mouse.0 < x + cell && st.mouse.1 >= y && st.mouse.1 < y + cell;
+                ui.rect(x + 3.0, y + 3.0, cell - 6.0, cell - 6.0, if inside { [0.35, 0.3, 0.55, 0.95] } else { [0.14, 0.12, 0.24, 0.9] });
+                st.iso_icon(icons, id, x + cell * 0.5, y + cell * 0.5, cell * 0.3, 1.0);
+            }
+            let hint = "Click a block to put it in the selected hotbar slot - E to close";
+            centered(ui, hint, w * 0.5, y0 + rows as f32 * cell + 8.0, 2.0, [0.9, 0.9, 1.0, 0.8]);
+        }
+        _ => {}
+    }
+}
+
+/// drawn after the icons (tooltips)
+pub fn draw_overlay(st: &Stage, b: &mut Batch) {
+    if st.screen != Screen::Inventory {
+        return;
+    }
+    let (x0, y0, cell, cols) = st.inventory_layout();
+    for (i, &id) in Stage::palette().iter().enumerate() {
+        let x = x0 + (i % cols) as f32 * cell;
+        let y = y0 + (i / cols) as f32 * cell;
+        if st.mouse.0 >= x && st.mouse.0 < x + cell && st.mouse.1 >= y && st.mouse.1 < y + cell {
+            let n = def(id).name;
+            let tw = Batch::text_width(n, 2.0);
+            b.rect(st.mouse.0 + 10.0, st.mouse.1 + 2.0, tw + 12.0, 22.0, [0.03, 0.02, 0.08, 0.92]);
+            b.text_s(n, st.mouse.0 + 16.0, st.mouse.1 + 6.0, 2.0, [1.0, 1.0, 1.0, 1.0]);
+        }
+    }
+}

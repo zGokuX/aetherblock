@@ -1,0 +1,327 @@
+// Block definitions for AetherBlock.
+
+pub type BlockId = u8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Air,
+    Cube,
+    Cross,  // plants: crossed quads
+    Model,  // small 3D voxel model (torches, flowers, mushrooms...)
+    Liquid, // water / lava
+}
+
+#[derive(Clone, Copy)]
+pub struct BlockDef {
+    pub name: &'static str,
+    pub shape: Shape,
+    /// texture tiles: top, side, bottom
+    pub tex: [u8; 3],
+    /// blocks movement
+    pub solid: bool,
+    /// fully hides neighbouring faces
+    pub opaque: bool,
+    /// emitted light level 0..15
+    pub light: u8,
+    /// extra light attenuation when light passes through (leaves, water)
+    pub filter: u8,
+    /// waving in the wind (leaves, plants)
+    pub wave: bool,
+    /// can the player place it
+    pub placeable: bool,
+}
+
+const fn d(
+    name: &'static str,
+    shape: Shape,
+    tex: [u8; 3],
+    solid: bool,
+    opaque: bool,
+    light: u8,
+    filter: u8,
+    wave: bool,
+) -> BlockDef {
+    BlockDef { name, shape, tex, solid, opaque, light, filter, wave, placeable: true }
+}
+
+pub const AIR: BlockId = 0;
+pub const GRASS: BlockId = 1;
+pub const DIRT: BlockId = 2;
+pub const STONE: BlockId = 3;
+pub const SAND: BlockId = 4;
+pub const WATER: BlockId = 5;
+pub const OAK_LOG: BlockId = 6;
+pub const OAK_LEAVES: BlockId = 7;
+pub const SNOW_GRASS: BlockId = 8;
+pub const SNOW: BlockId = 9;
+pub const PLANKS: BlockId = 10;
+pub const COBBLE: BlockId = 11;
+pub const GLASS: BlockId = 12;
+pub const COAL_ORE: BlockId = 13;
+pub const IRON_ORE: BlockId = 14;
+pub const GOLD_ORE: BlockId = 15;
+pub const AETHER_ORE: BlockId = 16;
+pub const BEDROCK: BlockId = 17;
+pub const BIRCH_LOG: BlockId = 18;
+pub const BIRCH_LEAVES: BlockId = 19;
+pub const PINE_LEAVES: BlockId = 20;
+pub const CACTUS: BlockId = 21;
+pub const TALL_GRASS: BlockId = 22;
+pub const FLOWER_RED: BlockId = 23;
+pub const FLOWER_YELLOW: BlockId = 24;
+pub const CRYSTAL_GRASS: BlockId = 25;
+pub const CRYSTAL: BlockId = 26;
+pub const LANTERN: BlockId = 27;
+pub const BRICKS: BlockId = 28;
+pub const SANDSTONE: BlockId = 29;
+pub const ICE: BlockId = 30;
+pub const GRAVEL: BlockId = 31;
+pub const AETHER_LOG: BlockId = 32;
+pub const AETHER_LEAVES: BlockId = 33;
+pub const DEAD_BUSH: BlockId = 34;
+pub const GLOW_SHROOM: BlockId = 35;
+pub const MOSSY_STONE: BlockId = 36;
+pub const PINE_LOG: BlockId = 37;
+pub const TORCH: BlockId = 38;
+pub const LAVA: BlockId = 39;
+pub const STALACTITE: BlockId = 40;
+pub const STALAGMITE: BlockId = 41;
+pub const CAVE_MOSS: BlockId = 42;
+pub const GLOW_VINES: BlockId = 43;
+pub const CALCITE: BlockId = 44;
+pub const CRYSTAL_SHARD: BlockId = 45;
+pub const DEEPSLATE: BlockId = 46;
+// flowing liquids: level 1..7 (water) and 1..3 (lava)
+pub const WATER_FLOW: BlockId = 47; // 47..=53
+pub const LAVA_FLOW: BlockId = 54; // 54..=56
+pub const OBSIDIAN: BlockId = 57;
+pub const NUM_BLOCKS: usize = 58;
+
+// texture tile indices (see atlas.rs)
+pub mod t {
+    pub const GRASS_TOP: u8 = 0;
+    pub const GRASS_SIDE: u8 = 1;
+    pub const DIRT: u8 = 2;
+    pub const STONE: u8 = 3;
+    pub const SAND: u8 = 4;
+    pub const WATER: u8 = 5;
+    pub const OAK_LOG: u8 = 6;
+    pub const LOG_TOP: u8 = 7;
+    pub const OAK_LEAVES: u8 = 8;
+    pub const SNOW: u8 = 9;
+    pub const SNOW_SIDE: u8 = 10;
+    pub const PLANKS: u8 = 11;
+    pub const COBBLE: u8 = 12;
+    pub const GLASS: u8 = 13;
+    pub const COAL_ORE: u8 = 14;
+    pub const IRON_ORE: u8 = 15;
+    pub const GOLD_ORE: u8 = 16;
+    pub const AETHER_ORE: u8 = 17;
+    pub const BEDROCK: u8 = 18;
+    pub const BIRCH_LOG: u8 = 19;
+    pub const BIRCH_LEAVES: u8 = 20;
+    pub const PINE_LEAVES: u8 = 21;
+    pub const CACTUS_SIDE: u8 = 22;
+    pub const CACTUS_TOP: u8 = 23;
+    pub const TALL_GRASS: u8 = 24;
+    pub const FLOWER_RED: u8 = 25;
+    pub const FLOWER_YELLOW: u8 = 26;
+    pub const CRYSTAL_GRASS_TOP: u8 = 27;
+    pub const CRYSTAL_GRASS_SIDE: u8 = 28;
+    pub const CRYSTAL: u8 = 29;
+    pub const LANTERN: u8 = 30;
+    pub const BRICKS: u8 = 31;
+    pub const SANDSTONE: u8 = 32;
+    pub const SANDSTONE_TOP: u8 = 33;
+    pub const ICE: u8 = 34;
+    pub const GRAVEL: u8 = 35;
+    pub const AETHER_LOG: u8 = 36;
+    pub const AETHER_LOG_TOP: u8 = 37;
+    pub const AETHER_LEAVES: u8 = 38;
+    pub const DEAD_BUSH: u8 = 39;
+    pub const GLOW_SHROOM: u8 = 40;
+    pub const MOSSY_STONE: u8 = 41;
+    pub const PINE_LOG: u8 = 42;
+    pub const BIRCH_TOP: u8 = 43;
+    pub const LANTERN_TOP: u8 = 44;
+    pub const PARTICLE_SPARK: u8 = 45;
+    pub const TORCH: u8 = 46;
+    pub const LAVA: u8 = 47;
+    pub const STALACTITE: u8 = 48;
+    pub const STALAGMITE: u8 = 49;
+    pub const MOSS: u8 = 50;
+    pub const GLOW_VINES: u8 = 51;
+    pub const CALCITE: u8 = 52;
+    pub const CRYSTAL_SHARD: u8 = 53;
+    pub const OAK_TUFT: u8 = 54;
+    pub const BIRCH_TUFT: u8 = 55;
+    pub const PINE_TUFT: u8 = 56;
+    pub const AETHER_TUFT: u8 = 57;
+    pub const DEEPSLATE: u8 = 58;
+    pub const DEEPSLATE_TOP: u8 = 59;
+    pub const OBSIDIAN: u8 = 60;
+    pub const SKIN: u8 = 61;
+    pub const SLEEVE: u8 = 62;
+    pub const NUM_TILES: usize = 63;
+}
+
+use Shape::*;
+
+pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
+    BlockDef { name: "Air", shape: Air, tex: [0, 0, 0], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    d("Grass", Cube, [t::GRASS_TOP, t::GRASS_SIDE, t::DIRT], true, true, 0, 0, false),
+    d("Dirt", Cube, [t::DIRT; 3], true, true, 0, 0, false),
+    d("Stone", Cube, [t::STONE; 3], true, true, 0, 0, false),
+    d("Sand", Cube, [t::SAND; 3], true, true, 0, 0, false),
+    BlockDef { name: "Water", shape: Liquid, tex: [t::WATER; 3], solid: false, opaque: false, light: 0, filter: 2, wave: false, placeable: true },
+    d("Oak Log", Cube, [t::LOG_TOP, t::OAK_LOG, t::LOG_TOP], true, true, 0, 0, false),
+    d("Oak Leaves", Cube, [t::OAK_LEAVES; 3], true, false, 0, 1, true),
+    d("Snowy Grass", Cube, [t::SNOW, t::SNOW_SIDE, t::DIRT], true, true, 0, 0, false),
+    d("Snow", Cube, [t::SNOW; 3], true, true, 0, 0, false),
+    d("Planks", Cube, [t::PLANKS; 3], true, true, 0, 0, false),
+    d("Cobblestone", Cube, [t::COBBLE; 3], true, true, 0, 0, false),
+    d("Glass", Cube, [t::GLASS; 3], true, false, 0, 0, false),
+    d("Coal Ore", Cube, [t::COAL_ORE; 3], true, true, 0, 0, false),
+    d("Iron Ore", Cube, [t::IRON_ORE; 3], true, true, 0, 0, false),
+    d("Gold Ore", Cube, [t::GOLD_ORE; 3], true, true, 0, 0, false),
+    d("Aether Ore", Cube, [t::AETHER_ORE; 3], true, true, 7, 0, false),
+    d("Bedrock", Cube, [t::BEDROCK; 3], true, true, 0, 0, false),
+    d("Birch Log", Cube, [t::BIRCH_TOP, t::BIRCH_LOG, t::BIRCH_TOP], true, true, 0, 0, false),
+    d("Birch Leaves", Cube, [t::BIRCH_LEAVES; 3], true, false, 0, 1, true),
+    d("Pine Needles", Cube, [t::PINE_LEAVES; 3], true, false, 0, 1, true),
+    d("Cactus", Cube, [t::CACTUS_TOP, t::CACTUS_SIDE, t::CACTUS_TOP], true, true, 0, 0, false),
+    d("Tall Grass", Cross, [t::TALL_GRASS; 3], false, false, 0, 0, true),
+    d("Ember Bloom", Model, [t::FLOWER_RED; 3], false, false, 0, 0, true),
+    d("Sun Petal", Model, [t::FLOWER_YELLOW; 3], false, false, 0, 0, true),
+    d("Crystal Moss", Cube, [t::CRYSTAL_GRASS_TOP, t::CRYSTAL_GRASS_SIDE, t::DIRT], true, true, 0, 0, false),
+    d("Aether Crystal", Cube, [t::CRYSTAL; 3], true, false, 12, 0, false),
+    d("Lantern Block", Cube, [t::LANTERN_TOP, t::LANTERN, t::LANTERN_TOP], true, true, 15, 0, false),
+    d("Bricks", Cube, [t::BRICKS; 3], true, true, 0, 0, false),
+    d("Sandstone", Cube, [t::SANDSTONE_TOP, t::SANDSTONE, t::SANDSTONE_TOP], true, true, 0, 0, false),
+    d("Ice", Cube, [t::ICE; 3], true, false, 0, 1, false),
+    d("Gravel", Cube, [t::GRAVEL; 3], true, true, 0, 0, false),
+    d("Aetherwood Log", Cube, [t::AETHER_LOG_TOP, t::AETHER_LOG, t::AETHER_LOG_TOP], true, true, 0, 0, false),
+    d("Aetherwood Leaves", Cube, [t::AETHER_LEAVES; 3], true, false, 9, 1, true),
+    d("Dry Shrub", Cross, [t::DEAD_BUSH; 3], false, false, 0, 0, true),
+    d("Glowshroom", Model, [t::GLOW_SHROOM; 3], false, false, 7, 0, false),
+    d("Mossy Stone", Cube, [t::MOSSY_STONE; 3], true, true, 0, 0, false),
+    d("Pine Log", Cube, [t::LOG_TOP, t::PINE_LOG, t::LOG_TOP], true, true, 0, 0, false),
+    d("Torch", Model, [t::TORCH; 3], false, false, 14, 0, false),
+    BlockDef { name: "Lava", shape: Liquid, tex: [t::LAVA; 3], solid: false, opaque: false, light: 15, filter: 3, wave: false, placeable: true },
+    d("Stalactite", Model, [t::STALACTITE; 3], false, false, 0, 0, false),
+    d("Stalagmite", Model, [t::STALAGMITE; 3], false, false, 0, 0, false),
+    d("Cave Moss", Cube, [t::MOSS, t::MOSS, t::MOSS], true, true, 0, 0, false),
+    d("Glow Vines", Cross, [t::GLOW_VINES; 3], false, false, 6, 0, true),
+    d("Calcite", Cube, [t::CALCITE; 3], true, true, 0, 0, false),
+    d("Crystal Shard", Model, [t::CRYSTAL_SHARD; 3], false, false, 9, 0, false),
+    d("Deepslate", Cube, [t::DEEPSLATE_TOP, t::DEEPSLATE, t::DEEPSLATE_TOP], true, true, 0, 0, false),
+    flow_w("Flowing Water"), flow_w("Flowing Water"), flow_w("Flowing Water"), flow_w("Flowing Water"),
+    flow_w("Flowing Water"), flow_w("Flowing Water"), flow_w("Flowing Water"),
+    flow_l(), flow_l(), flow_l(),
+    d("Obsidian", Cube, [t::OBSIDIAN; 3], true, true, 0, 0, false),
+];
+
+const fn flow_w(name: &'static str) -> BlockDef {
+    BlockDef { name, shape: Liquid, tex: [t::WATER; 3], solid: false, opaque: false, light: 0, filter: 2, wave: false, placeable: false }
+}
+const fn flow_l() -> BlockDef {
+    BlockDef { name: "Flowing Lava", shape: Liquid, tex: [t::LAVA; 3], solid: false, opaque: false, light: 13, filter: 3, wave: false, placeable: false }
+}
+
+/// (kind, level): kind 0 = water, 1 = lava. Sources have level 8 (water) / 4 (lava).
+pub fn liquid(id: BlockId) -> Option<(u8, u8)> {
+    match id {
+        WATER => Some((0, 8)),
+        LAVA => Some((1, 4)),
+        x if (WATER_FLOW..WATER_FLOW + 7).contains(&x) => Some((0, x - WATER_FLOW + 1)),
+        x if (LAVA_FLOW..LAVA_FLOW + 3).contains(&x) => Some((1, x - LAVA_FLOW + 1)),
+        _ => None,
+    }
+}
+pub fn liquid_block(kind: u8, level: u8) -> BlockId {
+    match (kind, level) {
+        (0, 8) => WATER,
+        (1, 4) => LAVA,
+        (0, l) => WATER_FLOW + l.clamp(1, 7) - 1,
+        (_, l) => LAVA_FLOW + l.clamp(1, 3) - 1,
+    }
+}
+pub fn is_water(id: BlockId) -> bool {
+    matches!(liquid(id), Some((0, _)))
+}
+pub fn is_lava(id: BlockId) -> bool {
+    matches!(liquid(id), Some((1, _)))
+}
+/// small non-solid things (plants, torches) that get replaced / washed away
+pub fn is_decor(id: BlockId) -> bool {
+    matches!(def(id).shape, Shape::Cross | Shape::Model)
+}
+
+/// colour of emitted light (multiplied by the light level)
+pub fn light_color(id: BlockId) -> [f32; 3] {
+    match id {
+        LANTERN => [1.0, 0.74, 0.42],
+        TORCH => [1.0, 0.66, 0.32],
+        LAVA | 54 | 55 | 56 => [1.0, 0.42, 0.12],
+        CRYSTAL | CRYSTAL_SHARD => [0.62, 0.55, 1.0],
+        AETHER_ORE => [0.35, 0.95, 1.0],
+        AETHER_LEAVES => [0.35, 0.9, 1.0],
+        GLOW_SHROOM | GLOW_VINES => [0.3, 1.0, 0.78],
+        _ => [1.0, 0.8, 0.6],
+    }
+}
+
+/// leaf blocks get bushy 3D tufts
+pub fn tuft_tile(id: BlockId) -> Option<u8> {
+    match id {
+        OAK_LEAVES => Some(t::OAK_TUFT),
+        BIRCH_LEAVES => Some(t::BIRCH_TUFT),
+        PINE_LEAVES => Some(t::PINE_TUFT),
+        AETHER_LEAVES => Some(t::AETHER_TUFT),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Mat {
+    Grass,
+    Dirt,
+    Stone,
+    Wood,
+    Sand,
+    Snow,
+    Glass,
+    Leaves,
+    Crystal,
+    Liquid,
+}
+
+pub fn material(id: BlockId) -> Mat {
+    match id {
+        GRASS | SNOW_GRASS | CRYSTAL_GRASS | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | CAVE_MOSS | GLOW_VINES | GLOW_SHROOM => Mat::Grass,
+        DIRT | GRAVEL => Mat::Dirt,
+        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH => Mat::Wood,
+        SAND | SANDSTONE => Mat::Sand,
+        SNOW => Mat::Snow,
+        GLASS | ICE => Mat::Glass,
+        OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES => Mat::Leaves,
+        CRYSTAL | CRYSTAL_SHARD | AETHER_ORE | LANTERN => Mat::Crystal,
+        WATER | LAVA | 47..=56 => Mat::Liquid,
+        _ => Mat::Stone,
+    }
+}
+
+#[inline]
+pub fn def(id: BlockId) -> &'static BlockDef {
+    &BLOCKS[id as usize]
+}
+
+/// Tiles whose pixels glow by themselves (fullbright in the shader)
+pub fn tile_emissive(tile: u8) -> bool {
+    matches!(tile, t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD)
+}
+
+/// Default hotbar
+pub const HOTBAR_DEFAULT: [BlockId; 9] = [
+    TORCH, COBBLE, PLANKS, OAK_LOG, GLASS, BRICKS, LANTERN, CRYSTAL, OAK_LEAVES,
+];

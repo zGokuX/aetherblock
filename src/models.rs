@@ -1,0 +1,116 @@
+// Small 3D voxel models for decorative blocks (instead of flat 2D sprites).
+// Coordinates are in texture pixels (0..16) inside the block.
+use crate::blocks::*;
+
+pub struct MBox {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// pixel rect (u0, v0, u1, v1) of the tile used on every face; None = projected
+    pub uv: Option<[f32; 4]>,
+    pub tile: u8,
+    pub emissive: bool,
+}
+
+fn b(min: [f32; 3], max: [f32; 3], uv: Option<[f32; 4]>, tile: u8, emissive: bool) -> MBox {
+    MBox { min, max, uv, tile, emissive }
+}
+
+pub fn model(id: BlockId) -> Vec<MBox> {
+    let d = def(id);
+    let tl = d.tex[1];
+    match id {
+        TORCH => vec![
+            b([7.0, 0.0, 7.0], [9.0, 10.0, 9.0], Some([7.0, 6.0, 9.0, 16.0]), tl, false),
+            b([6.5, 10.0, 6.5], [9.5, 12.5, 9.5], Some([6.0, 3.0, 10.0, 6.0]), tl, true),
+            b([7.25, 12.5, 7.25], [8.75, 14.0, 8.75], Some([7.0, 2.0, 9.0, 3.5]), tl, true),
+        ],
+        FLOWER_RED | FLOWER_YELLOW => vec![
+            b([7.5, 0.0, 7.5], [8.5, 10.0, 8.5], Some([7.0, 8.0, 8.0, 16.0]), tl, false),
+            b([5.0, 3.0, 7.5], [7.5, 4.0, 8.5], Some([7.0, 9.0, 8.0, 12.0]), tl, false),
+            b([8.5, 5.0, 7.5], [11.0, 6.0, 8.5], Some([7.0, 9.0, 8.0, 12.0]), tl, false),
+            b([6.0, 10.0, 6.0], [10.0, 12.5, 10.0], Some([5.0, 3.0, 10.0, 7.5]), tl, false),
+            b([7.0, 12.5, 7.0], [9.0, 13.5, 9.0], Some([7.0, 4.5, 8.0, 5.5]), tl, false),
+        ],
+        GLOW_SHROOM => vec![
+            b([7.0, 0.0, 7.0], [9.0, 6.0, 9.0], Some([5.0, 9.0, 6.0, 15.0]), tl, false),
+            b([4.0, 6.0, 4.0], [12.0, 8.5, 12.0], Some([2.0, 6.0, 9.0, 8.0]), tl, true),
+            b([5.5, 8.5, 5.5], [10.5, 9.5, 10.5], Some([3.0, 5.0, 8.0, 6.0]), tl, true),
+            b([11.5, 0.0, 3.5], [12.5, 3.0, 4.5], Some([11.0, 11.0, 12.0, 15.0]), tl, false),
+            b([10.0, 3.0, 2.0], [14.0, 4.5, 6.0], Some([9.0, 8.0, 14.0, 10.0]), tl, true),
+        ],
+        STALAGMITE => vec![
+            b([4.0, 0.0, 4.0], [12.0, 5.0, 12.0], Some([4.0, 11.0, 12.0, 16.0]), tl, false),
+            b([5.5, 5.0, 5.5], [10.5, 10.0, 10.5], Some([5.0, 6.0, 11.0, 11.0]), tl, false),
+            b([6.8, 10.0, 6.8], [9.2, 14.0, 9.2], Some([6.0, 2.0, 10.0, 6.0]), tl, false),
+            b([7.5, 14.0, 7.5], [8.5, 16.0, 8.5], Some([7.0, 0.0, 9.0, 2.0]), tl, false),
+        ],
+        STALACTITE => vec![
+            b([4.0, 11.0, 4.0], [12.0, 16.0, 12.0], Some([4.0, 0.0, 12.0, 5.0]), tl, false),
+            b([5.5, 6.0, 5.5], [10.5, 11.0, 10.5], Some([5.0, 5.0, 11.0, 10.0]), tl, false),
+            b([6.8, 2.0, 6.8], [9.2, 6.0, 9.2], Some([6.0, 10.0, 10.0, 14.0]), tl, false),
+            b([7.5, 0.0, 7.5], [8.5, 2.0, 8.5], Some([7.0, 14.0, 9.0, 16.0]), tl, false),
+        ],
+        CRYSTAL_SHARD => vec![
+            b([6.0, 0.0, 6.5], [9.5, 13.0, 9.5], Some([0.0, 0.0, 6.0, 16.0]), t::CRYSTAL, true),
+            b([6.8, 13.0, 7.2], [8.7, 15.0, 8.8], Some([2.0, 0.0, 5.0, 3.0]), t::CRYSTAL, true),
+            b([2.5, 0.0, 3.0], [5.0, 8.0, 5.5], Some([6.0, 4.0, 10.0, 16.0]), t::CRYSTAL, true),
+            b([10.5, 0.0, 10.0], [13.0, 9.5, 12.5], Some([10.0, 2.0, 14.0, 16.0]), t::CRYSTAL, true),
+            b([11.0, 0.0, 3.0], [12.5, 5.0, 4.5], Some([4.0, 8.0, 7.0, 16.0]), t::CRYSTAL, true),
+        ],
+        _ => vec![b([4.0, 0.0, 4.0], [12.0, 8.0, 12.0], None, tl, false)],
+    }
+}
+
+/// Emits all faces of a model. `push(pos, uv, face, emissive)` is called per vertex
+/// (4 per face, CCW from outside) followed by the index generation done by the caller.
+/// Returns quads as ([pos;4], [uv;4], face, emissive).
+pub fn quads(id: BlockId) -> Vec<([[f32; 3]; 4], [[f32; 2]; 4], usize, bool)> {
+    let mut out = Vec::new();
+    for bx in model(id) {
+        let (tu, tv) = crate::atlas::tile_uv(bx.tile);
+        let px = 1.0 / (crate::atlas::ATLAS as f32);
+        let mn = bx.min;
+        let mx = bx.max;
+        // 6 faces: +X -X +Y -Y +Z -Z ; corners listed CCW seen from outside
+        let faces: [(usize, [[f32; 3]; 4]); 6] = [
+            (0, [[mx[0], mn[1], mx[2]], [mx[0], mn[1], mn[2]], [mx[0], mx[1], mn[2]], [mx[0], mx[1], mx[2]]]),
+            (1, [[mn[0], mn[1], mn[2]], [mn[0], mn[1], mx[2]], [mn[0], mx[1], mx[2]], [mn[0], mx[1], mn[2]]]),
+            (2, [[mn[0], mx[1], mx[2]], [mx[0], mx[1], mx[2]], [mx[0], mx[1], mn[2]], [mn[0], mx[1], mn[2]]]),
+            (3, [[mn[0], mn[1], mn[2]], [mx[0], mn[1], mn[2]], [mx[0], mn[1], mx[2]], [mn[0], mn[1], mx[2]]]),
+            (4, [[mn[0], mn[1], mx[2]], [mx[0], mn[1], mx[2]], [mx[0], mx[1], mx[2]], [mn[0], mx[1], mx[2]]]),
+            (5, [[mx[0], mn[1], mn[2]], [mn[0], mn[1], mn[2]], [mn[0], mx[1], mn[2]], [mx[0], mx[1], mn[2]]]),
+        ];
+        for (f, corners) in faces {
+            let mut uvs = [[0f32; 2]; 4];
+            for k in 0..4 {
+                let c = corners[k];
+                // texel coordinates for this corner
+                let (u, v) = match bx.uv {
+                    Some(r) => {
+                        // map the face's own extents onto the rect
+                        let (a, amin, amax, bb, bmin, bmax) = match f {
+                            0 | 1 => (c[2], mn[2], mx[2], c[1], mn[1], mx[1]),
+                            4 | 5 => (c[0], mn[0], mx[0], c[1], mn[1], mx[1]),
+                            _ => (c[0], mn[0], mx[0], c[2], mn[2], mx[2]),
+                        };
+                        let fa = (a - amin) / (amax - amin).max(1e-3);
+                        let fb = (bb - bmin) / (bmax - bmin).max(1e-3);
+                        let v = if f == 2 || f == 3 { r[1] + fb * (r[3] - r[1]) } else { r[3] - fb * (r[3] - r[1]) };
+                        (r[0] + fa * (r[2] - r[0]), v)
+                    }
+                    None => match f {
+                        0 | 1 => (c[2], 16.0 - c[1]),
+                        4 | 5 => (c[0], 16.0 - c[1]),
+                        _ => (c[0], c[2]),
+                    },
+                };
+                let u = u.clamp(0.05, 15.95);
+                let v = v.clamp(0.05, 15.95);
+                uvs[k] = [tu + u * px, tv + v * px];
+            }
+            let pos = corners.map(|c| [c[0] / 16.0, c[1] / 16.0, c[2] / 16.0]);
+            out.push((pos, uvs, f, bx.emissive));
+        }
+    }
+    out
+}
