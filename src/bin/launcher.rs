@@ -361,6 +361,9 @@ impl Launcher {
             dl: None,
         };
         l.rescan();
+        if std::env::var("AETHER_LAUNCHER_UPDATED").is_ok() {
+            l.set_status(&format!("Launcher updated to build {}", LAUNCHER_BUILD), [0.5, 1.0, 0.7, 1.0]);
+        }
         // find the server, then check the saved session
         let tx = l.tx.clone();
         std::thread::spawn(move || {
@@ -979,6 +982,8 @@ impl EventHandler for Launcher {
             Some(false) => ("offline", [1.0, 0.7, 0.5, 0.9]),
         };
         fg.text_s(os, w - Batch::text_width(os, u) - 10.0 * u, top + 2.0 * u, u, oc);
+        let lb = format!("Launcher build {}", LAUNCHER_BUILD);
+        fg.text_s(&lb, w - Batch::text_width(&lb, (u * 0.75).max(1.0)) - 10.0 * u, top + 12.0 * u, (u * 0.75).max(1.0), [0.7, 0.7, 0.85, 0.7]);
 
         let py = ty0 + ts * 7.0 + 10.0 * u;
         let ph = h - py - 50.0 * u;
@@ -1267,7 +1272,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 3;
+const LAUNCHER_BUILD: u32 = 4;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.
@@ -1301,7 +1306,14 @@ fn self_update() -> bool {
     }
     let new = dir.join("launcher_new.exe");
     let _ = std::fs::remove_file(&new);
-    if download(&format!("{}AetherBlock%20Launcher.exe", REMOTE_BASE), &new).is_err() {
+    // cache-buster: GitHub's CDN may otherwise hand out the previous launcher for a few minutes
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if download(&format!("{}AetherBlock%20Launcher.exe?t={}", REMOTE_BASE, stamp), &new).is_err() {
+        return false;
+    }
+    // the very same file as ours (stale copy): nothing to do, try again next time
+    if std::fs::read(&new).ok() == std::fs::read(&me).ok() {
+        let _ = std::fs::remove_file(&new);
         return false;
     }
     // sanity check: a real Windows program of a sensible size

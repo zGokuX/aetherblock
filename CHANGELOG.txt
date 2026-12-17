@@ -1,3 +1,7 @@
+v0.18.3 - Launcher fixes
+- The launcher's self-update always fetches the newest launcher (it could get an old cached copy for a few minutes after a release) and tells you when it updated itself
+- The launcher shows its build number in the top-right corner
+
 v0.18.2 - Launcher: download progress and back to the launcher
 - Installing or updating shows how big the download is before you start, then a progress bar with megabytes downloaded, percentage, speed and time left
 - Quit Game now takes you back to the launcher instead of closing everything
