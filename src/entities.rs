@@ -92,6 +92,10 @@ fn params(k: Kind) -> Params {
             Deadwood => pr(0.35, 2.1, 1.1, 3.4, 0.0, 0.0),
             Crawler => pr(0.55, 0.75, 1.5, 4.6, 0.0, 0.0),
             Cinderling => pr(0.3, 1.0, 1.8, 5.0, 0.0, 0.0),
+            Boat => pr(0.6, 0.5, 0.0, 0.0, 0.0, 0.0),
+            MagmaWarden => pr(0.55, 2.0, 1.2, 3.2, 0.0, 0.0),
+            Skyray => pr(0.4, 0.3, 2.2, 6.0, 5.0, 1.6),
+            Puffkin => pr(0.3, 0.7, 1.0, 3.4, 4.0, 1.4),
         },
     }
 }
@@ -169,6 +173,10 @@ fn traits(sp: Species) -> Traits {
         Deadwood => t(Move::Walk, Temper::Aggressive, true, false, false, false, NONE, (3.0, "was clawed by a deadwood husk")),
         Crawler => t(Move::Walk, Temper::Aggressive, true, false, false, false, NONE, (2.5, "was bitten by a cave crawler")),
         Cinderling => t(Move::Lava, Temper::Aggressive, true, false, false, false, NONE, (2.0, "was burned by a cinderling")),
+        Boat => t(Move::Paddle, Temper::Calm, false, false, false, false, NONE, (0.0, "")),
+        MagmaWarden => t(Move::Lava, Temper::Aggressive, false, false, false, false, NONE, (7.0, "was crushed by the Magma Warden")),
+        Skyray => t(Move::Fly, Temper::Skittish, false, true, false, false, NONE, (0.0, "")),
+        Puffkin => t(Move::Walk, Temper::Calm, false, true, true, true, NONE, (0.0, "")),
     }
 }
 
@@ -275,6 +283,12 @@ pub enum Out {
     SetBlock([i32; 3], BlockId),
     /// a villager walks through a closed door
     OpenDoor([i32; 3]),
+    /// the boss throws a ball of fire (from, velocity)
+    Fireball(Vec3, Vec3),
+    /// the boss calls for help
+    Summon(Kind, Vec3),
+    /// the boss pounds the ground: everyone within the radius is hurt
+    Quake(Vec3, f32, f32),
     /// a creature died here: (where, what, was a baby)
     Died(Vec3, Kind, bool),
     /// something to pick up appears (an egg, sheared wool)
@@ -425,6 +439,9 @@ impl Ent {
             Kind::Animal(Species::Deer) => 1.15 * var,
             Kind::Animal(Species::Horse) => 1.55 * var,
             Kind::Animal(Species::Camel) => 1.6 * var,
+            Kind::Animal(Species::Boat) => 1.0,
+            Kind::Animal(Species::MagmaWarden) => 2.3,
+            Kind::Animal(Species::Skyray) => 1.4 * var,
             Kind::Animal(Species::Bear) if variant == 1 => 1.85 * var, // polar bears are the biggest
             Kind::Animal(Species::Bear) => 1.7 * var,
             Kind::Animal(Species::Cow) => 1.35 * var,
@@ -844,6 +861,7 @@ impl Ents {
             Ocean => &[(Fish, 0.12, 5), (Turtle, 0.01, 1)],
             Volcanic => &[(Lizard, 0.03, 1), (Salamander, 0.07, 2), (Crow, 0.02, 2)],
             Deadlands => &[(Crow, 0.08, 3), (Bat, 0.05, 3), (Wolf, 0.015, 2), (Scorpion, 0.02, 1)],
+            Aether => &[(Puffkin, 0.12, 3), (Skyray, 0.08, 3), (Butterfly, 0.05, 2)],
         };
         for (gi, (sp, chance, max)) in groups.iter().enumerate() {
             if r(10 + gi as u32) > *chance {
@@ -857,6 +875,9 @@ impl Ents {
                 let x = ox + (r(50 + k * 7 + gi as u32) * 5.0) as i32 - 2;
                 let z = oz + (r(60 + k * 7 + gi as u32) * 5.0) as i32 - 2;
                 let ground = tg.column(x, z).height;
+                if ground < 0 {
+                    continue; // open sky
+                }
                 // where does this creature live?
                 let pos = match tr.mv {
                     Move::Swim => {
@@ -1207,6 +1228,13 @@ impl Ents {
                 }
             }
             match e.kind {
+                // a boat just floats where it was left
+                Kind::Animal(Species::Boat) => {
+                    e.vel.x *= (-dt * 2.0).exp();
+                    e.vel.z *= (-dt * 2.0).exp();
+                    e.state = State::Idle;
+                }
+                Kind::Animal(Species::MagmaWarden) => warden_ai(e, dt, ctx, np, rr, &mut out),
                 Kind::Animal(sp) if sp.hostile() => hostile_ai(e, sp, dt, ctx, np, rr, &mut out),
                 Kind::Animal(sp) => match traits(sp).mv {
                     Move::Fly => flyer_ai(e, sp, dt, ctx, np, rr),
@@ -1232,7 +1260,8 @@ impl Ents {
             }
             // lava burns everything except salamanders
             let fb = ctx.w.block(e.pos.x.floor() as i32, (e.pos.y + 0.2).floor() as i32, e.pos.z.floor() as i32);
-            if is_lava(fb) && e.kind != Kind::Animal(Species::Salamander) && e.dying <= 0.0 {
+            let fireproof = matches!(e.kind, Kind::Animal(Species::Salamander | Species::Cinderling | Species::MagmaWarden));
+            if is_lava(fb) && !fireproof && e.dying <= 0.0 {
                 e.health = 0.0;
                 e.dying = 0.001;
                 e.say = None;
@@ -1316,6 +1345,14 @@ impl Ents {
         }
         let Kind::Animal(sp) = e.kind else { return Used::Nothing };
         let top = e.pos + Vec3::new(0.0, e.height(), 0.0);
+        if sp == Species::Boat {
+            if e.rider.is_some() {
+                return Used::Nothing;
+            }
+            e.tame = 1.0;
+            e.saddled = true;
+            return Used::Mount;
+        }
         if sp.mount() {
             if creative && e.baby <= 0.0 && item != SADDLE {
                 // creative: every horse is ready to ride
@@ -1925,6 +1962,78 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
 /// highest solid block under a point (searching down a little)
 fn self_rand(seed: u32, t: f32) -> f32 {
     (hashu(seed, (t * 1000.0) as u32) % 10000) as f32 / 10000.0
+}
+
+/// the Magma Warden guards its chamber: slams up close, throws fire from afar, pounds the ground
+/// and calls cinderlings; it gets angrier when half its strength is gone
+fn warden_ai(e: &mut Ent, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32)>, rr: [f32; 4], out: &mut Vec<Out>) {
+    let p = params(e.kind);
+    let w = ctx.w;
+    let home = *e.target.get_or_insert(e.pos);
+    let rage = if e.health < max_health(e.kind) * 0.5 { 1.6 } else { 1.0 };
+    e.egg_t -= dt * rage; // fire
+    e.love_cd -= dt * rage; // summons
+    e.timer -= dt * rage; // quake
+    let target = np.filter(|n| ctx.hostile && n.3 < 26.0 && (n.1 - home).length() < 30.0);
+    let Some((pid, pp, _, d)) = target else {
+        // nobody around: walk back to the middle of the chamber and wait
+        if (e.pos - home).length() > 2.0 {
+            e.steer(w, home, p.walk, dt, false);
+        } else {
+            e.vel.x *= 0.8;
+            e.vel.z *= 0.8;
+            e.state = State::Idle;
+        }
+        e.expr = expr::NEUTRAL;
+        return;
+    };
+    e.state = State::Charge;
+    e.partner = Some(pid);
+    e.expr = expr::ANGRY;
+    let want = wrap(yaw_of(pp - e.pos) - e.yaw);
+    e.head_yaw += (want.clamp(-0.8, 0.8) - e.head_yaw) * (dt * 5.0).min(1.0);
+    if (e.pos - home).length() < 16.0 && d > 2.6 {
+        e.steer(w, pp, p.run * if rage > 1.0 { 1.25 } else { 1.0 }, dt, false);
+    } else {
+        e.vel.x *= 0.8;
+        e.vel.z *= 0.8;
+        if d > 0.5 {
+            e.yaw += wrap(yaw_of(pp - e.pos) - e.yaw) * (dt * 4.0).min(1.0);
+        }
+    }
+    let dir = Vec3::new(pp.x - e.pos.x, 0.0, pp.z - e.pos.z).normalize_or(Vec3::X);
+    // slam
+    if d < 3.4 && (pp.y - e.pos.y).abs() < 3.0 && e.atk_cd <= 0.0 {
+        e.atk_cd = 1.6 / rage;
+        e.wave = 1.0;
+        out.push(Out::Push { by: pid, vel: dir * 9.0 + Vec3::new(0.0, 6.0, 0.0), dmg: 7.0, why: "was crushed by the Magma Warden" });
+    }
+    // ground pound
+    if d < 8.0 && e.timer <= 0.0 && e.on_ground {
+        e.timer = 9.0 + rr[0] * 4.0;
+        e.vel.y = 7.0;
+        out.push(Out::Quake(e.pos, 7.0, 4.0));
+    }
+    // fire from afar
+    if d > 4.0 && e.egg_t <= 0.0 {
+        e.egg_t = 3.5 + rr[1] * 2.5;
+        let from = e.pos + Vec3::new(0.0, 4.2, 0.0) + dir * 1.2;
+        let to = pp + Vec3::new(0.0, 0.9, 0.0);
+        let flat = Vec3::new(to.x - from.x, 0.0, to.z - from.z);
+        let t = (flat.length() / 16.0).max(0.35);
+        // a lob that lands on the target with gravity 12
+        let vel = flat / t + Vec3::new(0.0, (to.y - from.y) / t + 6.0 * t, 0.0);
+        out.push(Out::Fireball(from, vel));
+        e.wave = 0.6;
+    }
+    // call for help
+    if e.love_cd <= 0.0 {
+        e.love_cd = 18.0 + rr[2] * 8.0;
+        for k in 0..2 {
+            let a = rr[3] * std::f32::consts::TAU + k as f32 * 3.0;
+            out.push(Out::Summon(Kind::Animal(Species::Cinderling), e.pos + Vec3::new(a.cos() * 3.0, 0.5, a.sin() * 3.0)));
+        }
+    }
 }
 
 /// monsters: hunt the nearest player in survival, wander otherwise
@@ -2560,6 +2669,10 @@ pub fn max_health(k: Kind) -> f32 {
             Deadwood => 16.0,
             Crawler => 12.0,
             Cinderling => 8.0,
+            Boat => 6.0,
+            MagmaWarden => 160.0,
+            Skyray => 6.0,
+            Puffkin => 8.0,
         },
     }
 }

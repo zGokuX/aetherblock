@@ -295,6 +295,25 @@ impl Stage {
                 }
             }
         }
+        // waypoints and your grave
+        for (name, p) in &self.waypoints {
+            if let Some((sx, sy)) = to_screen(*p) {
+                b.rect(sx - 3.0 * t, sy - 3.0 * t, 6.0 * t, 6.0 * t, [0.0, 0.0, 0.0, 0.8]);
+                b.rect(sx - 2.0 * t, sy - 2.0 * t, 4.0 * t, 4.0 * t, [0.4, 0.85, 1.0, 1.0]);
+                if big {
+                    b.text_s(name, sx + 5.0 * t, sy - 3.0 * t, (sc * 0.75).max(1.0), [0.75, 0.95, 1.0, 1.0]);
+                }
+            }
+        }
+        if let Some(g) = self.grave_at {
+            if let Some((sx, sy)) = to_screen(Vec3::new(g[0] as f32, g[1] as f32, g[2] as f32)) {
+                b.rect(sx - 1.0 * t, sy - 4.0 * t, 2.0 * t, 8.0 * t, [0.9, 0.9, 0.95, 1.0]);
+                b.rect(sx - 3.0 * t, sy - 2.0 * t, 6.0 * t, 2.0 * t, [0.9, 0.9, 0.95, 1.0]);
+                if big {
+                    b.text_s("Grave", sx + 5.0 * t, sy - 3.0 * t, (sc * 0.75).max(1.0), [0.9, 0.9, 0.95, 1.0]);
+                }
+            }
+        }
         // you: a dot and a little line showing where you look
         let (cx, cy) = (x + s * 0.5, y + s * 0.5);
         let dir = (self.player.yaw.sin(), -self.player.yaw.cos());
@@ -307,7 +326,7 @@ impl Stage {
             let ts = (sc * 0.8).max(1.0);
             centered(b, "MAP", x + s * 0.5, y - 14.0 * sc, sc, [1.0, 0.85, 0.5, 1.0]);
             centered(b, "N", x + s * 0.5, y + 4.0 * t, ts, [1.0, 1.0, 1.0, 0.9]);
-            let info = format!("X {}  Z {}   Scroll: zoom ({} blocks)   M / Esc: close", me.x.floor(), me.z.floor(), (span as i32));
+            let info = format!("X {}  Z {}   Scroll: zoom ({} blocks)   N: mark a waypoint here   Right click a waypoint: remove   M / Esc: close", me.x.floor(), me.z.floor(), (span as i32));
             centered(b, &info, x + s * 0.5, y + s + 6.0 * sc, ts, [0.9, 0.9, 1.0, 0.85]);
         }
     }
@@ -361,6 +380,15 @@ impl Stage {
             }
             let dist = Vec3::new(d.x, 0.0, d.z).length();
             centered(b, &format!("Home {} m", dist as i32), w * 0.5, y0 + bh + 3.0 * sc, (sc * 0.75).max(1.0), [0.95, 0.85, 0.5, 0.9]);
+        }
+        for (name, p) in &self.waypoints {
+            let d = *p - self.player.pos;
+            if let Some(px) = place(d.x.atan2(-d.z)) {
+                b.rect(px - 1.5 * sc, y0 + 2.0 * sc, 3.0 * sc, bh - 4.0 * sc, [0.4, 0.85, 1.0, 0.9]);
+                let s = (sc * 0.6).max(1.0);
+                let txt = format!("{} {}m", name, Vec3::new(d.x, 0.0, d.z).length() as i32);
+                centered(b, &txt, px, y0 + bh + 14.0 * sc, s, [0.75, 0.95, 1.0, 0.9]);
+            }
         }
         b.rect(w * 0.5 - 0.5 * sc, y0 + 1.0 * sc, sc, bh - 2.0 * sc, [1.0, 0.3, 0.3, 0.9]);
     }

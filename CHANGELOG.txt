@@ -1,3 +1,16 @@
+v0.19.0 - The Aether, the Magma Warden and much more
+- The Aether Isles: craft a Portal (Heart of Magma + 8 Aether Shards + 4 obsidian), stand in it and you travel to floating islands of skystone and turquoise grass, with cloud banks, aether trees, ruined shrines with treasure, Sky Ore (smelts into Zephyrite) and new creatures (puffkins and skyrays). A portal back appears where you land; fall off an island and you drop back home
+- The Magma Warden: every great volcano hides a chamber in its heart, reached by a tunnel in its side, where a giant of lava waits. It slams, throws fire, pounds the ground and calls cinderlings (with a boss bar). It drops the Heart of Magma, Aether Shards and obsidian
+- Armour: leather, iron and zephyrite helmets, chestplates, leggings and boots, worn in the new slots of the inventory (Shift-click to wear) and visible on your character, also to friends. Armour absorbs damage and wears down
+- Shield: hold right click to block hits from the front
+- Bow and arrows: hold right click to draw, let go to shoot; arrows can be picked up again. Bows use Crawler silk, arrows use feathers
+- Boats: put one on the water and get in; Shift to get out. Fishing rod: cast with right click, right click again when a fish bites; you may catch fish, junk or treasure. Raw fish cooks in the furnace
+- Villager favours: every villager has a favour in their trade window (bring them something or defeat monsters near the village) and pays in Aether Shards
+- Achievements: 18 goals ("Best Friends", "Hot Stuff", "Heart of the Volcano"...), with a toast when you earn one, a list in the pause menu, and friends in your world hear about it
+- New building blocks: stone bricks, stairs, slabs and walls (cobblestone, stone bricks, planks, dark planks), painted planks (red, blue, green) and coloured wool (8 colours, dyed with flowers and plants)
+- Waypoints: press N on the map to mark a place ("Home", "Village"...); they show on the map, on the compass and in the world, and are shared with friends; right click one on the map to remove it
+- Graves: when you die your things wait in a grave where you fell (marked on the map); right click it to get everything back
+
 v0.18.6 - One button in the launcher
 - The launcher has a single main button: INSTALL when the game is not installed yet, UPDATE when a new version is out, and PLAY once everything is up to date (during a download it shows DOWNLOADING)
 

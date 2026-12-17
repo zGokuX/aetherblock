@@ -157,6 +157,7 @@ pub enum Biome {
     SnowyPeaks,
     Volcanic,
     Deadlands,
+    Aether,
 }
 
 impl Biome {
@@ -175,6 +176,7 @@ impl Biome {
             Biome::SnowyPeaks => "Frozen Summits",
             Biome::Volcanic => "Cinderpeak Wastes",
             Biome::Deadlands => "Withered Barrens",
+            Biome::Aether => "Aether Isles",
         }
     }
 }
@@ -239,6 +241,28 @@ pub struct Volcano {
 }
 
 pub const VOLCANO_CELL: i32 = 560;
+/// the Aether islands are a far-off region of the same world: portals add this to x
+pub const AETHER_X: i32 = 60_000;
+/// everything east of this is sky
+pub const AETHER_START: i32 = 52_000;
+/// the size of one island cell
+const ISLE: i32 = 56;
+
+pub fn in_aether(x: f32) -> bool {
+    x >= AETHER_START as f32
+}
+
+/// one floating island
+#[derive(Clone, Copy)]
+pub struct Isle {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub r: f32,
+    pub seed: u32,
+}
+/// volcanoes at least this tall have a heart chamber with a guardian
+pub const GREAT_VOLCANO: f32 = 100.0;
 
 impl Generator {
     pub fn new(seed: u64) -> Self {
@@ -281,6 +305,71 @@ impl Generator {
         Some(Volcano { x, z, r: 62.0 + r(1) * 34.0, h: 72.0 + r(2) * 50.0, crater: 8.0 + r(3) * 5.0, seed: hh })
     }
 
+    /// the hearts of the great volcanoes, where the Magma Warden waits: (volcano seed, floor centre)
+    pub fn chambers_near(&self, x: i32, z: i32, pad: i32) -> Vec<(u32, [i32; 3])> {
+        self.volcanoes_near(x, z, pad).into_iter().filter(|v| v.h >= GREAT_VOLCANO).map(|v| (v.seed, self.chamber_of(&v))).collect()
+    }
+
+    pub fn chamber_of(&self, v: &Volcano) -> [i32; 3] {
+        // the land beside the mountain sets the height of the chamber floor
+        let base = self.column(v.x + v.r as i32 + 8, v.z).height.min(self.column(v.x - v.r as i32 - 8, v.z).height);
+        [v.x, base + 3, v.z]
+    }
+
+    /// carve the heart chamber (and the tunnel that leads to it) into a chunk
+    fn carve_chamber(&self, b: &mut [u8], bx: i32, bz: i32, v: &Volcano) {
+        let [cx, fy, cz] = self.chamber_of(v);
+        let (rx, ry) = (12.0f32, 8.0f32);
+        let s = self.seed as u32;
+        let tunnel_end = cx + v.r as i32 + 6;
+        for lz in 0..CW as i32 {
+            for lx in 0..CW as i32 {
+                let (x, z) = (bx + lx, bz + lz);
+                let (dx, dz) = ((x - cx) as f32, (z - cz) as f32);
+                let in_tunnel = x > cx && x <= tunnel_end && (z - cz).abs() <= 1;
+                let tunnel_wall = x > cx && x <= tunnel_end && (z - cz).abs() == 2;
+                if dx.abs() > rx + 2.0 && !in_tunnel && !tunnel_wall {
+                    continue;
+                }
+                if dz.abs() > rx + 2.0 && !in_tunnel && !tunnel_wall {
+                    continue;
+                }
+                let hd = (dx * dx + dz * dz).sqrt();
+                for y in (fy - 2).max(1)..(fy + ry as i32 + 2).min(CH as i32 - 1) {
+                    let i = idx(lx as usize, y as usize, lz as usize);
+                    let dy = (y - fy) as f32;
+                    let d = ((dx / rx).powi(2) + (dy.max(0.0) / ry).powi(2) + (dz / rx).powi(2)).sqrt();
+                    if y >= fy && d < 1.0 {
+                        b[i] = AIR;
+                        // magma pillars hold up the roof
+                        for (px, pz) in [(6, 0), (-6, 0), (0, 6), (0, -6)] {
+                            if (x - cx - px).abs() <= 1 && (z - cz - pz).abs() <= 1 {
+                                b[i] = if (y + x + z) % 3 == 0 { MAGMA } else { BASALT };
+                            }
+                        }
+                    } else if y == fy - 1 && hd < rx + 1.0 {
+                        // the floor, with a ring of lava around the arena
+                        b[i] = if hd > 9.2 && hd < 10.6 { LAVA } else if rnd(hash3(x, y, z, s + 77)) < 0.12 { MAGMA } else { BASALT };
+                    } else if d >= 1.0 && d < 1.3 && y >= fy - 1 {
+                        b[i] = if rnd(hash3(x, y, z, s + 78)) < 0.2 { OBSIDIAN } else { BASALT };
+                    }
+                    // the tunnel in from the mountain's side
+                    if in_tunnel && y >= fy && y < fy + 4 && d >= 0.9 {
+                        b[i] = AIR;
+                    } else if in_tunnel && y == fy - 1 {
+                        b[i] = BASALT;
+                    } else if (tunnel_wall || (in_tunnel && y == fy + 4)) && y >= fy - 1 && y <= fy + 4 && d >= 1.0 && b[i] != AIR {
+                        b[i] = BASALT;
+                    }
+                    // lights along the tunnel
+                    if in_tunnel && y == fy + 3 && (z - cz).abs() == 1 && (x - cx) % 6 == 0 && d >= 1.0 {
+                        b[i] = MAGMA;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn volcanoes_near(&self, x: i32, z: i32, pad: i32) -> Vec<Volcano> {
         let mut v = Vec::new();
         for gz in (z - pad).div_euclid(VOLCANO_CELL)..=(z + pad).div_euclid(VOLCANO_CELL) {
@@ -293,7 +382,180 @@ impl Generator {
         v
     }
 
+    /// the island of a grid cell (every cell has one, of varying size)
+    pub fn isle_in(&self, gx: i32, gz: i32) -> Isle {
+        let s = self.seed as u32;
+        let h = hash2(gx, gz, s + 7100);
+        let r = |k: u32| rnd(hash2(gx * 13 + k as i32, gz * 7 - k as i32, s + 7101));
+        let x = gx * ISLE + 14 + (h % (ISLE as u32 - 28)) as i32;
+        let z = gz * ISLE + 14 + ((h >> 11) % (ISLE as u32 - 28)) as i32;
+        let big = r(1) < 0.25;
+        Isle { x, z, y: 150 + (r(2) * 60.0) as i32, r: if big { 17.0 + r(3) * 7.0 } else { 7.0 + r(3) * 8.0 }, seed: h }
+    }
+
+    /// top and bottom of the island ground at a column (None = open sky)
+    pub fn isle_column(&self, x: i32, z: i32) -> Option<(i32, i32, Isle)> {
+        let (gx, gz) = (x.div_euclid(ISLE), z.div_euclid(ISLE));
+        let mut best: Option<(i32, i32, Isle)> = None;
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let is = self.isle_in(gx + dx, gz + dz);
+                let (fx, fz) = ((x - is.x) as f32, (z - is.z) as f32);
+                let ang = fz.atan2(fx);
+                let wob = 1.0 + 0.18 * self.detail.n2(ang * 1.7 + is.seed as f32 * 0.001, 5.1) + 0.06 * (ang * 5.0 + (is.seed % 7) as f32).sin();
+                let rr = is.r * wob;
+                let d = (fx * fx + fz * fz).sqrt();
+                if d >= rr {
+                    continue;
+                }
+                let f = 1.0 - d / rr;
+                let top = is.y + (f.sqrt() * 3.0 + self.detail.n2(x as f32 / 9.0, z as f32 / 9.0) * 1.5 * f) as i32;
+                let bottom = is.y - (f.powf(0.7) * rr * 0.9 + self.detail.n2(x as f32 / 5.0 + 30.0, z as f32 / 5.0) * 2.0) as i32;
+                if best.map(|b| top > b.0).unwrap_or(true) {
+                    best = Some((top, bottom, is));
+                }
+            }
+        }
+        best
+    }
+
+    /// a chunk of the Aether: floating islands of skystone with turquoise grass, sky ore,
+    /// aether trees, cloud banks and old ruins
+    fn generate_aether(&self, cx: i32, cz: i32) -> Vec<u8> {
+        let mut b = vec![AIR; CW * CW * CH];
+        let s = self.seed as u32;
+        let bx = cx * CW as i32;
+        let bz = cz * CW as i32;
+        for lz in 0..CW {
+            for lx in 0..CW {
+                let (x, z) = (bx + lx as i32, bz + lz as i32);
+                if let Some((top, bottom, _)) = self.isle_column(x, z) {
+                    for y in bottom.max(2)..=top {
+                        let r = rnd(hash3(x, y, z, s + 7200));
+                        b[idx(lx, y as usize, lz)] = if y == top {
+                            SKYGRASS
+                        } else if y < top - 2 && r < 0.025 {
+                            SKY_ORE
+                        } else if y < top - 3 && r < 0.04 {
+                            AETHER_ORE
+                        } else if y >= top - 2 && r < 0.3 {
+                            CLOUD
+                        } else {
+                            SKYSTONE
+                        };
+                    }
+                    // little crystals and flowers on the grass
+                    let r = rnd(hash2(x, z, s + 7201));
+                    if (top as usize) + 1 < CH {
+                        if r < 0.025 {
+                            b[idx(lx, top as usize + 1, lz)] = CRYSTAL_SHARD;
+                        } else if r < 0.2 {
+                            b[idx(lx, top as usize + 1, lz)] = TALL_GRASS;
+                        }
+                    }
+                }
+                // banks of cloud drifting between the islands
+                let (xf, zf) = (x as f32, z as f32);
+                let c = self.hum.n2(xf / 40.0 + 500.0, zf / 40.0) + self.detail.n2(xf / 12.0, zf / 12.0) * 0.3;
+                if c > 0.42 {
+                    let thick = ((c - 0.42) * 10.0).min(3.0) as i32;
+                    let cy = 128 + (self.temp.n2(xf / 120.0, zf / 120.0 + 90.0) * 20.0) as i32;
+                    for y in (cy - thick)..=(cy + thick / 2) {
+                        let i = idx(lx, y as usize, lz);
+                        if b[i] == AIR {
+                            b[i] = CLOUD;
+                        }
+                    }
+                }
+            }
+        }
+        // trees and ruins of the islands whose centre is in or near this chunk
+        let (g0x, g0z) = ((bx - 24).div_euclid(ISLE), (bz - 24).div_euclid(ISLE));
+        let (g1x, g1z) = ((bx + CW as i32 + 24).div_euclid(ISLE), (bz + CW as i32 + 24).div_euclid(ISLE));
+        for gz in g0z..=g1z {
+            for gx in g0x..=g1x {
+                let is = self.isle_in(gx, gz);
+                // aether trees around the island
+                let n = (is.r / 4.0) as i32;
+                for k in 0..n {
+                    let a = rnd(hash2(is.x + k, is.z, s + 7300)) * std::f32::consts::TAU;
+                    let d = rnd(hash2(is.x, is.z + k, s + 7301)) * is.r * 0.65;
+                    let (tx, tz) = (is.x + (a.cos() * d) as i32, is.z + (a.sin() * d) as i32);
+                    let Some((top, _, _)) = self.isle_column(tx, tz) else { continue };
+                    self.aether_tree(&mut b, bx, bz, tx, top + 1, tz, is.seed.wrapping_add(k as u32));
+                }
+                // a ruined shrine with treasure on the big islands
+                if is.r > 17.0 {
+                    let Some((top, _, _)) = self.isle_column(is.x, is.z) else { continue };
+                    let base = top + 1;
+                    for dz in -4..=4i32 {
+                        for dx in -4..=4i32 {
+                            let (x, z) = (is.x + dx, is.z + dz);
+                            let (lx, lz) = (x - bx, z - bz);
+                            if lx < 0 || lz < 0 || lx >= CW as i32 || lz >= CW as i32 {
+                                continue;
+                            }
+                            let ring = dx.abs().max(dz.abs());
+                            let r = rnd(hash3(x, base, z, s + 7400));
+                            b[idx(lx as usize, (base - 1) as usize, lz as usize)] = if r < 0.7 { STONE_BRICKS } else { SKYSTONE };
+                            for y in base..base + 5 {
+                                b[idx(lx as usize, y as usize, lz as usize)] = AIR;
+                            }
+                            // broken pillars at the corners
+                            if ring == 4 && dx.abs() == 4 && dz.abs() == 4 {
+                                let hgt = 2 + (r * 4.0) as i32;
+                                for y in base..base + hgt {
+                                    b[idx(lx as usize, y as usize, lz as usize)] = STONE_BRICKS;
+                                }
+                            }
+                            if dx == 0 && dz == 0 {
+                                b[idx(lx as usize, base as usize, lz as usize)] = ANCIENT_CHEST;
+                            }
+                            if ring == 1 && (dx == 0 || dz == 0) {
+                                b[idx(lx as usize, base as usize, lz as usize)] = SLAB0 + 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        b
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn aether_tree(&self, b: &mut [u8], bx: i32, bz: i32, x: i32, y: i32, z: i32, seed: u32) {
+        let h = 4 + (seed % 3) as i32;
+        let mut put = |x: i32, y: i32, z: i32, id: u8, over: bool| {
+            let (lx, lz) = (x - bx, z - bz);
+            if lx < 0 || lz < 0 || lx >= CW as i32 || lz >= CW as i32 || y < 1 || y >= CH as i32 - 1 {
+                return;
+            }
+            let i = idx(lx as usize, y as usize, lz as usize);
+            if over || b[i] == AIR {
+                b[i] = id;
+            }
+        };
+        for dy in -2..=2i32 {
+            let rad: i32 = if dy.abs() == 2 { 1 } else { 2 };
+            for dz in -rad..=rad {
+                for dx in -rad..=rad {
+                    if dx.abs() == rad && dz.abs() == rad && (seed >> (dx + dz + 4) as u32) & 1 == 0 {
+                        continue;
+                    }
+                    put(x + dx, y + h + dy, z + dz, AETHER_LEAVES, false);
+                }
+            }
+        }
+        for k in 0..h + 1 {
+            put(x, y + k, z, AETHER_LOG, true);
+        }
+    }
+
     pub fn column(&self, x: i32, z: i32) -> Column {
+        if x >= AETHER_START {
+            let h = self.isle_column(x, z).map(|c| c.0).unwrap_or(-100);
+            return Column { height: h, biome: Biome::Aether, lava: 0, lava_flow: false, volcano: 0.0 };
+        }
         let xf = x as f32;
         let zf = z as f32;
         // domain warp so features don't look grid-aligned
@@ -490,6 +752,9 @@ impl Generator {
     }
 
     pub fn generate(&self, cx: i32, cz: i32) -> Vec<u8> {
+        if cx * CW as i32 >= AETHER_START {
+            return self.generate_aether(cx, cz);
+        }
         let mut b = vec![AIR; CW * CW * CH];
         const M: i32 = 2; // border for water-safety checks
         const RW: usize = CW + 2 * M as usize;
@@ -741,6 +1006,13 @@ impl Generator {
                         }
                     }
                 }
+            }
+        }
+
+        // ---- the hearts of the great volcanoes ----
+        for vo in self.volcanoes_near(bx + 8, bz + 8, 150) {
+            if vo.h >= GREAT_VOLCANO {
+                self.carve_chamber(&mut b, bx, bz, &vo);
             }
         }
 
@@ -1777,6 +2049,7 @@ mod tests {
                     SnowyPeaks => [250, 250, 255],
                     Volcanic => if c.lava > 0 || c.lava_flow { [255, 90, 20] } else { shade(0.35, 0.22, 0.2) },
                     Deadlands => shade(0.6, 0.58, 0.5),
+                    Aether => shade(0.5, 0.85, 0.8),
                 };
                 out.extend_from_slice(&px);
             }

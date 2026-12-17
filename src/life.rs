@@ -57,7 +57,7 @@ impl Stage {
         }
         if let Some(m) = &self.mp {
             for r in m.players.values() {
-                if r.st.held == crate::blocks::WHEAT || r.st.held == crate::blocks::HAY {
+                if r.st.held == crate::blocks::WHEAT as u16 || r.st.held == crate::blocks::HAY as u16 {
                     lure.push(r.pos);
                 }
             }
@@ -135,6 +135,18 @@ impl Stage {
                 Out::Drop(p, item, n) => self.spawn_drop(item, n, p),
                 Out::Hearts(p) => self.hearts(p),
                 Out::Died(p, kind, baby) => {
+                    self.goals_death(p, kind);
+                    if kind == Kind::Animal(crate::character::Species::MagmaWarden) {
+                        let near = self.tgen.chambers_near(p.x as i32, p.z as i32, 600).into_iter().find(|(_, c)| (Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) - p).length() < 40.0);
+                        if let Some((seed, _)) = near {
+                            self.boss_defeated(seed);
+                        }
+                        if let Some(m) = &self.mp {
+                            let mut w = W::new();
+                            w.u32(0).u8(net::M_CHAT).str("").str(crate::combat::BOSS_DOWN);
+                            m.conn.send(w.b);
+                        }
+                    }
                     if self.survival && !baby {
                         for (item, n) in death_drops(kind, self.rand(), self.rand()) {
                             self.spawn_drop(item, n, p);
@@ -152,10 +164,13 @@ impl Stage {
                 }
                 Out::Push { by, vel, dmg, why } => {
                     if by == 0 || Some(by) == self.mp.as_ref().map(|m| m.my_id) {
-                        self.player.vel += vel;
-                        self.hurt(dmg, why);
+                        let from = self.player.pos - Vec3::new(vel.x, 0.0, vel.z).normalize_or_zero() * 2.0;
+                        let blocked = self.gear.blocking;
+                        self.player.vel += if blocked { vel * 0.3 } else { vel };
+                        self.hurt_from(dmg, why, from);
                     }
                 }
+                o @ (Out::Fireball(..) | Out::Summon(..) | Out::Quake(..)) => self.boss_out(o),
                 Out::SetBlock(p, id) => {
                     if self.world.set(p[0], p[1], p[2], id) {
                         self.fluids.notify(&self.world, p);
@@ -415,6 +430,11 @@ impl Stage {
                 }
             }
             entities::Used::Message(m) => self.say(m),
+        }
+        if let Some(e) = self.ents.get(id) {
+            if e.kind == Kind::Animal(crate::character::Species::Horse) && e.tame >= 1.0 {
+                self.achieve(crate::quests::ach::TAME);
+            }
         }
         self.swing = 1.0;
         true
@@ -809,6 +829,14 @@ pub fn death_drops(k: Kind, r1: f32, r2: f32) -> Vec<(u16, u16)> {
             v.push((COAL, n(0, 1, r2)));
         }
         S::Crawler => v.push((SILK, n(1, 2, r1))),
+        S::MagmaWarden => {
+            v.push((HEART_OF_MAGMA, 1));
+            v.push((AETHER_SHARD, n(6, 10, r1)));
+            v.push((crate::blocks::OBSIDIAN as u16, n(2, 4, r2)));
+        }
+        S::Boat => v.push((BOAT, 1)),
+        S::Puffkin => v.push((crate::blocks::WOOL_BLOCK as u16, n(1, 2, r1))),
+        S::Skyray => v.push((FEATHER, n(1, 2, r1))),
         S::Cinderling => {
             v.push((EMBER, 1));
             v.push((crate::blocks::SULFUR as u16, n(0, 1, r2)));

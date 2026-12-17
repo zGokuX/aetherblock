@@ -11,6 +11,7 @@ use glam::Vec3;
 pub fn mount_stats(sp: Species) -> ((f32, f32, f32), f32) {
     match sp {
         Species::Camel => ((5.0, 8.4, 9.6), 1.3),
+        Species::Boat => ((4.0, 7.0, 0.0), 0.05),
         _ => ((6.2, 11.5, 11.2), 1.02),
     }
 }
@@ -19,7 +20,7 @@ impl Stage {
     pub fn mount(&mut self, id: u32, sp: Species) {
         let Some(e) = self.ents.get(id) else { return };
         let pos = e.pos;
-        let size = e.size() / if sp == Species::Camel { 1.6 } else { 1.55 };
+        let size = if sp == Species::Boat { 1.0 } else { e.size() / if sp == Species::Camel { 1.6 } else { 1.55 } };
         let (stats, seat) = mount_stats(sp);
         self.riding = Some((id, sp));
         self.player.pos = pos;
@@ -27,16 +28,18 @@ impl Stage {
         self.player.flying = false;
         self.player.mount = Some(stats);
         self.player.seat = seat * size;
+        self.player.boat = sp == Species::Boat;
         if self.mp_role() == Some(Role::Client) {
             self.ents.set_rider(id, Some(u32::MAX));
         }
-        self.say("Shift to get off");
+        self.say(if sp == Species::Boat { "Shift to get out" } else { "Shift to get off" });
     }
 
     pub fn dismount(&mut self) {
         let Some((id, _)) = self.riding.take() else { return };
         self.player.mount = None;
         self.player.seat = 0.0;
+        self.player.boat = false;
         // step off to the side if there is room
         let right = Vec3::new(self.player.yaw.cos(), 0.0, self.player.yaw.sin());
         for off in [right * 1.3, -right * 1.3, Vec3::ZERO] {

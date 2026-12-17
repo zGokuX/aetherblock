@@ -31,6 +31,10 @@ mod riding;
 mod trade;
 mod map;
 mod friends;
+mod combat;
+mod quests;
+mod outdoors;
+mod aether;
 
 use audio::{Amb, Audio, Sfx};
 use blocks::*;
@@ -126,6 +130,7 @@ pub enum Screen {
     Trade,
     Map,
     Friends,
+    Achievements,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -260,6 +265,18 @@ struct Stage {
     pub riding: Option<(u32, character::Species)>,
     /// villager whose stall opens shortly after talking
     pub trade_with: Option<u32>,
+    pub gear: combat::Gear,
+    pub goals: quests::Goals,
+    pub waypoints: Vec<(String, Vec3)>,
+    pub wp_input: Option<String>,
+    pub bobber: Option<outdoors::Bobber>,
+    pub grave_at: Option<[i32; 3]>,
+    pub bosses_done: std::collections::HashSet<u32>,
+    /// effects from other players, handled after the network messages
+    pub fx_queue: Vec<(u32, u8, Vec3, Vec3, String)>,
+    /// boats from the save, put back once the ground around them is loaded
+    pub boats_pending: Option<String>,
+    pub portal: aether::Portal,
     pub trade_open_t: f32,
     pub monster_t: f32,
     pub map: map::MapState,
@@ -513,6 +530,16 @@ impl Stage {
             friend_note: (String::new(), 0.0),
             riding: None,
             trade_with: None,
+            gear: Default::default(),
+            goals: Default::default(),
+            waypoints: Vec::new(),
+            wp_input: None,
+            bobber: None,
+            grave_at: None,
+            bosses_done: Default::default(),
+            fx_queue: Vec::new(),
+            boats_pending: None,
+            portal: Default::default(),
             trade_open_t: 0.0,
             monster_t: 2.0,
             map: map::MapState { avg: map_avg, zoom: 1.0, ..Default::default() },
@@ -742,6 +769,15 @@ impl Stage {
         self.trade_with = None;
         self.player.mount = None;
         self.player.seat = 0.0;
+        self.player.boat = false;
+        self.gear.shots.clear();
+        self.gear.draw = 0.0;
+        self.bobber = None;
+        self.waypoints.clear();
+        self.wp_input = None;
+        self.grave_at = None;
+        self.bosses_done.clear();
+        self.portal = Default::default();
         self.items.clear();
         self.particles.clear();
         self.hotbar = HOTBAR_DEFAULT;
@@ -792,6 +828,15 @@ impl Stage {
                     self.chests.map.insert([f[0], f[1], f[2]], chests::from_text(c));
                 }
             }
+        }
+        if let Ok(t) = std::fs::read_to_string(w.folder.join("waypoints.txt")) {
+            self.waypoints_from(&t);
+        }
+        if let Ok(t) = std::fs::read_to_string(w.folder.join("boats.txt")) {
+            self.boats_pending = Some(t);
+        }
+        if let Ok(t) = std::fs::read_to_string(w.folder.join("bosses.txt")) {
+            self.bosses_done = t.split_whitespace().filter_map(|x| x.parse().ok()).collect();
         }
         if let Ok(b) = std::fs::read(w.folder.join("map.bin")) {
             self.map.load_bytes(&b);
@@ -916,7 +961,7 @@ impl Stage {
 
     /// paused in singleplayer: nothing moves
     pub fn world_frozen(&self) -> bool {
-        self.mp_role().is_none() && self.current_world.is_some() && matches!(self.screen, Screen::Paused | Screen::Settings(_) | Screen::Friends)
+        self.mp_role().is_none() && self.current_world.is_some() && matches!(self.screen, Screen::Paused | Screen::Settings(_) | Screen::Friends | Screen::Achievements)
     }
 
     pub fn close_inventory(&mut self) {
@@ -1372,7 +1417,32 @@ impl Stage {
     }
 
     fn act(&mut self, place: bool) {
+        if place && self.held_item() == survival::FISHING_ROD {
+            if self.gear.rmb_fresh {
+                self.fish_use();
+            }
+            return;
+        }
         if self.ent_interact(place) {
+            return;
+        }
+        if place && self.held_item() == survival::BOAT {
+            if self.gear.rmb_fresh {
+                self.place_boat();
+            }
+            return;
+        }
+        if place {
+            if let Some(hit) = self.target {
+                if hit.block == GRAVE {
+                    if self.gear.rmb_fresh {
+                        self.open_grave(hit.pos);
+                    }
+                    return;
+                }
+            }
+        }
+        if place && combat::hold_item(self.held_item()) && self.target.map(|h| !is_container(h.block) && !is_door(h.block)).unwrap_or(true) {
             return;
         }
         if place {
@@ -1404,6 +1474,7 @@ impl Stage {
             return;
         }
         if place && matches!(hit.block, BED_HEAD | BED_FOOT) && !self.keys.contains(&KeyCode::LeftShift) && self.try_sleep() {
+            self.achieve(quests::ach::SLEEP);
             return;
         }
         if place && is_door(hit.block) && !self.keys.contains(&KeyCode::LeftShift) {
@@ -1450,6 +1521,10 @@ impl Stage {
             let (mat, shape) = roof_info(id);
             let dir = self.player.look_dir();
             id = if shape < 4 { roof_id(mat, doors::facing_for(dir)) } else { roof_id(mat, if dir.z.abs() > dir.x.abs() { 4 } else { 5 }) };
+        }
+        if is_stairs(id) || is_wall(id) {
+            let dir = self.player.look_dir();
+            id = rotated_variant(id, doors::facing_for(dir), dir.z.abs() > dir.x.abs());
         }
         let above = [p[0], p[1] + 1, p[2]];
         if is_door(id) {
@@ -1975,6 +2050,14 @@ impl Stage {
         if !self.map.cols.is_empty() {
             let _ = std::fs::write(info.folder.join("map.bin"), self.map.to_bytes());
         }
+        let _ = std::fs::write(info.folder.join("waypoints.txt"), self.waypoints_text());
+        if self.boats_pending.is_none() {
+            let _ = std::fs::write(info.folder.join("boats.txt"), self.boats_text());
+        }
+        if !self.bosses_done.is_empty() {
+            let t: Vec<String> = self.bosses_done.iter().map(|x| x.to_string()).collect();
+            let _ = std::fs::write(info.folder.join("bosses.txt"), t.join(" "));
+        }
         if world::write_save(&info.save_file(), &s).is_ok() {
             info.last_played = world::now_secs();
             info.write_info();
@@ -2092,10 +2175,10 @@ impl Stage {
 
     pub fn inventory_layout(&self) -> (f32, f32, f32, usize) {
         let (w, h) = self.screen_size;
-        let cols = 10usize;
-        let cell = 56.0;
         let n = Self::palette().len();
+        let cols = if n > 140 { 16usize } else { 10 };
         let rows = n.div_ceil(cols);
+        let cell = 56.0f32.min((h - 150.0) / rows as f32).min((w - 80.0) / cols as f32).max(24.0);
         let x0 = w * 0.5 - cols as f32 * cell * 0.5;
         let y0 = h * 0.5 - rows as f32 * cell * 0.5 - 20.0;
         (x0, y0, cell, cols)
@@ -2345,6 +2428,7 @@ impl EventHandler for Stage {
                     if let Ok(s) = std::env::var("AETHER_SCREEN") {
                         self.screen = match s.as_str() {
                             "pause" => Screen::Paused,
+                            "ach" => Screen::Achievements,
                             "video" => Screen::Settings(menu::Tab::Video),
                             "audio" => Screen::Settings(menu::Tab::Audio),
                             "inv" => Screen::Inventory,
@@ -2517,9 +2601,19 @@ impl EventHandler for Stage {
 
         // flowing liquids
         self.mp_update(dt);
+        if self.spawned && self.boats_pending.is_some() && self.time > 1.0 {
+            let t = self.boats_pending.take().unwrap_or_default();
+            self.boats_from(&t);
+        }
+        for (o, k, p, v, t) in std::mem::take(&mut self.fx_queue) {
+            self.fx_recv(o, k, p, v, t);
+        }
         self.update_entities(dt);
         self.monster_tick(dt);
         self.riding_tick();
+        self.gear_tick(dt);
+        self.portal_tick(dt);
+        self.goals_tick(real_dt);
         self.trade_tick(real_dt);
         self.friends_test_hook();
         self.map_tick();
@@ -2850,7 +2944,7 @@ impl EventHandler for Stage {
         // other players (and the character preview in the editor), one texture per character
         let preview = self.screen == Screen::Character;
         let third = self.cam_mode > 0 && !preview && !self.player_hidden();
-        if third || preview || !self.ents.list.is_empty() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
+        if third || preview || !self.ents.list.is_empty() || !self.gear.shots.is_empty() || self.bobber.is_some() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
             let mut v: Vec<f32> = Vec::new();
             let mut ix: Vec<u32> = Vec::new();
             let mut draws: Vec<(TextureId, i32, i32)> = Vec::new();
@@ -2886,9 +2980,14 @@ impl EventHandler for Stage {
                 character::build(&sk, &pose, base, l, &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
                 let held = self.held_item();
+                let start = ix.len() as i32;
                 if held != 0 {
-                    let start = ix.len() as i32;
                     held_item_3p(held, character::hand_frame(&pose, base), l, &mut v, &mut ix);
+                }
+                if self.survival {
+                    character::armor_geom(self.inv.armor_code(), &pose, base, l, &mut v, &mut ix);
+                }
+                if ix.len() as i32 > start {
                     draws.push((self.atlas_tex, start, ix.len() as i32 - start));
                 }
             }
@@ -2907,14 +3006,26 @@ impl EventHandler for Stage {
                 let start = ix.len() as i32;
                 let (pose, base) = mp::avatar_geom(r, &sk, t, l, &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
+                let start = ix.len() as i32;
                 if r.st.held != 0 {
-                    let start = ix.len() as i32;
                     held_item_3p(r.st.held as survival::Item, character::hand_frame(&pose, base), l, &mut v, &mut ix);
+                }
+                mp::avatar_armor(r, &pose, base, l, &mut v, &mut ix);
+                if ix.len() as i32 > start {
                     draws.push((self.atlas_tex, start, ix.len() as i32 - start));
                 }
             }
             if !preview {
                 self.entity_geometry(eye, &mut v, &mut ix, &mut draws);
+                let start = ix.len() as i32;
+                combat::shots_geom(self, eye, &mut v, &mut ix);
+                let look = self.player.look_dir();
+                let right = Vec3::new(-look.z, 0.0, look.x).normalize_or_zero();
+                let tip = if self.cam_mode == 0 { eye + look * 0.9 + right * 0.45 + Vec3::Y * 0.15 } else { self.player.pos + Vec3::Y * 1.6 + look * 1.2 + right * 0.4 };
+                outdoors::bobber_geom(self, tip, &mut v, &mut ix);
+                if ix.len() as i32 > start {
+                    draws.push((self.atlas_tex, start, ix.len() as i32 - start));
+                }
             }
             let n = self.avatar_buf.upload(&mut *self.ctx, &v, &ix, 12);
             if n > 0 {
@@ -3184,6 +3295,7 @@ impl EventHandler for Stage {
         {
             let sc = menu::ui_scale(self);
             self.entity_labels(&mut uib, vp, w, h, sc);
+            self.world_labels(&mut uib, vp, w, h);
         }
         menu::draw_ui(self, &mut uib, &mut icons, t);
         let uu = UiU { screen: [w, h, 0.0, 0.0] };
@@ -3215,6 +3327,10 @@ impl EventHandler for Stage {
         let mut top = Batch::default();
         menu::draw_overlay(self, &mut top);
         self.map_overlay(&mut top);
+        self.hud_extras(&mut top);
+        if self.screen == Screen::Playing {
+            self.portal_overlay(&mut top);
+        }
         let n = self.ui_buf.upload(&mut *self.ctx, &top.v, &top.i, 8);
         if n > 0 {
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.ui_buf.vb], index_buffer: self.ui_buf.ib, images: vec![self.font_tex] });
@@ -3302,7 +3418,9 @@ impl EventHandler for Stage {
                     }
                     MouseButton::Right => {
                         self.rmb = true;
+                        self.gear.rmb_fresh = true;
                         self.act(true);
+                        self.gear.rmb_fresh = false;
                         self.act_cd = 0.3;
                     }
                     MouseButton::Middle => {
@@ -3336,7 +3454,11 @@ impl EventHandler for Stage {
                     self.trade_click(x, y);
                 }
             }
-            Screen::Map => {}
+            Screen::Map => {
+                if b == MouseButton::Right {
+                    self.map_right_click(x, y);
+                }
+            }
             Screen::Inventory if self.survival => {
                 let shift = self.keys.contains(&KeyCode::LeftShift) || self.keys.contains(&KeyCode::RightShift);
                 if matches!(b, MouseButton::Left | MouseButton::Right) {
@@ -3381,6 +3503,9 @@ impl EventHandler for Stage {
         if c.is_control() {
             return;
         }
+        if self.waypoint_char(c) {
+            return;
+        }
         if self.chat_open {
             if self.chat_input.chars().count() < 200 {
                 self.chat_input.push(c);
@@ -3411,6 +3536,9 @@ impl EventHandler for Stage {
     }
 
     fn key_down_event(&mut self, k: KeyCode, _m: KeyMods, repeat: bool) {
+        if self.waypoint_key(k) {
+            return;
+        }
         if self.chat_open {
             match k {
                 KeyCode::Escape => {
@@ -3495,6 +3623,10 @@ impl EventHandler for Stage {
                 Screen::Trade => self.close_trade(),
                 Screen::Map => self.close_inventory(),
                 Screen::Friends => self.close_friends(),
+                Screen::Achievements => {
+                    self.screen = Screen::Paused;
+                    self.click_sound();
+                }
                 Screen::Paused => {
                     self.start_playing();
                 }
@@ -3531,6 +3663,7 @@ impl EventHandler for Stage {
             KeyCode::LeftShift if self.riding.is_some() && self.screen == Screen::Playing => self.dismount(),
             KeyCode::M if self.screen == Screen::Playing && !self.chat_open => self.open_map(),
             KeyCode::M if self.screen == Screen::Map => self.close_inventory(),
+            KeyCode::N if self.screen == Screen::Map => self.start_waypoint(),
             KeyCode::F11 => {
                 self.cfg.fullscreen = !self.cfg.fullscreen;
                 self.apply_settings();

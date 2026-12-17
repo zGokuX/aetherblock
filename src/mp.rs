@@ -249,7 +249,7 @@ impl Stage {
         if self.riding.is_some() {
             flags |= 8;
         }
-        PState { id: self.mp.as_ref().map(|m| m.my_id).unwrap_or(0), pos: p.pos.to_array(), yaw: p.yaw, pitch: p.pitch, held: self.hotbar[self.slot], flags }
+        PState { id: self.mp.as_ref().map(|m| m.my_id).unwrap_or(0), pos: p.pos.to_array(), yaw: p.yaw, pitch: p.pitch, held: self.held_item(), flags, armor: if self.survival { self.inv.armor_code() } else { 0 } }
     }
 
     /// host: remove a player from the world (optionally for good)
@@ -641,7 +641,7 @@ impl Stage {
                     if budget != Some(true) {
                         continue;
                     }
-                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_door(id) || is_roof(id) || id == WHEAT_0 || id == CARROT_0 || is_farmland(id));
+                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_door(id) || is_roof(id) || id == WHEAT_0 || id == CARROT_0 || is_farmland(id) || is_stairs(id) || is_wall(id) || id == GRAVE || id == PORTAL);
                     let near = m.players.get(&from).map(|p| (Vec3::from(p.st.pos) - Vec3::new(x as f32, y as f32, z as f32)).length() < 12.0).unwrap_or(false);
                     if ok_id && near && self.world.block(x, y, z) != BEDROCK {
                         let old = self.world.block(x, y, z);
@@ -704,6 +704,16 @@ impl Stage {
                     let mut w = W::new();
                     w.u32(0).u8(net::M_LOOK).u32(from).bytes(&look.to_bytes());
                     m.conn.send(w.b);
+                }
+                net::M_FX => {
+                    let Some((_, kind, pos, vel, text)) = read_fx(&mut r) else { return };
+                    let ok = m.players.get_mut(&from).map(|p| {
+                        p.act_budget -= 0.5;
+                        p.act_budget >= 0.0
+                    });
+                    if ok == Some(true) {
+                        self.fx_queue.push((from, kind, pos, vel, text));
+                    }
                 }
                 net::M_SAY => {
                     let Some(text) = r.str() else { return };
@@ -809,6 +819,9 @@ impl Stage {
                 }
                 net::M_CHAT => {
                     let (Some(from), Some(text)) = (r.str(), r.str()) else { return };
+                    if from.is_empty() && text == crate::combat::BOSS_DOWN {
+                        self.achieve(crate::quests::ach::BOSS);
+                    }
                     if from.is_empty() {
                         self.chat_add(text, [1.0, 0.9, 0.5, 1.0]);
                     } else {
@@ -830,10 +843,21 @@ impl Stage {
                     let Some(id) = r.u32() else { return };
                     m.players.remove(&id);
                 }
+                net::M_FX => {
+                    let Some((origin, kind, pos, vel, text)) = read_fx(&mut r) else { return };
+                    if origin != m.my_id {
+                        self.fx_queue.push((origin, kind, pos, vel, text));
+                    }
+                }
                 net::M_CHEST => {
                     let (Some(x), Some(y), Some(z), Some(text)) = (r.i32(), r.i32(), r.i32(), r.str()) else { return };
                     let p = [x, y, z];
                     self.chests.map.insert(p, crate::chests::from_text(&text));
+                    if self.chests.waiting == Some(p) && self.world.block(x, y, z) == crate::blocks::GRAVE {
+                        self.chests.waiting = None;
+                        self.loot_grave(p);
+                        continue;
+                    }
                     if self.chests.waiting == Some(p) && matches!(self.screen, crate::Screen::Playing) {
                         self.chests.waiting = None;
                         self.chests.open = Some(p);
@@ -914,6 +938,15 @@ impl Remote {
     }
 }
 
+fn read_fx(r: &mut R) -> Option<(u32, u8, Vec3, Vec3, String)> {
+    let origin = r.u32()?;
+    let kind = r.u8()?;
+    let pos = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+    let vel = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+    let text = r.str()?;
+    Some((origin, kind, pos, vel, text))
+}
+
 /// other players' characters in world space
 pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) -> (crate::character::Pose, Mat4) {
     let mut pose = r.gait.pose(r.yaw, r.pitch, time + r.st.id as f32 * 1.7, r.st.id);
@@ -929,4 +962,9 @@ pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: 
     let base = Mat4::from_translation(r.pos + Vec3::new(0.0, if riding { 1.02 } else { 0.0 }, 0.0)) * Mat4::from_rotation_y(-r.gait.body);
     crate::character::build(skin, &pose, base, light, v, ix);
     (pose, base)
+}
+
+/// armour drawn over another player (atlas texture)
+pub fn avatar_armor(r: &Remote, pose: &crate::character::Pose, base: Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    crate::character::armor_geom(r.st.armor, pose, base, light, v, ix);
 }

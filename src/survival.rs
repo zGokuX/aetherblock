@@ -47,6 +47,29 @@ pub const COMPASS: Item = 248;
 pub const SHEARS: Item = 249;
 pub const SILK: Item = 250;
 pub const EMBER: Item = 251;
+// armour: helmet, chestplate, leggings, boots for leather, iron and zephyrite
+pub const ARMOR0: Item = 252;
+pub const ARMOR_LAST: Item = 263;
+pub const SHIELD: Item = 264;
+pub const BOW: Item = 265;
+pub const ARROW: Item = 266;
+pub const RAW_FISH: Item = 267;
+pub const COOKED_FISH: Item = 268;
+pub const FISHING_ROD: Item = 269;
+pub const BOAT: Item = 270;
+pub const HEART_OF_MAGMA: Item = 271;
+pub const ZEPHYRITE: Item = 272;
+
+/// armour piece: (slot 0 head .. 3 feet, material 1 leather / 2 iron / 3 zephyrite, protection points)
+pub fn armor(i: Item) -> Option<(usize, u8, f32)> {
+    if !(ARMOR0..=ARMOR_LAST).contains(&i) {
+        return None;
+    }
+    let k = (i - ARMOR0) as usize;
+    let (slot, mat) = (k % 4, (k / 4) as u8 + 1);
+    let pts = [[1.0, 3.0, 2.0, 1.0], [2.0, 6.0, 5.0, 2.0], [3.0, 8.0, 6.0, 3.0]][mat as usize - 1][slot];
+    Some((slot, mat, pts))
+}
 
 pub const SLOTS: usize = 36;
 pub const MAX_HEALTH: f32 = 20.0;
@@ -103,6 +126,27 @@ pub fn name(i: Item) -> &'static str {
         SHEARS => "Shears",
         SILK => "Crawler Silk",
         EMBER => "Living Ember",
+        252 => "Leather Cap",
+        253 => "Leather Tunic",
+        254 => "Leather Pants",
+        255 => "Leather Boots",
+        256 => "Iron Helmet",
+        257 => "Iron Chestplate",
+        258 => "Iron Leggings",
+        259 => "Iron Boots",
+        260 => "Zephyrite Helmet",
+        261 => "Zephyrite Chestplate",
+        262 => "Zephyrite Leggings",
+        263 => "Zephyrite Boots",
+        SHIELD => "Shield",
+        BOW => "Bow",
+        ARROW => "Arrow",
+        RAW_FISH => "Raw Fish",
+        COOKED_FISH => "Cooked Fish",
+        FISHING_ROD => "Fishing Rod",
+        BOAT => "Boat",
+        HEART_OF_MAGMA => "Heart of Magma",
+        ZEPHYRITE => "Zephyrite",
         _ => "?",
     }
 }
@@ -142,6 +186,15 @@ pub fn tool(i: Item) -> (Tool, u8) {
 }
 
 pub fn max_durability(i: Item) -> u16 {
+    if let Some((_, mat, _)) = armor(i) {
+        return [80, 165, 330][mat as usize - 1];
+    }
+    match i {
+        SHIELD => return 200,
+        BOW => return 180,
+        FISHING_ROD => return 64,
+        _ => {}
+    }
     match tool(i).1 {
         1 => 60,
         2 => 132,
@@ -151,7 +204,7 @@ pub fn max_durability(i: Item) -> u16 {
 }
 
 pub fn stack_max(i: Item) -> u16 {
-    if tool(i).0 != Tool::None || i == SADDLE || i == MAP || i == COMPASS {
+    if tool(i).0 != Tool::None || i == SADDLE || i == MAP || i == COMPASS || armor(i).is_some() || matches!(i, SHIELD | BOW | FISHING_ROD | BOAT | HEART_OF_MAGMA) {
         1
     } else {
         64
@@ -169,6 +222,8 @@ pub fn food(i: Item) -> f32 {
         STEAK | COOKED_PORK => 9.0,
         COOKED_MUTTON => 7.0,
         COOKED_CHICKEN => 6.0,
+        RAW_FISH => 2.0,
+        COOKED_FISH => 6.0,
         _ => 0.0,
     }
 }
@@ -219,6 +274,16 @@ pub fn sprite_tile(i: Item) -> Option<u8> {
         SHEARS => 38,
         SILK => 39,
         EMBER => 40,
+        x if (ARMOR0..=ARMOR_LAST).contains(&x) => 41 + (x - ARMOR0) as usize,
+        SHIELD => 53,
+        BOW => 54,
+        ARROW => 55,
+        RAW_FISH => 56,
+        COOKED_FISH => 57,
+        FISHING_ROD => 58,
+        BOAT => 59,
+        HEART_OF_MAGMA => 60,
+        ZEPHYRITE => 61,
         _ => return None,
     };
     let _ = base;
@@ -233,6 +298,15 @@ fn mining(b: BlockId) -> (Tool, u8, f32) {
     match b {
         DIRT | GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | FARMLAND_WET | PATH | CAVE_MOSS => (Tool::Shovel, 0, 0.6),
         FURNACE | FURNACE_LIT => (Tool::Pick, 1, 2.5),
+        STONE_BRICKS | SKYSTONE => (Tool::Pick, 1, 1.5),
+        153..=160 | 169 | 170 | WALL0..=WALL_LAST => (Tool::Pick, 1, 1.5),
+        161..=168 | 171 | 172 | PAINTED0..=144 => (Tool::Axe, 0, 2.0),
+        WOOL0..=152 => (Tool::Shears, 0, 0.6),
+        PORTAL => (Tool::Pick, 0, 3.0),
+        CLOUD => (Tool::None, 0, 0.3),
+        GRAVE => (Tool::None, 99, f32::INFINITY),
+        SKYGRASS => (Tool::Shovel, 0, 0.6),
+        SKY_ORE => (Tool::Pick, 3, 3.0),
         WOOL_BLOCK => (Tool::Shears, 0, 0.6),
         WHEAT_0..=CARROTS => (Tool::None, 0, 0.0),
         SAND | GRAVEL | SNOW => (Tool::Shovel, 0, 0.5),
@@ -309,6 +383,8 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
     match b {
         GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | FARMLAND_WET | PATH | CAVE_MOSS | DEAD_GRASS => one(DIRT as Item),
         FURNACE_LIT => one(FURNACE as Item),
+        STAIRS0..=STAIRS_LAST | WALL0..=WALL_LAST => one(base_variant(b) as Item),
+        SKYGRASS => one(SKYSTONE as Item),
         WHEAT_0..=WHEAT_2 => one(SEEDS),
         CARROT_0..=CARROT_2 => one(CARROT),
         CARROTS => vec![(CARROT, 2 + (r * 3.0) as u16)],
@@ -376,11 +452,13 @@ pub struct Inventory {
     pub slots: [Option<Stack>; SLOTS],
     /// stack held by the mouse in the inventory screen
     pub cursor: Option<Stack>,
+    /// worn armour: head, body, legs, feet
+    pub armor: [Option<Stack>; 4],
 }
 
 impl Inventory {
     pub fn new() -> Inventory {
-        Inventory { slots: [None; SLOTS], cursor: None }
+        Inventory { slots: [None; SLOTS], cursor: None, armor: [None; 4] }
     }
 
     /// add items, hotbar first; returns how many did not fit
@@ -485,12 +563,54 @@ impl Inventory {
                 v.push(format!("{}:{}:{}:{}", i, s.item, s.count, s.dur));
             }
         }
+        for (k, s) in self.armor.iter().enumerate() {
+            if let Some(s) = s {
+                v.push(format!("{}:{}:{}:{}", 100 + k, s.item, s.count, s.dur));
+            }
+        }
         v.join(";")
+    }
+
+    /// protection from all worn armour (0..0.8 of the damage is absorbed)
+    pub fn protection(&self) -> f32 {
+        let pts: f32 = self.armor.iter().flatten().filter_map(|s| armor(s.item)).map(|a| a.2).sum();
+        (pts * 0.04).min(0.8)
+    }
+
+    /// armour materials for drawing (0 none, 1 leather, 2 iron, 3 zephyrite) packed 2 bits each
+    pub fn armor_code(&self) -> u8 {
+        let mut c = 0u8;
+        for (k, s) in self.armor.iter().enumerate() {
+            if let Some((_, mat, _)) = s.and_then(|s| armor(s.item)) {
+                c |= mat << (k * 2);
+            }
+        }
+        c
+    }
+
+    /// every worn piece loses a little durability; returns names of pieces that broke
+    pub fn wear_armor(&mut self) -> Vec<&'static str> {
+        let mut broke = Vec::new();
+        for a in self.armor.iter_mut() {
+            if let Some(s) = a {
+                if s.dur > 1 {
+                    s.dur -= 1;
+                } else {
+                    broke.push(name(s.item));
+                    *a = None;
+                }
+            }
+        }
+        broke
     }
     pub fn from_text(t: &str) -> Inventory {
         let mut inv = Inventory::new();
         for part in t.split(';') {
             let f: Vec<u32> = part.split(':').filter_map(|x| x.parse().ok()).collect();
+            if f.len() == 4 && (100..104).contains(&f[0]) && f[2] > 0 && armor(f[1] as Item).is_some() {
+                inv.armor[f[0] as usize - 100] = Some(Stack { item: f[1] as Item, count: 1, dur: f[3] as u16 });
+                continue;
+            }
             if f.len() == 4 && (f[0] as usize) < SLOTS && f[2] > 0 {
                 let item = f[1] as Item;
                 if is_block(item) || sprite_tile(item).is_some() {
@@ -571,6 +691,46 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { out: SANDSTONE as Item, count: 1, inputs: &[(SAND as Item, 4)] },
     Recipe { out: MOSSY_STONE as Item, count: 1, inputs: &[(CB, 1), (TALL_GRASS as Item, 1)] },
     Recipe { out: GILDED as Item, count: 1, inputs: &[(GOLD_INGOT, 4)] },
+    Recipe { out: STONE_BRICKS as Item, count: 4, inputs: &[(STONE as Item, 4)] },
+    Recipe { out: STAIRS0 as Item, count: 4, inputs: &[(CB, 6)] },
+    Recipe { out: (STAIRS0 + 4) as Item, count: 4, inputs: &[(STONE_BRICKS as Item, 6)] },
+    Recipe { out: (STAIRS0 + 8) as Item, count: 4, inputs: &[(PL, 6)] },
+    Recipe { out: (STAIRS0 + 12) as Item, count: 4, inputs: &[(DARK_PLANKS as Item, 6)] },
+    Recipe { out: SLAB0 as Item, count: 6, inputs: &[(CB, 3)] },
+    Recipe { out: (SLAB0 + 1) as Item, count: 6, inputs: &[(STONE_BRICKS as Item, 3)] },
+    Recipe { out: (SLAB0 + 2) as Item, count: 6, inputs: &[(PL, 3)] },
+    Recipe { out: (SLAB0 + 3) as Item, count: 6, inputs: &[(DARK_PLANKS as Item, 3)] },
+    Recipe { out: WALL0 as Item, count: 6, inputs: &[(CB, 6)] },
+    Recipe { out: (WALL0 + 2) as Item, count: 6, inputs: &[(STONE_BRICKS as Item, 6)] },
+    Recipe { out: PAINTED0 as Item, count: 4, inputs: &[(PL, 4), (FLOWER_RED as Item, 1)] },
+    Recipe { out: (PAINTED0 + 1) as Item, count: 4, inputs: &[(PL, 4), (CRYSTAL_SHARD as Item, 1)] },
+    Recipe { out: (PAINTED0 + 2) as Item, count: 4, inputs: &[(PL, 4), (TALL_GRASS as Item, 1)] },
+    Recipe { out: WOOL0 as Item, count: 1, inputs: &[(WOOL_BLOCK as Item, 1), (FLOWER_RED as Item, 1)] },
+    Recipe { out: (WOOL0 + 1) as Item, count: 2, inputs: &[(WOOL0 as Item, 1), ((WOOL0 + 2) as Item, 1)] },
+    Recipe { out: (WOOL0 + 2) as Item, count: 1, inputs: &[(WOOL_BLOCK as Item, 1), (FLOWER_YELLOW as Item, 1)] },
+    Recipe { out: (WOOL0 + 3) as Item, count: 1, inputs: &[(WOOL_BLOCK as Item, 1), (TALL_GRASS as Item, 1)] },
+    Recipe { out: (WOOL0 + 4) as Item, count: 1, inputs: &[(WOOL_BLOCK as Item, 1), (CRYSTAL_SHARD as Item, 1)] },
+    Recipe { out: (WOOL0 + 5) as Item, count: 1, inputs: &[(WOOL_BLOCK as Item, 1), (AMETHYST as Item, 1)] },
+    Recipe { out: (WOOL0 + 6) as Item, count: 1, inputs: &[(WOOL_BLOCK as Item, 1), (COAL, 1)] },
+    Recipe { out: (WOOL0 + 7) as Item, count: 2, inputs: &[(WOOL_BLOCK as Item, 1), (WOOL0 as Item, 1)] },
+    Recipe { out: ARMOR0, count: 1, inputs: &[(LEATHER, 5)] },
+    Recipe { out: ARMOR0 + 1, count: 1, inputs: &[(LEATHER, 8)] },
+    Recipe { out: ARMOR0 + 2, count: 1, inputs: &[(LEATHER, 7)] },
+    Recipe { out: ARMOR0 + 3, count: 1, inputs: &[(LEATHER, 4)] },
+    Recipe { out: ARMOR0 + 4, count: 1, inputs: &[(IRON_INGOT, 5)] },
+    Recipe { out: ARMOR0 + 5, count: 1, inputs: &[(IRON_INGOT, 8)] },
+    Recipe { out: ARMOR0 + 6, count: 1, inputs: &[(IRON_INGOT, 7)] },
+    Recipe { out: ARMOR0 + 7, count: 1, inputs: &[(IRON_INGOT, 4)] },
+    Recipe { out: ARMOR0 + 8, count: 1, inputs: &[(ZEPHYRITE, 5)] },
+    Recipe { out: ARMOR0 + 9, count: 1, inputs: &[(ZEPHYRITE, 8)] },
+    Recipe { out: ARMOR0 + 10, count: 1, inputs: &[(ZEPHYRITE, 7)] },
+    Recipe { out: ARMOR0 + 11, count: 1, inputs: &[(ZEPHYRITE, 4)] },
+    Recipe { out: SHIELD, count: 1, inputs: &[(PL, 6), (IRON_INGOT, 1)] },
+    Recipe { out: BOW, count: 1, inputs: &[(STICK, 3), (SILK, 3)] },
+    Recipe { out: ARROW, count: 4, inputs: &[(STICK, 1), (FEATHER, 1)] },
+    Recipe { out: FISHING_ROD, count: 1, inputs: &[(STICK, 3), (SILK, 2)] },
+    Recipe { out: BOAT, count: 1, inputs: &[(PL, 5)] },
+    Recipe { out: PORTAL as Item, count: 1, inputs: &[(HEART_OF_MAGMA, 1), (AETHER_SHARD, 8), (OBSIDIAN as Item, 4)] },
 ];
 
 // ------------------------------------------------------------------ furnace
@@ -587,6 +747,8 @@ pub fn smelt(i: Item) -> Option<Item> {
         RAW_PORK => COOKED_PORK,
         RAW_MUTTON => COOKED_MUTTON,
         RAW_CHICKEN => COOKED_CHICKEN,
+        RAW_FISH => COOKED_FISH,
+        x if x == SKY_ORE as Item => ZEPHYRITE,
         _ => return None,
     })
 }

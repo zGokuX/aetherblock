@@ -86,6 +86,7 @@ impl Stage {
         if !self.survival || self.vit.dead {
             return;
         }
+        let amount = self.armor_absorb(amount, why);
         let died = self.vit.damage(amount);
         self.audio.play(Sfx::Hurt, 0.9);
         self.hand_lag.y += 0.12;
@@ -96,10 +97,14 @@ impl Stage {
 
     fn die(&mut self, why: &str) {
         self.death_msg = format!("You {}", why);
-        // everything you carried falls to the ground
+        // everything you carried goes into a grave (or falls to the ground if there is no room)
         let at = self.player.pos + Vec3::new(0.0, 0.8, 0.0);
-        let slots = self.inv.slots;
-        for s in slots.iter().flatten() {
+        let slots = if self.make_grave() { [None; crate::survival::SLOTS] } else { self.inv.slots };
+        let armor = self.inv.armor;
+        if self.grave_at.is_some() {
+            self.death_msg += " - your things wait in a grave where you fell";
+        }
+        for s in slots.iter().flatten().chain(if self.grave_at.is_none() { armor.iter().flatten() } else { [].iter().flatten() }) {
             let n = self.items.len();
             self.spawn_drop(s.item, s.count, at);
             if let Some(it) = self.items.get_mut(n) {

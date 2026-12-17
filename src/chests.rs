@@ -50,7 +50,11 @@ pub fn from_text(t: &str) -> Contents {
     let mut c = empty();
     for part in t.split(';') {
         let f: Vec<u32> = part.split(':').filter_map(|x| x.parse().ok()).collect();
-        if f.len() == 4 && (f[0] as usize) < SLOTS && f[2] > 0 {
+        // graves hold more than a chest
+        if f.len() == 4 && (f[0] as usize) < 64 && f[0] as usize >= c.len() {
+            c.resize(f[0] as usize + 1, None);
+        }
+        if f.len() == 4 && (f[0] as usize) < c.len() && f[2] > 0 {
             let item = f[1] as Item;
             if survival::is_block(item) || survival::sprite_tile(item).is_some() {
                 c[f[0] as usize] = Some(Stack { item, count: (f[2] as u16).min(survival::stack_max(item)), dur: f[3] as u16 });

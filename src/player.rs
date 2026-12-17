@@ -28,6 +28,8 @@ pub struct Player {
     pub step_smooth: f32,
     /// riding: (walk speed, gallop speed, jump speed) of the mount
     pub mount: Option<(f32, f32, f32)>,
+    /// sitting in a boat: floats on water, slow on land
+    pub boat: bool,
     /// riding: how much higher the rider sits than a standing player
     pub seat: f32,
 }
@@ -68,6 +70,7 @@ impl Player {
             land_shake: 0.0,
             step_smooth: 0.0,
             mount: None,
+            boat: false,
             seat: 0.0,
         }
     }
@@ -91,6 +94,12 @@ impl Player {
             for z in z0..=z1 {
                 for x in x0..=x1 {
                     if let Some(b) = w.get(x, y, z) {
+                        if is_slab(b) || is_wall(b) {
+                            if self.hits_box(p, [x, y, z], w.bounds_at([x, y, z], b)) {
+                                return true;
+                            }
+                            continue;
+                        }
                         if is_door(b) {
                             // doors only block where the leaf actually is
                             if def(b).solid && !self.inside_door && self.hits_box(p, [x, y, z], w.bounds_at([x, y, z], b)) {
@@ -150,7 +159,28 @@ impl Player {
             wish = wish.normalize();
         }
 
-        if self.flying {
+        if self.boat {
+            // a boat: rows over water (the hull sits a little under the surface), drags on land
+            let wb = w.block(self.pos.x.floor() as i32, (self.pos.y + 0.35).floor() as i32, self.pos.z.floor() as i32);
+            let below = w.block(self.pos.x.floor() as i32, (self.pos.y - 0.2).floor() as i32, self.pos.z.floor() as i32);
+            let on_water = is_water(wb) || is_water(below);
+            let speed = if !on_water { 1.2 } else if inp.sprint { 7.5 } else { 5.0 };
+            let target = wish * speed;
+            let k = 1.0 - (-(if on_water { 1.6 } else { 6.0 }) * dt).exp();
+            self.vel.x += (target.x - self.vel.x) * k;
+            self.vel.z += (target.z - self.vel.z) * k;
+            if is_water(wb) {
+                self.vel.y = (self.vel.y + 18.0 * dt).min(2.0);
+            } else if is_water(below) {
+                self.vel.y *= (-8.0 * dt).exp();
+                self.vel.y -= 2.0 * dt;
+            } else {
+                self.vel.y = (self.vel.y - 26.0 * dt).max(-30.0);
+            }
+            self.vel.y *= (-3.0 * dt).exp();
+            self.in_water = false;
+            self.head_in_water = false;
+        } else if self.flying {
             let speed = if inp.sprint { 28.0 } else { 11.0 };
             let mut target = wish * speed;
             target.y = if inp.jump { speed * 0.8 } else if inp.down { -speed * 0.8 } else { 0.0 };

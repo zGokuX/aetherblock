@@ -240,6 +240,8 @@ pub const M_SAY: u8 = 22;
 /// client -> host: open a chest; host -> client: its contents; client -> host: new contents
 pub const M_CHEST_REQ: u8 = 26;
 pub const M_CHEST: u8 = 27;
+/// a visible effect shared by everyone: origin u32, kind u8, pos 3xf32, vel 3xf32, text
+pub const M_FX: u8 = 29;
 pub const M_CHEST_SET: u8 = 28;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -248,8 +250,10 @@ pub struct PState {
     pub pos: [f32; 3],
     pub yaw: f32,
     pub pitch: f32,
-    pub held: u8,
-    pub flags: u8, // 1 swinging, 2 flying, 4 in water
+    pub held: u16,
+    pub flags: u8, // 1 swinging, 2 flying, 4 in water, 8 riding, 16 blocking, 32 drawing a bow, 64 boating
+    /// worn armour, 2 bits per piece
+    pub armor: u8,
 }
 
 #[derive(Default)]
@@ -297,7 +301,7 @@ impl W {
         self
     }
     pub fn pstate(&mut self, p: &PState) -> &mut Self {
-        self.u32(p.id).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.yaw).f32(p.pitch).u8(p.held).u8(p.flags)
+        self.u32(p.id).f32(p.pos[0]).f32(p.pos[1]).f32(p.pos[2]).f32(p.yaw).f32(p.pitch).u16(p.held).u8(p.flags).u8(p.armor)
     }
 }
 
@@ -349,7 +353,7 @@ impl<'a> R<'a> {
         self.take(n)
     }
     pub fn pstate(&mut self) -> Option<PState> {
-        Some(PState { id: self.u32()?, pos: [self.f32()?, self.f32()?, self.f32()?], yaw: self.f32()?, pitch: self.f32()?, held: self.u8()?, flags: self.u8()? })
+        Some(PState { id: self.u32()?, pos: [self.f32()?, self.f32()?, self.f32()?], yaw: self.f32()?, pitch: self.f32()?, held: self.u16()?, flags: self.u8()?, armor: self.u8()? })
     }
 }
 

@@ -155,7 +155,62 @@ pub const CARROTS: BlockId = 137;
 pub const FURNACE: BlockId = 138;
 pub const FURNACE_LIT: BlockId = 139;
 pub const WOOL_BLOCK: BlockId = 140;
-pub const NUM_BLOCKS: usize = 141;
+// building
+pub const STONE_BRICKS: BlockId = 141;
+/// painted planks: red, blue, green
+pub const PAINTED0: BlockId = 142;
+/// coloured wool: red, orange, yellow, green, blue, purple, black, pink
+pub const WOOL0: BlockId = 145;
+/// stairs: STAIRS0 + material*4 + facing (materials: cobblestone, stone bricks, planks, dark planks)
+pub const STAIRS0: BlockId = 153;
+pub const STAIRS_LAST: BlockId = 168;
+/// bottom slabs, same materials
+pub const SLAB0: BlockId = 169;
+pub const SLAB_LAST: BlockId = 172;
+/// walls: WALL0 + material*2 + axis (materials: cobblestone, stone bricks; axis 0 = along X)
+pub const WALL0: BlockId = 173;
+pub const WALL_LAST: BlockId = 176;
+// the Aether
+pub const PORTAL: BlockId = 177;
+pub const SKYSTONE: BlockId = 178;
+pub const CLOUD: BlockId = 179;
+/// a gravestone keeping the things of someone who died here
+pub const GRAVE: BlockId = 180;
+pub const SKYGRASS: BlockId = 181;
+pub const SKY_ORE: BlockId = 182;
+pub const NUM_BLOCKS: usize = 183;
+
+pub fn is_stairs(b: BlockId) -> bool {
+    (STAIRS0..=STAIRS_LAST).contains(&b)
+}
+pub fn is_slab(b: BlockId) -> bool {
+    (SLAB0..=SLAB_LAST).contains(&b)
+}
+pub fn is_wall(b: BlockId) -> bool {
+    (WALL0..=WALL_LAST).contains(&b)
+}
+/// the four building materials of stairs and slabs
+pub const STAIR_MATS: [BlockId; 4] = [COBBLE, STONE_BRICKS, PLANKS, DARK_PLANKS];
+/// blocks that turn to face the player when placed
+pub fn rotated_variant(id: BlockId, facing: u8, across_x: bool) -> BlockId {
+    if is_stairs(id) {
+        STAIRS0 + (id - STAIRS0) / 4 * 4 + facing % 4
+    } else if is_wall(id) {
+        WALL0 + (id - WALL0) / 2 * 2 + if across_x { 0 } else { 1 }
+    } else {
+        id
+    }
+}
+/// the item a rotated block gives back
+pub fn base_variant(id: BlockId) -> BlockId {
+    if is_stairs(id) {
+        STAIRS0 + (id - STAIRS0) / 4 * 4
+    } else if is_wall(id) {
+        WALL0 + (id - WALL0) / 2 * 2
+    } else {
+        id
+    }
+}
 
 /// planted crops (growing or ripe)
 pub fn is_crop(b: BlockId) -> bool {
@@ -180,7 +235,7 @@ pub fn is_furnace(b: BlockId) -> bool {
 
 /// blocks you can open to store or take items
 pub fn is_container(b: BlockId) -> bool {
-    b == CHEST || b == ANCIENT_CHEST || b == FURNACE || b == FURNACE_LIT
+    b == CHEST || b == ANCIENT_CHEST || b == FURNACE || b == FURNACE_LIT || b == GRAVE
 }
 
 pub fn is_roof(b: BlockId) -> bool {
@@ -196,7 +251,7 @@ pub const fn roof_id(mat: u8, shape: u8) -> BlockId {
 }
 /// roofs and chimneys are building parts: they don't need support and don't fall
 pub fn is_structure(b: BlockId) -> bool {
-    is_roof(b) || b == CHIMNEY || b == CHIMNEY_TOP
+    is_roof(b) || b == CHIMNEY || b == CHIMNEY_TOP || is_stairs(b) || is_slab(b) || is_wall(b) || b == GRAVE
 }
 
 pub fn is_door(b: BlockId) -> bool {
@@ -350,9 +405,21 @@ pub mod t {
     pub const FURNACE_LIT: u8 = 141;
     pub const FURNACE_TOP: u8 = 142;
     pub const WHITE_WOOL: u8 = 143;
-    /// 144..: more item sprites
+    /// 144..189: more item sprites
     pub const ITEM1: u8 = 144;
-    pub const NUM_TILES: usize = 190;
+    pub const STONE_BRICKS: u8 = 190;
+    pub const PAINTED0: u8 = 191;
+    pub const WOOL0: u8 = 194;
+    pub const PORTAL: u8 = 202;
+    pub const SKYSTONE: u8 = 203;
+    pub const CLOUD: u8 = 204;
+    pub const GRAVE: u8 = 205;
+    pub const SKYGRASS_TOP: u8 = 206;
+    pub const SKYGRASS_SIDE: u8 = 207;
+    pub const SKY_ORE: u8 = 208;
+    /// armour as worn on a character: leather, iron, zephyrite
+    pub const ARMOR_TEX0: u8 = 209;
+    pub const NUM_TILES: usize = 212;
 }
 
 use Shape::*;
@@ -492,6 +559,48 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Furnace", Cube, [t::FURNACE_TOP, t::FURNACE_SIDE, t::FURNACE_TOP], true, true, 0, 0, false),
     BlockDef { name: "Furnace", shape: Cube, tex: [t::FURNACE_TOP, t::FURNACE_LIT, t::FURNACE_TOP], solid: true, opaque: true, light: 13, filter: 0, wave: false, placeable: false },
     d("Wool", Cube, [t::WHITE_WOOL; 3], true, true, 0, 0, false),
+    d("Stone Bricks", Cube, [t::STONE_BRICKS; 3], true, true, 0, 0, false),
+    d("Red Painted Planks", Cube, [t::PAINTED0; 3], true, true, 0, 0, false),
+    d("Blue Painted Planks", Cube, [t::PAINTED0 + 1; 3], true, true, 0, 0, false),
+    d("Green Painted Planks", Cube, [t::PAINTED0 + 2; 3], true, true, 0, 0, false),
+    d("Red Wool", Cube, [t::WOOL0; 3], true, true, 0, 0, false),
+    d("Orange Wool", Cube, [t::WOOL0 + 1; 3], true, true, 0, 0, false),
+    d("Yellow Wool", Cube, [t::WOOL0 + 2; 3], true, true, 0, 0, false),
+    d("Green Wool", Cube, [t::WOOL0 + 3; 3], true, true, 0, 0, false),
+    d("Blue Wool", Cube, [t::WOOL0 + 4; 3], true, true, 0, 0, false),
+    d("Purple Wool", Cube, [t::WOOL0 + 5; 3], true, true, 0, 0, false),
+    d("Black Wool", Cube, [t::WOOL0 + 6; 3], true, true, 0, 0, false),
+    d("Pink Wool", Cube, [t::WOOL0 + 7; 3], true, true, 0, 0, false),
+    BlockDef { name: "Cobblestone Stairs", shape: Model, tex: [t::COBBLE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Cobblestone Stairs", shape: Model, tex: [t::COBBLE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Cobblestone Stairs", shape: Model, tex: [t::COBBLE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Cobblestone Stairs", shape: Model, tex: [t::COBBLE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Stone Brick Stairs", shape: Model, tex: [t::STONE_BRICKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Stone Brick Stairs", shape: Model, tex: [t::STONE_BRICKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Stone Brick Stairs", shape: Model, tex: [t::STONE_BRICKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Stone Brick Stairs", shape: Model, tex: [t::STONE_BRICKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Plank Stairs", shape: Model, tex: [t::PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Plank Stairs", shape: Model, tex: [t::PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Plank Stairs", shape: Model, tex: [t::PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Plank Stairs", shape: Model, tex: [t::PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Dark Plank Stairs", shape: Model, tex: [t::DARK_PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Dark Plank Stairs", shape: Model, tex: [t::DARK_PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Dark Plank Stairs", shape: Model, tex: [t::DARK_PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Dark Plank Stairs", shape: Model, tex: [t::DARK_PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Cobblestone Slab", shape: Model, tex: [t::COBBLE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Stone Brick Slab", shape: Model, tex: [t::STONE_BRICKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Plank Slab", shape: Model, tex: [t::PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Dark Plank Slab", shape: Model, tex: [t::DARK_PLANKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Cobblestone Wall", shape: Model, tex: [t::COBBLE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Cobblestone Wall", shape: Model, tex: [t::COBBLE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Stone Brick Wall", shape: Model, tex: [t::STONE_BRICKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    BlockDef { name: "Stone Brick Wall", shape: Model, tex: [t::STONE_BRICKS; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Aether Portal", shape: Cube, tex: [t::PORTAL; 3], solid: false, opaque: false, light: 13, filter: 0, wave: false, placeable: true },
+    d("Skystone", Cube, [t::SKYSTONE; 3], true, true, 0, 0, false),
+    BlockDef { name: "Cloud", shape: Cube, tex: [t::CLOUD; 3], solid: true, opaque: false, light: 0, filter: 1, wave: false, placeable: true },
+    BlockDef { name: "Gravestone", shape: Model, tex: [t::GRAVE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    d("Skygrass", Cube, [t::SKYGRASS_TOP, t::SKYGRASS_SIDE, t::SKYSTONE], true, true, 0, 0, false),
+    d("Zephyr Ore", Cube, [t::SKY_ORE; 3], true, true, 5, 0, false),
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -535,6 +644,8 @@ pub fn light_color(id: BlockId) -> [f32; 3] {
     match id {
         LANTERN => [1.0, 0.74, 0.42],
         FURNACE_LIT => [1.0, 0.58, 0.25],
+        PORTAL => [0.7, 0.5, 1.0],
+        SKY_ORE => [0.5, 0.9, 1.0],
         TORCH => [1.0, 0.66, 0.32],
         LAVA | 54 | 55 | 56 => [1.0, 0.42, 0.12],
         CRYSTAL | CRYSTAL_SHARD => [0.62, 0.55, 1.0],
@@ -576,7 +687,9 @@ pub fn material(id: BlockId) -> Mat {
     match id {
         GRASS | SNOW_GRASS | CRYSTAL_GRASS | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | CAVE_MOSS | GLOW_VINES | GLOW_SHROOM => Mat::Grass,
         DIRT | GRAVEL | FARMLAND_WET => Mat::Dirt,
-        WHEAT_0..=CARROTS | WOOL_BLOCK => Mat::Grass,
+        WHEAT_0..=CARROTS | WOOL_BLOCK | WOOL0..=152 | CLOUD | SKYGRASS => Mat::Grass,
+        PAINTED0..=144 | 159..=168 | 171 | 172 => Mat::Wood,
+        PORTAL => Mat::Crystal,
         DEAD_GRASS | WITHERED_GRASS => Mat::Grass,
         ASH => Mat::Sand,
         CHARRED_LOG | DEAD_LOG | CHEST | ANCIENT_CHEST => Mat::Wood,
@@ -601,7 +714,7 @@ pub fn def(id: BlockId) -> &'static BlockDef {
 
 /// Tiles whose pixels glow by themselves (fullbright in the shader)
 pub fn tile_emissive(tile: u8) -> bool {
-    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT)
+    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL)
 }
 
 /// Default hotbar

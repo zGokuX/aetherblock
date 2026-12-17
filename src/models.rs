@@ -34,6 +34,34 @@ pub fn model(id: BlockId) -> Vec<MBox> {
             b([7.0, 7.0, 0.2], [9.0, 11.0, 0.6], None, crate::blocks::t::GILDED, false), // latch
         ];
     }
+    if is_stairs(id) {
+        let f = (id - STAIRS0) % 4;
+        let tile = def(id).tex[1];
+        let (a0, a1) = rot_box([0.0, 8.0, 8.0], [16.0, 16.0, 16.0], f);
+        return vec![b([0.0, 0.0, 0.0], [16.0, 8.0, 16.0], None, tile, false), b(a0, a1, None, tile, false)];
+    }
+    if is_slab(id) {
+        return vec![b([0.0, 0.0, 0.0], [16.0, 8.0, 16.0], None, def(id).tex[1], false)];
+    }
+    if is_wall(id) {
+        let along_x = (id - WALL0) % 2 == 0;
+        let tile = def(id).tex[1];
+        return if along_x {
+            vec![b([0.0, 0.0, 4.0], [16.0, 13.0, 12.0], None, tile, false), b([4.0, 13.0, 4.0], [12.0, 16.0, 12.0], None, tile, false)]
+        } else {
+            vec![b([4.0, 0.0, 0.0], [12.0, 13.0, 16.0], None, tile, false), b([4.0, 13.0, 4.0], [12.0, 16.0, 12.0], None, tile, false)]
+        };
+    }
+    if id == GRAVE {
+        let t = def(id).tex[1];
+        return vec![
+            b([2.0, 0.0, 3.0], [14.0, 2.0, 13.0], None, t, false),
+            b([4.0, 2.0, 6.5], [12.0, 12.0, 9.5], None, t, false),
+            b([5.0, 12.0, 6.5], [11.0, 13.5, 9.5], None, t, false),
+            b([7.25, 6.0, 6.0], [8.75, 11.0, 6.5], None, crate::blocks::t::OBSIDIAN, false), // carved cross
+            b([5.75, 8.5, 6.0], [10.25, 9.5, 6.5], None, crate::blocks::t::OBSIDIAN, false),
+        ];
+    }
     if id == CHIMNEY || id == CHIMNEY_TOP {
         return chimney_boxes(id == CHIMNEY_TOP);
     }

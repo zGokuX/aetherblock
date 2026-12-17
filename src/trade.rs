@@ -154,8 +154,17 @@ impl Stage {
     pub fn trade_click(&mut self, x: f32, y: f32) {
         let Some((j, _)) = self.trade_villager() else { return };
         let list = offers(j);
-        let (px, py, pw, row) = layout(self, list.len());
+        let (px, py, pw, row) = layout(self, list.len() + 1);
         let sc = ui_scale(self);
+        // the favour row under the offers
+        let fy = py + 34.0 * sc + list.len() as f32 * row;
+        if x >= px && x < px + pw && y >= fy && y < fy + row {
+            if let Some(e) = self.trade_with.and_then(|id| self.ents.get(id)) {
+                let (seed, at) = (e.seed, e.pos);
+                self.favour_click(seed, at);
+            }
+            return;
+        }
         for (k, o) in list.iter().enumerate() {
             let ry = py + 34.0 * sc + k as f32 * row;
             if x >= px && x < px + pw && y >= ry && y < ry + row {
@@ -173,6 +182,7 @@ impl Stage {
                 }
                 self.sync_hotbar();
                 self.audio.play(crate::audio::Sfx::Pop, 0.8);
+                self.achieve(crate::quests::ach::TRADE);
                 if let Some(id) = self.trade_with {
                     if let Some(e) = self.ents.list.iter_mut().find(|e| e.id == id) {
                         e.expr = crate::character::expr::HAPPY;
@@ -182,7 +192,7 @@ impl Stage {
                 return;
             }
         }
-        if x < px || x > px + pw || y < py || y > py + 40.0 * sc + row * list.len() as f32 + 22.0 * sc {
+        if x < px || x > px + pw || y < py || y > py + 40.0 * sc + row * (list.len() + 1) as f32 + 22.0 * sc {
             self.close_trade();
         }
     }
@@ -191,8 +201,8 @@ impl Stage {
         let Some((j, name)) = self.trade_villager() else { return };
         let list = offers(j);
         let sc = ui_scale(self);
-        let (px, py, pw, row) = layout(self, list.len());
-        let ph = 40.0 * sc + row * list.len() as f32 + 22.0 * sc;
+        let (px, py, pw, row) = layout(self, list.len() + 1);
+        let ph = 40.0 * sc + row * (list.len() + 1) as f32 + 22.0 * sc;
         let (w, _) = self.screen_size;
         panel(ui, px, py, pw, ph, sc, 1.0);
         centered(ui, &format!("{} - {}", name, job_name(j)), w * 0.5, py + 10.0 * sc, sc, [1.0, 0.85, 0.5, 1.0]);
@@ -217,6 +227,20 @@ impl Stage {
             self.item_icon(icons, o.get.0, gx + cell * 0.5, cy, cell * 0.36, 1.0);
             stack_badge(top, Some(Stack { item: o.get.0, count: o.get.1, dur: max_durability(o.get.0) }), gx, cy - cell * 0.5, cell, sc);
             ui.text_s(name_short(o.get.0), gx + cell + 4.0 * sc, cy - 4.0 * ts, ts, [0.9, 0.9, 1.0, 0.9]);
+        }
+        if let Some(e) = self.trade_with.and_then(|id| self.ents.get(id)) {
+            let (txt, ok) = self.favour_row(e.seed);
+            let ry = py + 34.0 * sc + list.len() as f32 * row;
+            let hover = self.mouse.0 >= px && self.mouse.0 < px + pw && self.mouse.1 >= ry && self.mouse.1 < ry + row;
+            ui.rect(px + 6.0 * sc, ry + 1.0 * sc, pw - 12.0 * sc, row - 2.0 * sc, if hover && ok { [0.45, 0.35, 0.15, 0.95] } else { [0.22, 0.17, 0.1, 0.85] });
+            let fit = |s: &str| -> String {
+                let mut s = s.to_string();
+                while Batch::text_width(&s, ts) > pw - 24.0 * sc && s.len() > 4 {
+                    s.pop();
+                }
+                s
+            };
+            ui.text_s(&fit(&txt), px + 12.0 * sc, ry + row * 0.5 - 4.0 * ts, ts, if ok { [1.0, 0.9, 0.55, 1.0] } else { [0.8, 0.75, 0.65, 0.9] });
         }
         centered(ui, "Click an offer to trade   E / Esc: close", w * 0.5, py + ph + 6.0 * sc, ts, [0.9, 0.9, 1.0, 0.75]);
         if let Some(cur) = self.inv.cursor {

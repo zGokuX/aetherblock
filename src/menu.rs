@@ -75,6 +75,7 @@ pub enum Act {
     ToggleMode,
     Respawn,
     OpenFriends,
+    OpenAchievements,
     FriendsBack,
     FriendAdd,
     FriendAccept(usize),
@@ -231,6 +232,8 @@ pub fn items(st: &Stage) -> Vec<Item> {
             y += bh + gap;
             btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
+            btn(&mut v, y, &format!("Achievements ({}/{})", st.goals.got.len(), crate::quests::ACHIEVEMENTS.len()), Act::OpenAchievements, true);
+            y += bh + gap;
             btn(&mut v, y, "Quit Game", Act::Quit, true);
         }
         Screen::Singleplayer => {
@@ -377,6 +380,28 @@ pub fn items(st: &Stage) -> Vec<Item> {
             let half = (pw - gap) * 0.5;
             v.push(Item { x: x0, y, w: half, h: bh, kind: Kind::Button("Randomize".into(), Act::LookRandom, true) });
             v.push(Item { x: x0 + half + gap, y, w: half, h: bh, kind: Kind::Button("Done".into(), Act::LookDone, true) });
+        }
+        Screen::Achievements => {
+            let list = &crate::quests::ACHIEVEMENTS;
+            let rows = list.len().div_ceil(2);
+            let rh = 19.0 * u;
+            let colw = 190.0 * u;
+            let top = (h * 0.5 - rows as f32 * rh * 0.5).max(50.0 * u);
+            v.push(Item { x: cx, y: top - 30.0 * u, w: 0.0, h: 0.0, kind: Kind::Label(format!("Achievements  {}/{}", st.goals.got.len(), list.len()), 2.0 * u, [1.0, 0.85, 0.4, 1.0]) });
+            for (k, (title, desc)) in list.iter().enumerate() {
+                let got = st.goals.got.contains(&(k as u8));
+                let x = cx - colw - 6.0 * u + (k % 2) as f32 * (colw + 12.0 * u);
+                let y = top + (k / 2) as f32 * rh;
+                let mark = if got { "[x] " } else { "[ ] " };
+                v.push(Item { x, y, w: 1.0, h: 0.0, kind: Kind::Label(format!("{}{}", mark, title), u, if got { [1.0, 0.9, 0.4, 1.0] } else { [0.75, 0.75, 0.85, 1.0] }) });
+                v.push(Item { x: x + 16.0 * u, y: y + 9.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(desc.to_string(), (u * 0.7).max(1.0), [0.8, 0.8, 0.9, if got { 0.9 } else { 0.6 }]) });
+            }
+            let mut y = top + rows as f32 * rh + 8.0 * u;
+            if let Some(f) = st.favour_hud() {
+                v.push(Item { x: cx, y, w: 0.0, h: 0.0, kind: Kind::Label(f, u, [1.0, 0.85, 0.6, 1.0]) });
+                y += 14.0 * u;
+            }
+            btn(&mut v, y + 4.0 * u, "Back", Act::BackToPause, true);
         }
         Screen::Friends => {
             let (lx, rx, top, lw, rw, ph) = friends_layout(st);
@@ -775,6 +800,9 @@ fn do_act(st: &mut Stage, a: Act) {
             }
         }
         Act::OpenFriends => st.open_friends(),
+        Act::OpenAchievements => {
+            st.screen = Screen::Achievements;
+        }
         Act::FriendsBack => st.close_friends(),
         Act::FriendAdd => {
             let n = std::mem::take(&mut st.friend_input);
@@ -1144,7 +1172,7 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
         Screen::Map => {
             ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.6]);
         }
-        Screen::Paused | Screen::Settings(_) | Screen::Invite => {
+        Screen::Paused | Screen::Settings(_) | Screen::Invite | Screen::Achievements => {
             ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.55]);
             let its = items(st);
             if let (Some(mn), Some(mx)) = (
@@ -1153,7 +1181,8 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             ) {
                 let top = its.iter().map(|i| i.y).fold(f32::MAX, f32::min);
                 let p = 14.0 * sc;
-                panel(ui, mn.0 - p, top - p, mx.0 - mn.0 + p * 2.0, mx.1 - top + p * 2.0, sc, 1.0);
+                let (l, r) = if st.screen == Screen::Achievements { (w * 0.5 - 205.0 * sc, w * 0.5 + 205.0 * sc) } else { (mn.0, mx.0) };
+                panel(ui, l - p, top - p, r - l + p * 2.0, mx.1 - top + p * 2.0, sc, 1.0);
             }
             draw_items(st, ui);
         }
@@ -1330,12 +1359,13 @@ pub fn surv_layout(st: &Stage) -> SurvLayout {
     let inv_w = cell * 9.0;
     let rw = 128.0 * sc;
     let gap = 12.0 * sc;
-    let pw = inv_w + gap + rw + 24.0 * sc;
+    let armor_w = cell + 6.0 * sc;
+    let pw = armor_w + inv_w + gap + rw + 24.0 * sc;
     let row = 15.0 * sc;
     let ph = (cell * 4.0 + 4.0 * sc + 40.0 * sc).max(row * 9.0 + 44.0 * sc);
     let px = w * 0.5 - pw * 0.5;
     let py = h * 0.5 - ph * 0.5;
-    let ix = px + 12.0 * sc;
+    let ix = px + 12.0 * sc + armor_w;
     let iy = py + 26.0 * sc;
     let hy = iy + cell * 3.0 + 4.0 * sc;
     let rx = ix + inv_w + gap;
@@ -1354,6 +1384,19 @@ pub fn inv_slot_at(st: &Stage, x: f32, y: f32) -> Option<usize> {
         }
     }
     None
+}
+
+/// worn-armour slot k (head, body, legs, feet), left of the backpack
+pub fn armor_slot_pos(l: &SurvLayout, k: usize) -> (f32, f32) {
+    (l.ix - l.cell - 6.0 * l.cell / 20.0, l.iy + k as f32 * l.cell)
+}
+
+pub fn armor_slot_at(st: &Stage, x: f32, y: f32) -> Option<usize> {
+    let l = surv_layout(st);
+    (0..4).find(|&k| {
+        let (sx, sy) = armor_slot_pos(&l, k);
+        x >= sx && x < sx + l.cell && y >= sy && y < sy + l.cell
+    })
 }
 
 fn slot_pos(l: &SurvLayout, i: usize) -> (f32, f32) {
@@ -1387,7 +1430,35 @@ pub fn recipe_at(st: &Stage, x: f32, y: f32) -> Option<usize> {
 }
 
 pub fn inv_click(st: &mut Stage, x: f32, y: f32, right: bool, shift: bool) {
+    if let Some(k) = armor_slot_at(st, x, y) {
+        let fits = |s: &Option<crate::survival::Stack>| s.map(|s| crate::survival::armor(s.item).map(|a| a.0 as usize) == Some(k)).unwrap_or(true);
+        if shift && st.inv.cursor.is_none() {
+            if let Some(a) = st.inv.armor[k].take() {
+                if let Some(j) = (0..crate::survival::SLOTS).rev().find(|&j| st.inv.slots[j].is_none()) {
+                    st.inv.slots[j] = Some(a);
+                } else {
+                    st.inv.armor[k] = Some(a);
+                }
+            }
+        } else if fits(&st.inv.cursor) {
+            std::mem::swap(&mut st.inv.cursor, &mut st.inv.armor[k]);
+        }
+        st.click_sound();
+        st.sync_hotbar();
+        return;
+    }
     if let Some(i) = inv_slot_at(st, x, y) {
+        // shift-click a piece of armour to wear it
+        if shift && st.inv.cursor.is_none() {
+            if let Some(k) = st.inv.slots[i].and_then(|s| crate::survival::armor(s.item)).map(|a| a.0 as usize) {
+                let old = st.inv.armor[k].take();
+                st.inv.armor[k] = st.inv.slots[i].take();
+                st.inv.slots[i] = old;
+                st.click_sound();
+                st.sync_hotbar();
+                return;
+            }
+        }
         if shift && st.inv.cursor.is_none() {
             // quick move between hotbar and the rest
             if let Some(s) = st.inv.slots[i].take() {
@@ -1464,6 +1535,23 @@ fn draw_survival_inv(st: &Stage, ui: &mut Batch, icons: &mut Batch) {
             st.item_icon(icons, s.item, x + l.cell * 0.5, y + l.cell * 0.5, l.cell * 0.34, 1.0);
         }
     }
+    // armour
+    let ah = armor_slot_at(st, st.mouse.0, st.mouse.1);
+    for k in 0..4 {
+        let (x, y) = armor_slot_pos(&l, k);
+        ui.rect(x + 1.0, y + 1.0, l.cell - 2.0, l.cell - 2.0, if ah == Some(k) { [0.35, 0.3, 0.55, 0.95] } else { [0.16, 0.14, 0.1, 0.9] });
+        match st.inv.armor[k] {
+            Some(s) => st.item_icon(icons, s.item, x + l.cell * 0.5, y + l.cell * 0.5, l.cell * 0.34, 1.0),
+            // a faded outline of what goes here
+            None => st.item_icon(icons, crate::survival::ARMOR0 + k as u16, x + l.cell * 0.5, y + l.cell * 0.5, l.cell * 0.3, 0.18),
+        }
+    }
+    let prot = (st.inv.protection() * 100.0).round() as i32;
+    if prot > 0 {
+        let ts = (sc * 0.6).max(1.0);
+        let (x, y) = armor_slot_pos(&l, 4);
+        ui.text_s(&format!("-{}%", prot), x, y + 2.0 * sc, ts, [0.7, 0.9, 1.0, 0.9]);
+    }
     // recipes
     let order = recipe_order(st);
     let rh = recipe_at(st, st.mouse.0, st.mouse.1);
@@ -1495,7 +1583,7 @@ fn draw_survival_inv(st: &Stage, ui: &mut Batch, icons: &mut Batch) {
         let ts = (sc * 0.6).max(1.0);
         ui.text_s("Scroll for more", l.rx, l.py + l.ph - 10.0 * sc, ts, [0.8, 0.8, 0.9, 0.6]);
     }
-    let hint = "Click: pick/place  Right: half  Shift: move/craft all  1-9: to hotbar  E: close";
+    let hint = "Click: pick/place  Right: half  Shift: move/craft all/wear  1-9: to hotbar  E: close";
     centered(ui, hint, st.screen_size.0 * 0.5, l.py + l.ph + 8.0 * sc, (sc * 0.75).max(1.0), [0.9, 0.9, 1.0, 0.75]);
     // the stack on the mouse goes last so it sits on top
     if let Some(c) = st.inv.cursor {
@@ -1509,6 +1597,10 @@ fn survival_overlay(st: &Stage, b: &mut Batch) {
     for i in 0..crate::survival::SLOTS {
         let (x, y) = slot_pos(&l, i);
         stack_badge(b, st.inv.slots[i], x, y, l.cell, sc);
+    }
+    for k in 0..4 {
+        let (x, y) = armor_slot_pos(&l, k);
+        stack_badge(b, st.inv.armor[k], x, y, l.cell, sc);
     }
     if let Some(c) = st.inv.cursor {
         stack_badge(b, Some(c), st.mouse.0 - l.cell * 0.5, st.mouse.1 - l.cell * 0.5, l.cell, sc);

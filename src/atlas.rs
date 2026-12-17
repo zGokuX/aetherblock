@@ -1258,6 +1258,120 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         speckle(&mut w, 0xf6f4ee, 0.12, 823, true);
         w
     };
+    // ---- building blocks
+    tiles[t::STONE_BRICKS as usize] = bricks(0x5a5a5e, 0x8e8e92, 8, 4, 851);
+    let tint = |src: &Tile, c: u32, k: f32| {
+        let mut o = *src;
+        let cc = rgb(c);
+        for row in o.iter_mut() {
+            for p in row.iter_mut() {
+                let l = (p[0] as f32 + p[1] as f32 + p[2] as f32) / (3.0 * 255.0);
+                let v = 0.55 + l * k;
+                *p = px(mul(cc, v), p[3]);
+            }
+        }
+        o
+    };
+    let planks = tiles[t::PLANKS as usize];
+    for (i, c) in [0xb8403a, 0x3a6ab8, 0x4a9a4a].iter().enumerate() {
+        tiles[t::PAINTED0 as usize + i] = tint(&planks, *c, 0.8);
+    }
+    let white = tiles[t::WHITE_WOOL as usize];
+    for (i, c) in [0xc83a32, 0xe8862a, 0xf0d040, 0x5aa83a, 0x3a5ac8, 0x8a4ac0, 0x2a2a30, 0xf0a0c0].iter().enumerate() {
+        tiles[t::WOOL0 as usize + i] = tint(&white, *c, 0.6);
+    }
+    // ---- the Aether
+    tiles[t::PORTAL as usize] = {
+        let mut p = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+                let r = (dx * dx + dy * dy).sqrt();
+                let a = dy.atan2(dx);
+                let swirl = ((a * 3.0 + r * 0.9).sin() * 0.5 + 0.5) * (1.0 - r / 12.0).max(0.0);
+                let c = lerp(rgb(0x3a1a7a), rgb(0xd8b0ff), swirl);
+                p[y][x] = px(c, 230);
+            }
+        }
+        p
+    };
+    tiles[t::SKYSTONE as usize] = {
+        let mut st = noisy(0xb8c4d0, 0.08, 861);
+        speckle(&mut st, 0x9aa8b8, 0.15, 862, true);
+        speckle(&mut st, 0xe0e8f0, 0.08, 863, false);
+        st
+    };
+    tiles[t::CLOUD as usize] = {
+        let mut c = noisy(0xf4f6fa, 0.03, 871);
+        speckle(&mut c, 0xdde6f2, 0.2, 872, true);
+        c
+    };
+    tiles[t::GRAVE as usize] = {
+        let mut g = noisy(0x7a7a7e, 0.1, 881);
+        speckle(&mut g, 0x5a6a4a, 0.08, 882, true); // moss
+        g
+    };
+    tiles[t::SKYGRASS_TOP as usize] = {
+        let mut g = noisy(0x58c8b0, 0.1, 891);
+        speckle(&mut g, 0x8ae8d0, 0.12, 892, false);
+        speckle(&mut g, 0x3a9a8a, 0.12, 893, true);
+        g
+    };
+    tiles[t::SKYGRASS_SIDE as usize] = {
+        let mut g = tiles[t::SKYSTONE as usize];
+        for y in 0..4 {
+            for x in 0..TILE {
+                if y < 3 || hash(x as i32, 0, 894) > 0.4 {
+                    g[y][x] = px(mul(rgb(0x58c8b0), 0.9 + hash(x as i32, y as i32, 895) * 0.2), 255);
+                }
+            }
+        }
+        g
+    };
+    tiles[t::SKY_ORE as usize] = {
+        let mut o = tiles[t::SKYSTONE as usize];
+        speckle(&mut o, 0x5ae8ff, 0.12, 896, true);
+        speckle(&mut o, 0xc8ffff, 0.04, 897, false);
+        o
+    };
+    // ---- armour worn on characters
+    tiles[t::ARMOR_TEX0 as usize] = {
+        let mut l = noisy(0x8a5430, 0.1, 901);
+        for y in 0..TILE {
+            if y % 5 == 2 {
+                for x in (0..TILE).step_by(2) {
+                    l[y][x] = px(rgb(0xc89a60), 255); // stitches
+                }
+            }
+        }
+        l
+    };
+    tiles[t::ARMOR_TEX0 as usize + 1] = {
+        let mut m = noisy(0xc0c4cc, 0.06, 902);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if y == 0 || x == 0 {
+                    m[y][x] = px(rgb(0xf0f2f6), 255);
+                }
+                if y == TILE - 1 || x == TILE - 1 {
+                    m[y][x] = px(rgb(0x7a7e88), 255);
+                }
+                if (x == 3 || x == 12) && (y == 3 || y == 12) {
+                    m[y][x] = px(rgb(0x5a5e66), 255); // rivets
+                }
+            }
+        }
+        m
+    };
+    tiles[t::ARMOR_TEX0 as usize + 2] = {
+        let mut z = noisy(0x48c0e0, 0.08, 903);
+        speckle(&mut z, 0xc8f8ff, 0.08, 904, false);
+        for y in 0..TILE {
+            z[y][0] = px(rgb(0x2a7a9a), 255);
+            z[y][TILE - 1] = px(rgb(0x2a7a9a), 255);
+        }
+        z
+    };
     // ---- furnace: a stone kiln with a fire mouth on every side
     let kiln = |lit: bool| {
         let mut f = bricks(0x4a4644, 0x8a8682, 8, 4, 831);
@@ -1791,6 +1905,204 @@ fn item_sprites() -> Vec<[[[u8; 4]; TILE]; TILE]> {
         "................",
         "................",
     ];
+    const HELM: [&str; 16] = [
+        "................",
+        "................",
+        "....dmmmmmmd....",
+        "...dmeeeeemmd...",
+        "..dmeemmmmmmmd..",
+        "..dmemmmmmmmmd..",
+        "..dmmmmmmmmmmd..",
+        "..dmmd....dmmd..",
+        "..dmd......dmd..",
+        "..dmd......dmd..",
+        "...d........d...",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    const CHEST: [&str; 16] = [
+        "................",
+        "..dmmd....dmmd..",
+        ".dmeemd..dmmmmd.",
+        ".dmemmmddmmmmmd.",
+        ".dmmmmmmmmmmmmd.",
+        "..ddmmmmmmmmdd..",
+        "....dmmeemmmd...",
+        "....dmemmmmmd...",
+        "....dmmmmmmmd...",
+        "....dmmmmmmmd...",
+        "....dmmmmmmmd...",
+        "....ddddddddd...",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    const LEGS: [&str; 16] = [
+        "................",
+        "....ddddddddd...",
+        "....dmeemmmmd...",
+        "....dmemmmmmd...",
+        "....dmmmdmmmd...",
+        "....dmmd.dmmd...",
+        "....dmmd.dmmd...",
+        "....dmmd.dmmd...",
+        "....dmed.dmmd...",
+        "....dmmd.dmmd...",
+        "....dmmd.dmmd...",
+        "....dddd.dddd...",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    const BOOTS: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "................",
+        "...dmmd...dmmd..",
+        "...dmed...dmmd..",
+        "...dmmd...dmmd..",
+        "...dmmd...dmmd..",
+        "..dmmmd..dmmmd..",
+        ".dmmemd.dmmmmd..",
+        ".ddddddd.ddddd..",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    const SHIELD: [&str; 16] = [
+        "................",
+        "...dddddddddd...",
+        "..dmmmmhHmmmmd..",
+        "..dmmmmhHmmmmd..",
+        "..dmmmmhHmmmmd..",
+        "..dhhhhgghhhhd..",
+        "..dHHHHggHHHHd..",
+        "..dmmmmhHmmmmd..",
+        "..dmmmmhHmmmmd..",
+        "...dmmmhHmmmd...",
+        "...dmmmhHmmmd...",
+        "....dmmhHmmd....",
+        ".....dmhHmd.....",
+        "......dddd......",
+        "................",
+        "................",
+    ];
+    const BOW: [&str; 16] = [
+        "................",
+        "..........hH....",
+        ".........hH.w...",
+        "........hH..w...",
+        ".......hH...w...",
+        "......hH....w...",
+        ".....hH.....w...",
+        "....hH......w...",
+        "....hH......w...",
+        ".....hH.....w...",
+        "......hH....w...",
+        ".......hH...w...",
+        "........hH..w...",
+        ".........hH.w...",
+        "..........hH....",
+        "................",
+    ];
+    const ARROW: [&str; 16] = [
+        "................",
+        "...........eme..",
+        "...........mmm..",
+        "..........hdme..",
+        ".........hH.....",
+        "........hH......",
+        ".......hH.......",
+        "......hH........",
+        ".....hH.........",
+        "....hH..........",
+        "...hH...........",
+        "..wwH...........",
+        ".ww.w...........",
+        ".w..............",
+        "................",
+        "................",
+    ];
+    const FISH: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "................",
+        "......dddd......",
+        "....ddmmmmdd..d.",
+        "...dmmeemmmmddmd",
+        "..dmwmmmmmmmmmmd",
+        "..dmmmmmmmmmmddm",
+        "...dmmmmmmmmd..d",
+        "....ddmmmmdd....",
+        "......dddd......",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    const ROD: [&str; 16] = [
+        "................",
+        ".............hH.",
+        "............hH.w",
+        "...........hH..w",
+        "..........hH...w",
+        ".........hH....w",
+        "........hH.....w",
+        ".......hH......w",
+        "......hH.......w",
+        ".....hH........w",
+        "....hH........ee",
+        "...hH.........ee",
+        "..hH............",
+        ".hH.............",
+        "................",
+        "................",
+    ];
+    const BOAT: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...........hH...",
+        "..........hH....",
+        "dd.......hH...dd",
+        "dmd.....hH...dmd",
+        "dmmmmmmmmmmmmmmd",
+        ".dmmemmmmmmemmd.",
+        "..dmmmmmmmmmmd..",
+        "...dddddddddd...",
+        "................",
+        "................",
+        "................",
+    ];
+    const HEART: [&str; 16] = [
+        "................",
+        "................",
+        "...dddd..dddd...",
+        "..dmmmmddmmmmd..",
+        ".dmeemmmmmmmmmd.",
+        ".dmemmmwmmmmmmd.",
+        ".dmmmmwwwmmmmmd.",
+        ".dmmmmmwmmmmmmd.",
+        "..dmmmmmmmmmmd..",
+        "...dmmmmmmmmd...",
+        "....dmmmmmmd....",
+        ".....dmmmmd.....",
+        "......dmmd......",
+        ".......dd.......",
+        "................",
+        "................",
+    ];
     let wood = (0xb8894e, 0x7a5430, 0xd8a868);
     let stone = (0x8c8c8c, 0x5a5a5e, 0xb4b4b8);
     let iron = (0xd8d8dc, 0x9a9aa2, 0xffffff);
@@ -1859,6 +2171,29 @@ fn item_sprites() -> Vec<[[[u8; 4]; TILE]; TILE]> {
         draw(&SHEARS, iron, &[]),
         draw(&SILK, (0xf0eef0, 0xa8a4b0, 0xffffff), &[]),
         draw(&LUMP, (0xf07a20, 0x9a2a08, 0xffd060), &[]),
+        // 41..52: armour (leather, iron, zephyrite)
+        draw(&HELM, (0x9a5e32, 0x5e361a, 0xc0844e), &[]),
+        draw(&CHEST, (0x9a5e32, 0x5e361a, 0xc0844e), &[]),
+        draw(&LEGS, (0x9a5e32, 0x5e361a, 0xc0844e), &[]),
+        draw(&BOOTS, (0x9a5e32, 0x5e361a, 0xc0844e), &[]),
+        draw(&HELM, iron, &[]),
+        draw(&CHEST, iron, &[]),
+        draw(&LEGS, iron, &[]),
+        draw(&BOOTS, iron, &[]),
+        draw(&HELM, (0x5ad8f0, 0x2a7a9a, 0xd0ffff), &[]),
+        draw(&CHEST, (0x5ad8f0, 0x2a7a9a, 0xd0ffff), &[]),
+        draw(&LEGS, (0x5ad8f0, 0x2a7a9a, 0xd0ffff), &[]),
+        draw(&BOOTS, (0x5ad8f0, 0x2a7a9a, 0xd0ffff), &[]),
+        // 53..
+        draw(&SHIELD, (0x9a6a3a, 0x5a5a62, 0xc08a50), &[]),
+        draw(&BOW, wood, &[('w', 0xe8e8e8)]),
+        draw(&ARROW, (0xb0b0b8, 0x6a6a72, 0xe0e0e8), &[('w', 0xf0f0f0)]),
+        draw(&FISH, (0x7aa8c8, 0x3a5a7a, 0xc0e0f0), &[('w', 0x1a1a1a)]),
+        draw(&FISH, (0xc8884a, 0x7a4a20, 0xe8b070), &[('w', 0x1a1a1a)]),
+        draw(&ROD, wood, &[('w', 0xd8d8d8), ('e', 0xd83a2a)]),
+        draw(&BOAT, wood, &[]),
+        draw(&HEART, (0xe8501a, 0x7a1a08, 0xffd060), &[('w', 0xffe890)]),
+        draw(&SHARD, (0x5ae8ff, 0x1a8aa8, 0xe0ffff), &[]),
     ]
 }
 
