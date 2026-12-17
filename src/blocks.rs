@@ -178,7 +178,14 @@ pub const CLOUD: BlockId = 179;
 pub const GRAVE: BlockId = 180;
 pub const SKYGRASS: BlockId = 181;
 pub const SKY_ORE: BlockId = 182;
-pub const NUM_BLOCKS: usize = 183;
+// the underground oasis and spooky caves
+pub const COBWEB: BlockId = 183;
+pub const MOSS_PINK: BlockId = 184;
+pub const MOSS_TEAL: BlockId = 185;
+pub const GLOWCAP_STEM: BlockId = 186;
+pub const GLOWCAP0: BlockId = 187; // magenta, cyan, amber caps
+pub const BLOOM0: BlockId = 190; // violet, azure, gold glowing flowers
+pub const NUM_BLOCKS: usize = 193;
 
 pub fn is_stairs(b: BlockId) -> bool {
     (STAIRS0..=STAIRS_LAST).contains(&b)
@@ -419,7 +426,14 @@ pub mod t {
     pub const SKY_ORE: u8 = 208;
     /// armour as worn on a character: leather, iron, zephyrite
     pub const ARMOR_TEX0: u8 = 209;
-    pub const NUM_TILES: usize = 212;
+    pub const COBWEB: u8 = 212;
+    pub const MOSS_PINK: u8 = 213;
+    pub const MOSS_TEAL: u8 = 214;
+    pub const STEM: u8 = 215;
+    pub const STEM_TOP: u8 = 216;
+    pub const CAP0: u8 = 217;
+    pub const BLOOM0: u8 = 220;
+    pub const NUM_TILES: usize = 223;
 }
 
 use Shape::*;
@@ -601,6 +615,16 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     BlockDef { name: "Gravestone", shape: Model, tex: [t::GRAVE; 3], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
     d("Skygrass", Cube, [t::SKYGRASS_TOP, t::SKYGRASS_SIDE, t::SKYSTONE], true, true, 0, 0, false),
     d("Zephyr Ore", Cube, [t::SKY_ORE; 3], true, true, 5, 0, false),
+    BlockDef { name: "Cobweb", shape: Cross, tex: [t::COBWEB; 3], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: true },
+    d("Rose Lumen Moss", Cube, [t::MOSS_PINK; 3], true, true, 4, 0, false),
+    d("Teal Lumen Moss", Cube, [t::MOSS_TEAL; 3], true, true, 4, 0, false),
+    d("Glowcap Stem", Cube, [t::STEM_TOP, t::STEM, t::STEM_TOP], true, true, 0, 0, false),
+    d("Magenta Glowcap", Cube, [t::CAP0; 3], true, true, 12, 0, false),
+    d("Cyan Glowcap", Cube, [t::CAP0 + 1; 3], true, true, 12, 0, false),
+    d("Amber Glowcap", Cube, [t::CAP0 + 2; 3], true, true, 12, 0, false),
+    d("Violet Lumen Bloom", Cross, [t::BLOOM0; 3], false, false, 9, 0, true),
+    d("Azure Lumen Bloom", Cross, [t::BLOOM0 + 1; 3], false, false, 9, 0, true),
+    d("Golden Lumen Bloom", Cross, [t::BLOOM0 + 2; 3], false, false, 9, 0, true),
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -646,6 +670,11 @@ pub fn light_color(id: BlockId) -> [f32; 3] {
         FURNACE_LIT => [1.0, 0.58, 0.25],
         PORTAL => [0.7, 0.5, 1.0],
         SKY_ORE => [0.5, 0.9, 1.0],
+        MOSS_PINK => [1.0, 0.45, 0.8],
+        MOSS_TEAL => [0.3, 1.0, 0.85],
+        187 | 190 => [1.0, 0.35, 0.9],
+        188 | 191 => [0.3, 0.85, 1.0],
+        189 | 192 => [1.0, 0.75, 0.3],
         TORCH => [1.0, 0.66, 0.32],
         LAVA | 54 | 55 | 56 => [1.0, 0.42, 0.12],
         CRYSTAL | CRYSTAL_SHARD => [0.62, 0.55, 1.0],
@@ -687,7 +716,8 @@ pub fn material(id: BlockId) -> Mat {
     match id {
         GRASS | SNOW_GRASS | CRYSTAL_GRASS | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | CAVE_MOSS | GLOW_VINES | GLOW_SHROOM => Mat::Grass,
         DIRT | GRAVEL | FARMLAND_WET => Mat::Dirt,
-        WHEAT_0..=CARROTS | WOOL_BLOCK | WOOL0..=152 | CLOUD | SKYGRASS => Mat::Grass,
+        WHEAT_0..=CARROTS | WOOL_BLOCK | WOOL0..=152 | CLOUD | SKYGRASS | COBWEB | MOSS_PINK | MOSS_TEAL | BLOOM0..=192 => Mat::Grass,
+        GLOWCAP_STEM..=189 => Mat::Wood,
         PAINTED0..=144 | 159..=168 | 171 | 172 => Mat::Wood,
         PORTAL => Mat::Crystal,
         DEAD_GRASS | WITHERED_GRASS => Mat::Grass,
@@ -714,7 +744,7 @@ pub fn def(id: BlockId) -> &'static BlockDef {
 
 /// Tiles whose pixels glow by themselves (fullbright in the shader)
 pub fn tile_emissive(tile: u8) -> bool {
-    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL)
+    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL | t::CAP0 | 218 | 219 | t::BLOOM0 | 221 | 222 | t::MOSS_PINK | t::MOSS_TEAL)
 }
 
 /// Default hotbar

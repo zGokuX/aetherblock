@@ -221,6 +221,12 @@ impl Player {
         // integrate with collision, per axis, in small steps
         let was_ground = self.on_ground;
         let vel_y_before = self.vel.y;
+        // cobwebs hold you back
+        let web = feet == COBWEB || head == COBWEB || w.block(self.pos.x.floor() as i32, (self.pos.y + 1.0).floor() as i32, self.pos.z.floor() as i32) == COBWEB;
+        if web && !self.flying {
+            self.vel *= 0.25f32.powf(dt * 10.0);
+            self.vel.y = self.vel.y.max(-1.5);
+        }
         let mut remaining = self.vel * dt;
         let steps = (remaining.abs().max_element() / 0.35).ceil().max(1.0) as i32;
         let step = remaining / steps as f32;

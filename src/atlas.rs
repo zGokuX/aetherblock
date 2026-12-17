@@ -1334,6 +1334,89 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         speckle(&mut o, 0xc8ffff, 0.04, 897, false);
         o
     };
+    // ---- the underground oasis
+    tiles[t::COBWEB as usize] = {
+        let mut c = [[[0u8; 4]; TILE]; TILE];
+        let col = [230u8, 230, 235, 200];
+        // spokes from the centre and rings around it
+        for k in 0..8 {
+            let a = k as f32 / 8.0 * std::f32::consts::TAU + 0.2;
+            for r in 0..11 {
+                let x = (7.5 + a.cos() * r as f32).round() as i32;
+                let y = (7.5 + a.sin() * r as f32).round() as i32;
+                if (0..16).contains(&x) && (0..16).contains(&y) {
+                    c[y as usize][x as usize] = col;
+                }
+            }
+        }
+        for rr in [2.5f32, 4.5, 6.5] {
+            for k in 0..64 {
+                let a = k as f32 / 64.0 * std::f32::consts::TAU;
+                let x = (7.5 + a.cos() * rr * (1.0 + 0.1 * (a * 8.0).sin())).round() as i32;
+                let y = (7.5 + a.sin() * rr * (1.0 + 0.1 * (a * 8.0).sin())).round() as i32;
+                if (0..16).contains(&x) && (0..16).contains(&y) && hash(x, y, 931) > 0.2 {
+                    c[y as usize][x as usize] = [215, 215, 225, 170];
+                }
+            }
+        }
+        c
+    };
+    tiles[t::MOSS_PINK as usize] = {
+        let mut m = noisy(0xc04a9a, 0.14, 932);
+        speckle(&mut m, 0xff9ad8, 0.16, 933, false);
+        speckle(&mut m, 0x8a2a70, 0.12, 934, true);
+        m
+    };
+    tiles[t::MOSS_TEAL as usize] = {
+        let mut m = noisy(0x2aa89a, 0.14, 935);
+        speckle(&mut m, 0x8affe8, 0.16, 936, false);
+        speckle(&mut m, 0x1a6a6a, 0.12, 937, true);
+        m
+    };
+    tiles[t::STEM as usize] = {
+        let mut s = noisy(0xe8e0d0, 0.06, 938);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if (x + (hash(0, y as i32, 939) * 3.0) as usize) % 5 == 0 {
+                    s[y][x] = px(rgb(0xc8beb0), 255);
+                }
+            }
+        }
+        s
+    };
+    tiles[t::STEM_TOP as usize] = {
+        let mut s = noisy(0xd8d0c0, 0.05, 940);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let d = ((x as f32 - 7.5).powi(2) + (y as f32 - 7.5).powi(2)).sqrt();
+                if (d as i32) % 3 == 0 {
+                    s[y][x] = px(rgb(0xb8ae9e), 255);
+                }
+            }
+        }
+        s
+    };
+    for (i, (base, spot)) in [(0xd03aa8u32, 0xffc8f0u32), (0x28b8e8, 0xd0f8ff), (0xf0a028, 0xfff0b0)].iter().enumerate() {
+        let mut c = noisy(*base, 0.1, 941 + i as u32);
+        // pale round spots on the cap
+        for k in 0..5 {
+            let cx = (hash(k, i as i32, 944) * 13.0) as i32 + 1;
+            let cy = (hash(i as i32, k, 945) * 13.0) as i32 + 1;
+            let r = 1 + (hash(k, k, 946 + i as u32) * 2.0) as i32;
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx * dx + dy * dy <= r * r {
+                        let (x, y) = ((cx + dx).clamp(0, 15) as usize, (cy + dy).clamp(0, 15) as usize);
+                        c[y][x] = px(rgb(*spot), 255);
+                    }
+                }
+            }
+        }
+        tiles[t::CAP0 as usize + i] = c;
+    }
+    tiles[t::BLOOM0 as usize] = plant(0x3a8a7a, Some(0xc07aff), 947);
+    tiles[t::BLOOM0 as usize + 1] = plant(0x3a8a7a, Some(0x5ad0ff), 948);
+    tiles[t::BLOOM0 as usize + 2] = plant(0x3a8a7a, Some(0xffd04a), 949);
     // ---- armour worn on characters
     tiles[t::ARMOR_TEX0 as usize] = {
         let mut l = noisy(0x8a5430, 0.1, 901);

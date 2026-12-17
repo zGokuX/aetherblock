@@ -252,6 +252,18 @@ pub fn in_aether(x: f32) -> bool {
     x >= AETHER_START as f32
 }
 
+/// a hidden underground oasis
+#[derive(Clone, Copy, Debug)]
+pub struct Oasis {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub rx: f32,
+    pub ry: f32,
+    pub seed: u32,
+}
+const OASIS_CELL: i32 = 640;
+
 /// one floating island
 #[derive(Clone, Copy)]
 pub struct Isle {
@@ -364,6 +376,175 @@ impl Generator {
                     // lights along the tunnel
                     if in_tunnel && y == fy + 3 && (z - cz).abs() == 1 && (x - cx) % 6 == 0 && d >= 1.0 {
                         b[i] = MAGMA;
+                    }
+                }
+            }
+        }
+    }
+
+    /// the underground oases around a point
+    pub fn oases_near(&self, x: i32, z: i32, pad: i32) -> Vec<Oasis> {
+        let mut v = Vec::new();
+        if x >= AETHER_START - 2000 {
+            return v;
+        }
+        let s = self.seed as u32;
+        for gz in (z - pad - OASIS_CELL).div_euclid(OASIS_CELL)..=(z + pad + OASIS_CELL).div_euclid(OASIS_CELL) {
+            for gx in (x - pad - OASIS_CELL).div_euclid(OASIS_CELL)..=(x + pad + OASIS_CELL).div_euclid(OASIS_CELL) {
+                let h = hash2(gx, gz, s + 8100);
+                if rnd(h) > 0.45 {
+                    continue;
+                }
+                let r = |k: i32| rnd(hash2(gx * 31 + k, gz * 17 - k, s + 8101));
+                let o = Oasis {
+                    x: gx * OASIS_CELL + 120 + (r(1) * (OASIS_CELL - 240) as f32) as i32,
+                    z: gz * OASIS_CELL + 120 + (r(2) * (OASIS_CELL - 240) as f32) as i32,
+                    y: 30 + (r(3) * 12.0) as i32,
+                    rx: 34.0 + r(4) * 14.0,
+                    ry: 15.0 + r(5) * 5.0,
+                    seed: h,
+                };
+                if (o.x - x).abs() < o.rx as i32 + pad + 8 && (o.z - z).abs() < o.rx as i32 + pad + 8 {
+                    v.push(o);
+                }
+            }
+        }
+        v
+    }
+
+    /// is this spot inside an oasis cavern (0 = centre, >= 1 outside)
+    pub fn oasis_shape(&self, o: &Oasis, x: i32, y: i32, z: i32) -> f32 {
+        let (dx, dy, dz) = ((x - o.x) as f32, (y - o.y) as f32, (z - o.z) as f32);
+        let ang = dz.atan2(dx);
+        let wob = 1.0 + 0.16 * self.detail.n2(ang * 2.1 + o.seed as f32 * 0.0001, y as f32 / 9.0) + 0.05 * self.weird.n2(x as f32 / 9.0, z as f32 / 9.0);
+        let r = o.rx * wob;
+        // a flatter, shallow bowl below the middle, a high dome above
+        let ryy = if dy < 0.0 { o.ry * 0.75 } else { o.ry * (1.0 + 0.15 * self.detail.n2(x as f32 / 14.0, z as f32 / 14.0)) };
+        ((dx / r).powi(2) + (dy / ryy).powi(2) + (dz / r).powi(2)).sqrt()
+    }
+
+    pub fn oasis_lake(o: &Oasis) -> i32 {
+        o.y - (o.ry * 0.45) as i32
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn carve_oasis(&self, b: &mut [u8], bx: i32, bz: i32, o: &Oasis, rh: &dyn Fn(i32, i32) -> i32) {
+        let s = o.seed;
+        let lake = Self::oasis_lake(o);
+        let (y0, y1) = ((o.y as f32 - o.ry - 3.0) as i32, (o.y as f32 + o.ry * 1.3 + 3.0) as i32);
+        for lz in 0..CW as i32 {
+            for lx in 0..CW as i32 {
+                let (x, z) = (bx + lx, bz + lz);
+                // the way in: a winding tunnel that climbs from the cavern to the surface
+                let x0 = o.x + (o.rx * 0.8) as i32;
+                let t = (x - x0) as f32;
+                if t >= -6.0 && t < 160.0 && ((z - o.z) as f32).abs() < 12.0 {
+                    let py = Self::oasis_lake(o) as f32 + 2.0 + t.max(0.0) * 0.55;
+                    let pz = o.z as f32 + 7.0 * (t / 13.0).sin();
+                    let surf = rh(lx, lz);
+                    for y in (py - 3.0) as i32..=(py + 3.0) as i32 {
+                        if y <= Self::oasis_lake(o) || y > surf || y < 3 {
+                            continue;
+                        }
+                        let dd = (z as f32 - pz).powi(2) + (y as f32 - py).powi(2);
+                        if dd <= 5.5 {
+                            let i = idx(lx as usize, y as usize, lz as usize);
+                            if b[i] != WATER {
+                                b[i] = AIR;
+                            }
+                        }
+                    }
+                }
+                if ((x - o.x) as f32).abs() > o.rx * 1.3 + 2.0 || ((z - o.z) as f32).abs() > o.rx * 1.3 + 2.0 {
+                    continue;
+                }
+                let colour = self.hum.n2(x as f32 / 16.0 + 70.0, z as f32 / 16.0);
+                for y in y0.max(3)..y1.min(CH as i32 - 2) {
+                    let i = idx(lx as usize, y as usize, lz as usize);
+                    let d = self.oasis_shape(o, x, y, z);
+                    if d < 1.0 {
+                        b[i] = if y <= lake { WATER } else { AIR };
+                    } else if d < 1.22 {
+                        // the shell: sand under the lake, glowing moss on the floor, mossy walls
+                        let above_d = self.oasis_shape(o, x, y + 1, z);
+                        let r = rnd(hash3(x, y, z, s + 1));
+                        b[i] = if y <= lake + 1 && y < o.y {
+                            // glowing moss on the lake bed lights the water from below
+                            if r < 0.3 { MOSS_TEAL } else if r < 0.38 { MOSS_PINK } else if r < 0.85 { SAND } else { GRAVEL }
+                        } else if above_d < 1.0 && y < o.y {
+                            if colour > 0.0 { MOSS_PINK } else { MOSS_TEAL }
+                        } else if r < 0.55 {
+                            CAVE_MOSS
+                        } else if r < 0.6 {
+                            if colour > 0.0 { MOSS_PINK } else { MOSS_TEAL }
+                        } else if r < 0.64 {
+                            AMETHYST
+                        } else {
+                            MOSSY_STONE
+                        };
+                    }
+                }
+                // floor plants and hanging vines
+                for y in (lake + 1).max(y0)..y1.min(CH as i32 - 3) {
+                    let i = idx(lx as usize, y as usize, lz as usize);
+                    if b[i] != AIR {
+                        continue;
+                    }
+                    let below = b[idx(lx as usize, (y - 1) as usize, lz as usize)];
+                    let above = b[idx(lx as usize, (y + 1) as usize, lz as usize)];
+                    let r = rnd(hash3(x, y, z, s + 2));
+                    if below == MOSS_PINK || below == MOSS_TEAL {
+                        b[i] = if r < 0.12 { BLOOM0 + (hash3(x, y, z, s + 3) % 3) as u8 } else if r < 0.32 { TALL_GRASS } else if r < 0.36 { GLOW_SHROOM } else { AIR };
+                    } else if def(above).opaque && above != WATER && r < 0.045 {
+                        let len = 2 + (rnd(hash3(x, y, z, s + 4)) * 7.0) as i32;
+                        for k in 0..len {
+                            let j = idx(lx as usize, (y - k).max(1) as usize, lz as usize);
+                            if b[j] != AIR {
+                                break;
+                            }
+                            b[j] = GLOW_VINES;
+                        }
+                    }
+                }
+            }
+        }
+        // giant glowing mushrooms on the shore
+        for k in 0..12 {
+            let a = rnd(hash2(o.x + k, o.z, s + 5)) * std::f32::consts::TAU;
+            let dist = (0.35 + rnd(hash2(o.x, o.z + k, s + 6)) * 0.5) * o.rx;
+            let (mx, mz) = (o.x + (a.cos() * dist) as i32, o.z + (a.sin() * dist) as i32);
+            // floor height under the mushroom: first spot above the lake that is outside the shape below
+            let mut fy = None;
+            for y in (lake + 1)..o.y {
+                if self.oasis_shape(o, mx, y, mz) < 1.0 && self.oasis_shape(o, mx, y - 1, mz) >= 1.0 {
+                    fy = Some(y);
+                    break;
+                }
+            }
+            let Some(fy) = fy else { continue };
+            let hgt = 5 + (hash2(mx, mz, s + 7) % 7) as i32;
+            let rad = 2 + (hash2(mz, mx, s + 8) % 3) as i32;
+            let cap = GLOWCAP0 + (hash2(mx, mz, s + 9) % 3) as u8;
+            let mut put = |x: i32, y: i32, z: i32, id: u8| {
+                let (lx, lz) = (x - bx, z - bz);
+                if lx < 0 || lz < 0 || lx >= CW as i32 || lz >= CW as i32 || y < 2 || y >= CH as i32 - 1 {
+                    return;
+                }
+                let i = idx(lx as usize, y as usize, lz as usize);
+                if b[i] == AIR || b[i] == GLOW_VINES || def(b[i]).shape == Shape::Cross {
+                    b[i] = id;
+                }
+            };
+            for y in fy..fy + hgt {
+                put(mx, y, mz, GLOWCAP_STEM);
+            }
+            for dy in 0..=rad {
+                let rr = rad - dy / 2;
+                for dz in -rr..=rr {
+                    for dx in -rr..=rr {
+                        if dx * dx + dz * dz <= rr * rr + 1 && (dy == 0 || dx * dx + dz * dz <= (rr - 1).max(0) * (rr - 1).max(0) + 1 || dy == rad) {
+                            put(mx + dx, fy + hgt + dy, mz + dz, cap);
+                        }
                     }
                 }
             }
@@ -708,7 +889,7 @@ impl Generator {
         // spaghetti tunnels (two crossing noise sheets)
         let a = self.cave.n3(xf / 52.0, yf / 30.0, zf / 52.0);
         let b = self.cave2.n3(xf / 52.0, yf / 30.0, zf / 52.0);
-        let thick = 0.011 + if y < 40 { 0.007 } else { 0.0 };
+        let thick = 0.014 + if y < 40 { 0.01 } else { 0.0 };
         if a * a + b * b < thick {
             return true;
         }
@@ -719,19 +900,19 @@ impl Generator {
             return true;
         }
         // cheese caverns: large open chambers deep down
-        if y < 48 {
+        if y < 58 && y < surface - 10 {
             let ch = self.cave.n3(xf / 85.0 + 31.0, yf / 34.0, zf / 85.0) + self.cave2.n3(xf / 30.0, yf / 20.0, zf / 30.0 + 7.0) * 0.25;
-            let depth_bias = ((48 - y) as f32 / 30.0).min(1.0) * 0.08;
-            if ch > 0.40 - depth_bias {
+            let depth_bias = ((58 - y) as f32 / 34.0).min(1.0) * 0.1;
+            if ch > 0.37 - depth_bias {
                 return true;
             }
         }
         // mega caverns: rare, enormous halls
         if y > 12 && y < 120 && y < surface - 14 {
             let mask = self.detail.n2(xf / 520.0, zf / 520.0 + 900.0);
-            if mask > 0.2 {
+            if mask > 0.12 {
                 let m = self.cave2.n3(xf / 140.0 - 77.0, yf / 55.0, zf / 140.0) + self.cave.n3(xf / 40.0, yf / 25.0, zf / 40.0 + 3.0) * 0.12;
-                if m > 0.36 - (mask - 0.2) * 0.35 {
+                if m > 0.35 - (mask - 0.12) * 0.35 {
                     return true;
                 }
             }
@@ -1119,6 +1300,8 @@ impl Generator {
                             0 => {
                                 if r < 0.07 {
                                     b[i] = STALACTITE;
+                                } else if r < 0.1 && yi < 60 {
+                                    b[i] = COBWEB;
                                 }
                             }
                             _ => {}
@@ -1126,6 +1309,11 @@ impl Generator {
                     }
                 }
             }
+        }
+
+        // ---- hidden oases: huge glowing caverns with a lake and a whole ecosystem ----
+        for o in self.oases_near(bx + 8, bz + 8, 220) {
+            self.carve_oasis(&mut b, bx, bz, &o, &rh);
         }
 
         self.ancient_structures(&mut b, cx, cz);

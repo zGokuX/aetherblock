@@ -98,6 +98,27 @@ impl Stage {
                 self.player.flying = false;
             }
         }
+        if std::env::var("AETHER_OASIS").is_ok() {
+            let me = self.player.pos;
+            let mut best: Option<crate::terrain::Oasis> = None;
+            for r in [1500, 4000] {
+                for o in self.tgen.oases_near(me.x as i32, me.z as i32, r) {
+                    let d = |o: &crate::terrain::Oasis| ((o.x as f32 - me.x).powi(2) + (o.z as f32 - me.z).powi(2)).sqrt();
+                    if best.map(|b| d(&o) < d(&b)).unwrap_or(true) {
+                        best = Some(o);
+                    }
+                }
+                if best.is_some() {
+                    break;
+                }
+            }
+            if let Some(o) = best {
+                let f: f32 = std::env::var("AETHER_OASIS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.6);
+                self.portal.pending = Some((Vec3::new(o.x as f32 + o.rx * f, o.y as f32 + 2.0, o.z as f32 + 0.5), false, 0.0));
+                self.portal.exact = true;
+                self.player.flying = true;
+            }
+        }
         if std::env::var("AETHER_SLEEP").is_ok() {
             // build a bed in front of us and lie down in it
             let p = self.player.pos;

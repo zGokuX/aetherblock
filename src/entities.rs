@@ -826,6 +826,15 @@ impl Ents {
         }
     }
 
+    /// a creature that goes about its life normally
+    pub fn spawn_free(&mut self, kind: Kind, variant: u8, pos: Vec3, yaw: f32) {
+        let i = self.add(kind, variant, 7 + self.next_id * 13, pos);
+        self.list[i].yaw = yaw;
+        if let Kind::Animal(sp) = kind {
+            self.list[i].flying = traits(sp).mv == Move::Fly;
+        }
+    }
+
     fn add(&mut self, kind: Kind, variant: u8, seed: u32, pos: Vec3) -> usize {
         let id = self.next_id;
         self.next_id += 1;

@@ -29,6 +29,8 @@ pub enum Sfx {
     Babble(u8),
     /// a sleeper snoring: 0 = deep, 1 = light (variants: different breaths)
     Snore(u8),
+    /// eerie sounds of the deep caves: 0 a low moan, 1 a distant rockfall, 2 a breathy echo
+    Cave,
 }
 
 /// animal voices
@@ -645,6 +647,59 @@ fn snore(light: bool, seed: u32) -> Vec<f32> {
     o
 }
 
+/// the deep caves: something moans far away, rocks tumble somewhere, a breath echoes
+fn cave_sound(kind: u8) -> Vec<f32> {
+    let mut r = Rng(kind as u32 * 97 + 5);
+    let len = 4.5;
+    let mut o = buf(len);
+    match kind {
+        0 => {
+            // a low, slowly bending moan with a wavering tremolo
+            let (mut p1, mut p2) = (0.0f32, 0.0f32);
+            for i in 0..o.len() {
+                let t = i as f32 / SR;
+                let k = t / len;
+                let f = 70.0 + 25.0 * (k * 3.1).sin() - 18.0 * k;
+                p1 += f / SR;
+                p2 += f * 1.505 / SR;
+                let amp = (k * std::f32::consts::PI).sin().powf(1.5) * (0.7 + 0.3 * (t * 5.3).sin());
+                o[i] = ((p1 * TAU).sin() * 0.7 + (p2 * TAU).sin() * 0.35 + r.n() * 0.25) * amp;
+            }
+            filt(&mut o, 0, 420.0, 1.2);
+        }
+        1 => {
+            // pebbles and rocks tumbling far away, muffled
+            for k in 0..22 {
+                let at = 0.2 + (k as f32 / 22.0).powf(0.8) * 2.4 + r.f() * 0.15;
+                let big = r.f() < 0.25;
+                grain(&mut o, k + 40, at, if big { 0.25 } else { 0.08 }, if big { 500.0 } else { 1500.0 }, 60.0, if big { 1.0 } else { 0.45 }, if big { 0.12 } else { 0.03 });
+            }
+            filt(&mut o, 0, 900.0, 0.7);
+        }
+        _ => {
+            // a long breath of air through the tunnels, with a faint whistle
+            let mut ph = 0.0f32;
+            for i in 0..o.len() {
+                let t = i as f32 / SR;
+                let k = t / len;
+                let amp = (k * std::f32::consts::PI).sin().powi(2);
+                ph += (620.0 + 80.0 * (t * 0.9).sin()) / SR;
+                o[i] = (r.n() * 0.8 + (ph * TAU).sin() * 0.08) * amp;
+            }
+            filt(&mut o, 2, 700.0, 2.0);
+        }
+    }
+    // a big cave echoes
+    for (d, g) in [(0.21f32, 0.4f32), (0.43, 0.25), (0.77, 0.15)] {
+        let n = (d * SR) as usize;
+        for i in (n..o.len()).rev() {
+            o[i] += o[i - n] * g;
+        }
+    }
+    normalize(&mut o, 0.5);
+    o
+}
+
 fn hiss() -> Vec<f32> {
     let mut r = Rng(555);
     let mut o = buf(1.1);
@@ -1170,61 +1225,97 @@ pub fn animal_voice(v: u8, p: u8, seed: u32) -> Vec<f32> {
 }
 
 /// villager "speech": a run of soft made-up syllables with a sentence melody
+/// villager chatter: cute sing-song gibberish (like the little voices of cosy village games).
+/// Each syllable is a short bright note on a pentatonic melody, with a tiny consonant tick in
+/// front, a quick slide into the note, its own vowel colour and a soft ending; a sentence either
+/// rises (a question) or settles down.
 pub fn babble(high: bool, seed: u32) -> Vec<f32> {
     let mut r = Rng(seed * 7919 + 13);
-    let n = 6 + (r.u() % 5) as usize;
-    let vowels = [[730.0f32, 1090.0, 2440.0], [530.0, 1840.0, 2480.0], [300.0, 2200.0, 2950.0], [570.0, 840.0, 2410.0], [330.0, 900.0, 2300.0]];
-    let mut syl: Vec<(f32, f32, [f32; 3], f32)> = Vec::new();
-    let mut t = 0.0;
+    let n = 5 + (r.u() % 5) as usize;
+    // harmonic weights per vowel: a, e, i, o, u
+    const VOWELS: [[f32; 5]; 5] = [
+        [1.0, 0.62, 0.48, 0.3, 0.18],
+        [1.0, 0.42, 0.34, 0.26, 0.12],
+        [1.0, 0.18, 0.1, 0.32, 0.28],
+        [1.0, 0.52, 0.16, 0.06, 0.02],
+        [1.0, 0.26, 0.05, 0.02, 0.0],
+    ];
+    const SCALE: [f32; 6] = [0.0, 2.0, 4.0, 7.0, 9.0, 12.0];
+    let base = if high { 330.0 } else { 205.0 } * (0.95 + r.f() * 0.1);
+    let question = r.f() < 0.35;
+    // (start, length, pitch, vowel, consonant kind)
+    let mut syl: Vec<(f32, f32, f32, usize, u8)> = Vec::new();
+    let mut t = 0.03;
+    let mut step = 2usize;
     for i in 0..n {
-        let d = 0.075 + r.f() * 0.06;
-        let v = vowels[(r.u() % 5) as usize];
-        let up = if i + 1 == n { -0.12 } else { (r.f() - 0.5) * 0.12 };
-        syl.push((t, d, v, up));
-        t += d + 0.015 + if r.f() < 0.18 { 0.09 } else { 0.0 };
+        let d = 0.055 + r.f() * 0.045;
+        // a little melody: wander on the scale, end up or down
+        if i + 1 == n {
+            step = if question { 5 } else { 0 };
+        } else {
+            let mv = (r.u() % 3) as i32 - 1;
+            step = (step as i32 + mv).clamp(0, 4) as usize;
+        }
+        let f = base * 2f32.powf(SCALE[step] / 12.0);
+        let d = if i + 1 == n { d * 1.6 } else { d };
+        syl.push((t, d, f, (r.u() % 5) as usize, (r.u() % 3) as u8));
+        t += d + 0.022 + if r.f() < 0.15 { 0.08 } else { 0.0 };
     }
-    let base = if high { 215.0 } else { 128.0 } * (0.94 + r.f() * 0.12);
-    let dur = t + 0.05;
-    let s1 = syl.clone();
-    let s2 = syl.clone();
-    let s3 = syl;
-    let mut o = vox(
-        dur,
-        seed + 3,
-        &move |t| {
-            let mut f = base * (1.0 + 0.08 * (1.0 - t / dur));
-            for (s, d, _, up) in &s1 {
-                if t >= *s && t < s + d {
-                    f *= 1.0 + up * (t - s) / d;
+    let dur = t + 0.08;
+    let mut o = buf(dur);
+    let mut noise = Rng(seed + 99);
+    for (s, d, f, v, cons) in syl {
+        let i0 = (s * SR) as usize;
+        let len = (d * SR) as usize;
+        let mut ph = 0.0f32;
+        let w = VOWELS[v];
+        for k in 0..len {
+            let tt = k as f32 / SR;
+            if i0 + k >= o.len() {
+                break;
+            }
+            // slide into the note from a little above, a light vibrato on longer notes
+            let glide = 1.0 + 0.12 * (-tt / 0.018).exp();
+            let vib = 1.0 + 0.012 * (tt * 34.0).sin() * (tt / d).min(1.0);
+            ph += f * glide * vib / SR;
+            let x = ph * TAU;
+            let mut y = 0.0;
+            for (h, a) in w.iter().enumerate() {
+                y += a * (x * (h + 1) as f32).sin();
+            }
+            let env = (tt / 0.006).min(1.0) * ((d - tt) / 0.03).clamp(0.0, 1.0);
+            o[i0 + k] += y * env * 0.35;
+        }
+        // consonant: a soft tick (b, d), a breathy t, or nothing (vowel start)
+        let clen = (0.012 * SR) as usize;
+        match cons {
+            0 => {
+                for k in 0..clen {
+                    if i0 >= clen && i0 - clen + k < o.len() {
+                        let e = (k as f32 / clen as f32).powi(2);
+                        o[i0 - clen + k] += noise.n() * 0.18 * e;
+                    }
                 }
             }
-            f
-        },
-        &move |t| {
-            let mut v = [500.0, 1500.0, 2500.0];
-            for (s, d, f, _) in &s2 {
-                if t >= *s - 0.02 && t < s + d {
-                    v = *f;
+            1 => {
+                let n2 = (0.004 * SR) as usize;
+                for k in 0..n2 {
+                    if i0 + k < o.len() {
+                        o[i0 + k] += (1.0 - k as f32 / n2 as f32) * 0.3 * ((k as f32 / SR) * f * 0.5 * TAU).sin();
+                    }
                 }
             }
-            v
-        },
-        &move |t| {
-            let mut a = 0.0f32;
-            for (s, d, _, _) in &s3 {
-                if t >= *s && t < s + d {
-                    let k = (t - s) / d;
-                    a = a.max((k * 6.0).min(1.0) * ((1.0 - k) * 5.0).min(1.0));
-                }
-            }
-            a
-        },
-        0.08,
-        0.05,
-        0.35,
-    );
-    filt(&mut o, 0, 3200.0, 0.7);
-    normalize(&mut o, 0.55);
+            _ => {}
+        }
+    }
+    // soften: no harsh highs, no rumble, a touch of room
+    filt(&mut o, 0, 4200.0, 0.7);
+    filt(&mut o, 1, 120.0, 0.7);
+    let delay = (0.045 * SR) as usize;
+    for i in delay..o.len() {
+        o[i] += o[i - delay] * 0.16;
+    }
+    normalize(&mut o, 0.45);
     o
 }
 
@@ -1272,6 +1363,9 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
         for k in 0..2u8 {
             send(Key::Sfx(Sfx::Snore(h), k), snore(h == 1, k as u32 + 3 * h as u32 + 1));
         }
+    }
+    for k in 0..3u8 {
+        send(Key::Sfx(Sfx::Cave, k), cave_sound(k));
     }
     send(Key::Amb(Amb::Rain), amb_rain());
     send(Key::Amb(Amb::RainIndoor), amb_rain_indoor());
@@ -1508,10 +1602,23 @@ mod export {
         }
         for h in 0..2 {
             std::fs::write(format!("{}/babble_{}.wav", dir, h), wav(&babble(h == 1, 1))).unwrap();
+            // a little conversation: the four variants with pauses
+            let mut conv = Vec::new();
+            for k in 0..4u32 {
+                conv.extend(babble(h == 1, k * 5 + h as u32 + 1));
+                conv.extend(vec![0.0; 15000]);
+            }
+            std::fs::write(format!("{}/chat_{}.wav", dir, h), wav(&conv)).unwrap();
             let s = snore(h == 1, 1);
             nan += s.iter().filter(|x| !x.is_finite()).count();
             std::fs::write(format!("{}/snore_{}.wav", dir, h), wav(&s)).unwrap();
         }
+        let mut caves = Vec::new();
+        for k in 0..3u8 {
+            caves.extend(cave_sound(k));
+            caves.extend(vec![0.0; 20000]);
+        }
+        std::fs::write(format!("{}/caves.wav", dir), wav(&caves)).unwrap();
         assert_eq!(nan, 0);
     }
 }

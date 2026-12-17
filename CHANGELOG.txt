@@ -1,3 +1,10 @@
+v0.20.0 - Hidden oases and living caves
+- Hidden oases: huge caverns deep underground with a lake lit from below, rose and teal glowing moss, giant glowing mushrooms (magenta, cyan, amber), glowing flowers, hanging vines, amethyst, coloured spores in the air, and fish, frogs and butterflies living there. A winding tunnel climbs from each oasis up to the surface: look for the strange holes in the ground
+- Bigger caves: wider tunnels, more and larger caverns, more of the enormous halls
+- Scarier caves: cobwebs in the dark corners (they slow you down), and far-off sounds in the deep: a low moan, rocks tumbling somewhere, air breathing through the tunnels, all with a cave echo
+- Villagers have new voices: a cute sing-song chatter with little melodies, soft consonants and questions that go up at the end, instead of the old droning
+- New blocks: Cobweb, Rose and Teal Lumen Moss, Glowcap Stem and Magenta, Cyan and Amber Glowcaps, Violet, Azure and Golden Lumen Blooms
+
 v0.19.6 - Lying in bed
 - When you sleep you really lie down in the bed, on your back with your head on the pillow and your eyes closed, like in Minecraft: in first person you look along the bed from the pillow, in third person (F5) you see yourself tucked in
 - Friends see you lying in your bed too

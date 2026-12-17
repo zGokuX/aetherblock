@@ -290,6 +290,11 @@ struct Stage {
     pub sleep: Option<(f32, Vec3, f32)>,
     /// the pillow and the direction the head points while lying in bed
     pub sleep_bed: Option<(Vec3, f32)>,
+    /// standing in an underground oasis (checked once a second)
+    pub in_oasis: bool,
+    pub oasis_t: f32,
+    /// seconds until the next eerie sound in the dark caves
+    pub cave_sfx_t: f32,
     pub trade_open_t: f32,
     pub monster_t: f32,
     pub map: map::MapState,
@@ -556,6 +561,9 @@ impl Stage {
             portal: Default::default(),
             sleep: None,
             sleep_bed: None,
+            in_oasis: false,
+            oasis_t: 0.0,
+            cave_sfx_t: 20.0,
             trade_open_t: 0.0,
             monster_t: 2.0,
             map: map::MapState { avg: map_avg, zoom: 1.0, ..Default::default() },
@@ -1299,7 +1307,9 @@ impl Stage {
             return;
         }
         let night = 1.0 - day;
-        let (rate, kind) = if self.cave > 0.6 {
+        let (rate, kind) = if self.in_oasis {
+            (70.0, 7)
+        } else if self.cave > 0.6 {
             (8.0, 4)
         } else {
             match self.biome {
@@ -1366,6 +1376,15 @@ impl Stage {
                         p = Particle::new(q, Vec3::new(0.4 + self.rand() * 0.3, -0.5 - self.rand() * 0.4, 0.2), 9.0 + self.rand() * 4.0, 0.03 + self.rand() * 0.03, [g, g * 0.97, g * 0.95, 0.75]);
                         p.collide = true;
                     }
+                }
+                7 => {
+                    // glowing spores of every colour drifting in the oasis
+                    let cols = [[3.0, 0.8, 2.4, 1.0], [0.6, 2.6, 3.0, 1.0], [3.0, 2.2, 0.6, 1.0], [1.6, 3.0, 1.2, 1.0]];
+                    let c = cols[(self.rand() * 4.0) as usize % 4];
+                    let v = Vec3::new((self.rand() - 0.5) * 0.4, 0.1 + self.rand() * 0.25, (self.rand() - 0.5) * 0.4);
+                    p = Particle::new(pos, v, 5.0 + self.rand() * 5.0, 0.03 + self.rand() * 0.035, c);
+                    p.glow = true;
+                    p.blink = self.rand() * 6.0;
                 }
                 6 => {
                     // dry dust blown along the ground
@@ -1893,6 +1912,63 @@ impl Stage {
             return;
         }
         self.sleep = Some((t, at, snore));
+    }
+
+    /// caves come alive: the oasis fills with fish and frogs, dark caves make eerie sounds
+    fn underground_tick(&mut self, dt: f32) {
+        if !self.spawned {
+            return;
+        }
+        self.oasis_t -= dt;
+        if self.oasis_t <= 0.0 {
+            self.oasis_t = 1.0;
+            let p = self.player.pos;
+            let (x, y, z) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+            let near = self.tgen.oases_near(x, z, 8);
+            let inside = near.iter().find(|o| self.tgen.oasis_shape(o, x, y, z) < 1.08).copied();
+            self.in_oasis = inside.is_some();
+            // life in the lake and on the shore (the host or single player keeps it)
+            if let (Some(o), false) = (inside, self.mp_role() == Some(mp::Role::Client)) {
+                let lake = terrain::Generator::oasis_lake(&o);
+                let near = |sp: character::Species, st: &Stage| st.ents.list.iter().filter(|e| e.kind == entities::Kind::Animal(sp) && (e.pos - p).length() < 40.0).count();
+                for (sp, want) in [(character::Species::Fish, 10usize), (character::Species::Frog, 4), (character::Species::Butterfly, 5)] {
+                    if near(sp, self) >= want {
+                        continue;
+                    }
+                    for _ in 0..12 {
+                        let a = self.rand() * std::f32::consts::TAU;
+                        let d = self.rand() * o.rx * 0.8;
+                        let (sx, sz) = (o.x + (a.cos() * d) as i32, o.z + (a.sin() * d) as i32);
+                        if !self.world.is_loaded(sx, sz) {
+                            continue;
+                        }
+                        let spot = match sp {
+                            character::Species::Fish => {
+                                let yy = lake - 1 - (self.rand() * 3.0) as i32;
+                                if is_water(self.world.block(sx, yy, sz)) && is_water(self.world.block(sx, yy + 1, sz)) { Some(Vec3::new(sx as f32 + 0.5, yy as f32 + 0.3, sz as f32 + 0.5)) } else { None }
+                            }
+                            _ => (lake + 1..o.y + 4).find(|&yy| !def(self.world.block(sx, yy, sz)).solid && def(self.world.block(sx, yy - 1, sz)).solid && liquid(self.world.block(sx, yy, sz)).is_none()).map(|yy| Vec3::new(sx as f32 + 0.5, yy as f32 + if sp == character::Species::Butterfly { 1.5 } else { 0.0 }, sz as f32 + 0.5)),
+                        };
+                        if let Some(at) = spot {
+                            let v = (self.rand() * 4.0) as u8;
+                            let yaw = self.rand() * 6.28;
+                            self.ents.spawn_free(entities::Kind::Animal(sp), v, at, yaw);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // the oasis hums softly; the dark caves groan, rumble and drip far away
+        if self.cave > 0.7 && !self.in_oasis && self.screen == Screen::Playing {
+            self.cave_sfx_t -= dt;
+            if self.cave_sfx_t <= 0.0 {
+                self.cave_sfx_t = 18.0 + self.rand() * 40.0;
+                let v = (self.rand() * 3.0) as u8 % 3;
+                let deep = ((64.0 - self.player.pos.y) / 40.0).clamp(0.3, 1.0);
+                self.audio.play_variant(audio::Sfx::Cave, v, 0.5 * deep);
+            }
+        }
     }
 
     /// morning comes (host / single player); `who` slept, if it was another player
@@ -2712,6 +2788,7 @@ impl EventHandler for Stage {
         self.gear_tick(dt);
         self.portal_tick(dt);
         self.sleep_tick(real_dt);
+        self.underground_tick(real_dt);
         self.goals_tick(real_dt);
         self.trade_tick(real_dt);
         self.friends_test_hook();
