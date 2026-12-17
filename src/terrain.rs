@@ -467,20 +467,24 @@ impl Generator {
                     } else if d < 1.22 {
                         // the shell: sand under the lake, glowing moss on the floor, mossy walls
                         let above_d = self.oasis_shape(o, x, y + 1, z);
-                        let r = rnd(hash3(x, y, z, s + 1));
+                        // smooth patches, never single scattered blocks
+                        let (xf, yf, zf) = (x as f32, y as f32, z as f32);
+                        let patch = self.cave.n3(xf / 7.0 + 300.0, yf / 7.0, zf / 7.0);
+                        let patch2 = self.cave2.n3(xf / 11.0, yf / 9.0 - 200.0, zf / 11.0);
                         b[i] = if y <= lake + 1 && y < o.y {
-                            // glowing moss on the lake bed lights the water from below
-                            if r < 0.3 { MOSS_TEAL } else if r < 0.38 { MOSS_PINK } else if r < 0.85 { SAND } else { GRAVEL }
+                            // glowing moss meadows on the lake bed light the water from below
+                            if patch > 0.08 { MOSS_TEAL } else if patch < -0.3 { MOSS_PINK } else { SAND }
                         } else if above_d < 1.0 && y < o.y {
                             if colour > 0.0 { MOSS_PINK } else { MOSS_TEAL }
-                        } else if r < 0.55 {
-                            CAVE_MOSS
-                        } else if r < 0.6 {
+                        } else if patch > 0.28 {
+                            // big glowing patches on the walls and the ceiling
                             if colour > 0.0 { MOSS_PINK } else { MOSS_TEAL }
-                        } else if r < 0.64 {
+                        } else if patch2 > 0.42 {
                             AMETHYST
-                        } else {
+                        } else if patch2 < -0.1 {
                             MOSSY_STONE
+                        } else {
+                            CAVE_MOSS
                         };
                     }
                 }
@@ -495,7 +499,7 @@ impl Generator {
                     let r = rnd(hash3(x, y, z, s + 2));
                     if below == MOSS_PINK || below == MOSS_TEAL {
                         b[i] = if r < 0.12 { BLOOM0 + (hash3(x, y, z, s + 3) % 3) as u8 } else if r < 0.32 { TALL_GRASS } else if r < 0.36 { GLOW_SHROOM } else { AIR };
-                    } else if def(above).opaque && above != WATER && r < 0.045 {
+                    } else if def(above).opaque && above != WATER && r < 0.14 && self.cave2.n3(x as f32 / 6.0, 50.0, z as f32 / 6.0) > 0.18 {
                         let len = 2 + (rnd(hash3(x, y, z, s + 4)) * 7.0) as i32;
                         for k in 0..len {
                             let j = idx(lx as usize, (y - k).max(1) as usize, lz as usize);

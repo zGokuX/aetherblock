@@ -1,3 +1,8 @@
+v0.20.1 - Tidier oases
+- The oasis walls, ceiling and lake bed no longer look like scattered random blocks: glowing moss grows in large patches, amethyst in clusters, and the rest is mossy stone
+- Lumen moss shines brighter and lights the rock around it, so the cavern reads as one big glowing cave instead of bright squares floating in the dark
+- Hanging vines grow in curtains instead of everywhere
+
 v0.20.0 - Hidden oases and living caves
 - Hidden oases: huge caverns deep underground with a lake lit from below, rose and teal glowing moss, giant glowing mushrooms (magenta, cyan, amber), glowing flowers, hanging vines, amethyst, coloured spores in the air, and fish, frogs and butterflies living there. A winding tunnel climbs from each oasis up to the surface: look for the strange holes in the ground
 - Bigger caves: wider tunnels, more and larger caverns, more of the enormous halls
