@@ -373,9 +373,23 @@ fn yaw_of(d: Vec3) -> f32 {
 
 impl Ent {
     fn new(id: u32, kind: Kind, variant: u8, seed: u32, pos: Vec3) -> Ent {
+        // big animals are really big; a little natural size variation for everyone
+        let var = 0.92 + (seed % 17) as f32 / 100.0;
         let scale = match kind {
-            Kind::Animal(Species::Deer) if variant == 2 => 0.7,
-            _ => 1.0,
+            Kind::Animal(Species::Deer) if variant == 2 => 0.75, // fawn
+            Kind::Animal(Species::Deer) => 1.15 * var,
+            Kind::Animal(Species::Horse) => 1.55 * var,
+            Kind::Animal(Species::Camel) => 1.6 * var,
+            Kind::Animal(Species::Bear) if variant == 1 => 1.85 * var, // polar bears are the biggest
+            Kind::Animal(Species::Bear) => 1.7 * var,
+            Kind::Animal(Species::Cow) => 1.35 * var,
+            Kind::Animal(Species::Wolf) => 1.15 * var,
+            Kind::Animal(Species::Boar) => 1.15 * var,
+            Kind::Animal(Species::Goat) => 1.1 * var,
+            Kind::Animal(Species::Sheep) | Kind::Animal(Species::Pig) => 1.1 * var,
+            Kind::Animal(Species::Turtle) if variant == 1 => 1.6, // the odd giant sea turtle
+            Kind::Villager => 1.0,
+            _ => var,
         };
         Ent {
             id,
@@ -574,7 +588,8 @@ impl Ent {
             Kind::Animal(sp) => traits(sp).mv,
             Kind::Villager => Move::Walk,
         };
-        let (hw, h) = (p.hw * self.scale.max(0.6), p.h * self.scale);
+        // big animals keep a manageable hit box so they can still get between trees
+        let (hw, h) = ((p.hw * self.scale.max(0.6)).min(0.62), (p.h * self.scale).min(1.9));
         let feet = w.block(self.pos.x.floor() as i32, (self.pos.y + 0.3).floor() as i32, self.pos.z.floor() as i32);
         let in_water = is_water(feet) || (mv == Move::Lava && is_lava(feet));
         if self.flying {

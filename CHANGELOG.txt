@@ -1,3 +1,8 @@
+v0.14.1 - Big animals are big
+- Large animals now have their real size: camels (about 2.5 blocks tall at the head), horses, bears (polar bears are the biggest), cows; deer, wolves, boars, goats, sheep and pigs are a bit bigger too
+- Every animal varies a little in size, and now and then you can meet a giant sea turtle
+- Big animals keep a compact hit box so they can still walk between trees
+
 v0.14.0 - A living world: 21 new animals
 - New animals, each with its own model, colours, animations and habits:
   - farm and grassland: Sheep (white, grey, black, cream), Cow (four coats), Pig, Horse (bay, black, white, chestnut), Camel in the desert
