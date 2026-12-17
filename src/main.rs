@@ -240,6 +240,8 @@ struct Stage {
     pub look_spin: f32,
     skins: HashMap<SkinKey, (TextureId, Arc<character::Skin>)>,
     pub ents: entities::Ents,
+    /// per creature: (seconds until the next call, was hurt, was scared)
+    pub voices: std::collections::HashMap<u32, (f32, bool, bool)>,
     ent_clean_t: f32,
     vill_cache: (f64, Vec<terrain::Village>),
     smoke_t: f32,
@@ -477,6 +479,7 @@ impl Stage {
             look_spin: 0.0,
             skins: HashMap::new(),
             ents: entities::Ents::new(),
+            voices: std::collections::HashMap::new(),
             ent_clean_t: 0.0,
             vill_cache: (-100.0, Vec::new()),
             smoke_t: 0.0,
@@ -2355,6 +2358,7 @@ impl EventHandler for Stage {
         // flowing liquids
         self.mp_update(dt);
         self.update_entities(dt);
+        self.entity_voices(dt);
         if self.spawned {
             self.update_doors(dt);
         }
@@ -2700,7 +2704,7 @@ impl EventHandler for Stage {
                 // ourselves, seen from outside
                 let (tex, sk) = self.skin_for(self.look);
                 let feet = self.player.pos + Vec3::new(0.0, self.player.step_smooth, 0.0);
-                let mut pose = self.gait.pose(self.player.yaw, -self.player.pitch, t);
+                let mut pose = self.gait.pose(self.player.yaw, self.player.pitch, t, 7);
                 pose.swing = self.swing;
                 pose.expr = character::eye_expr(t, 7.0, 0.0, 0);
                 let base = Mat4::from_translation(feet) * Mat4::from_rotation_y(-self.gait.body);

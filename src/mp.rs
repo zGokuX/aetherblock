@@ -856,7 +856,7 @@ impl Remote {
 
 /// other players' characters in world space
 pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) -> (crate::character::Pose, Mat4) {
-    let mut pose = r.gait.pose(r.yaw, -r.pitch, time + r.st.id as f32 * 1.7);
+    let mut pose = r.gait.pose(r.yaw, r.pitch, time + r.st.id as f32 * 1.7, r.st.id);
     pose.swing = r.swing;
     pose.expr = crate::character::eye_expr(time + r.st.id as f32 * 2.3, r.st.id as f32, if r.still > 20.0 { 0.9 } else if r.still > 4.0 { 0.25 } else { 0.0 }, if r.talk > 0.0 { crate::character::talk_expr(time, r.st.id as f32) } else { 0 });
     let base = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.gait.body);

@@ -1,7 +1,19 @@
-version=0.15.1
-file=AetherBlock-0.15.1.exe
-size=4301312
+version=0.16.0
+file=AetherBlock-0.16.0.exe
+size=4363264
 ---
+v0.16.0 - A world with a soul
+- Animals have voices: cows moo, sheep and goats bleat, pigs oink, boars grunt, hens cluck, ducks quack, horses neigh, crows caw, frogs croak (a chorus at night), bears growl, camels grumble, penguins bray, rabbits, squirrels and bats squeak, foxes yip, deer call; wolves bark by day and howl at night. Big animals sound deeper, young ones higher. They cry out when hurt or scared, and lift their head when they call. Close animals are loud, far ones faint, and a herd takes turns instead of all calling at once
+- Villagers speak with a voice: soft made-up syllables with a sentence melody while their speech bubble is up, each with a lower or higher voice
+- Nobody stands like a statue any more:
+  - animals breathe, look around, shake their head, sniff the ground, swat flies with their tail, stamp and paw with a hoof; dogs and foxes sit down, scratch their ear and stretch; bears sit and stretch; hens, ducks and crows peck, preen their feathers and stretch their wings; rabbits and squirrels sit up on their hind legs to look around
+  - villagers look around, stretch, scratch their head, put their hands on their hips, shift their weight, kick at the ground and shade their eyes to look at the sky; they talk with their hands and nod while they speak
+  - players who stand still for a while start fidgeting too
+- Real four-legged walking: legs move one after another like real animals, the body bobs and the head nods with each step; running animals gallop with the body rocking; birds bob their head as they walk
+- Longer, more natural steps for players and villagers (feet no longer slide)
+- Fix: in multiplayer the other players' heads moved the wrong way up and down
+- Fix: villagers and animals turned their head away from what they were looking at
+
 v0.15.1 - Multiplayer fix
 - Fixed joining a friend's world getting stuck forever on "Connecting...": the secure connection could not start (missing encryption setup), so the game never got past that screen
 - The game now also trusts the certificates installed in Windows, so antivirus or company networks that check secure connections don't block multiplayer

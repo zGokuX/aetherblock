@@ -23,6 +23,33 @@ pub enum Sfx {
     Hurt,
     DoorOpen,
     DoorClose,
+    /// an animal call (see `voice`), variants are pitch steps
+    Call(u8),
+    /// villager babble, 0 = low voice, 1 = high voice
+    Babble(u8),
+}
+
+/// animal voices
+pub mod voice {
+    pub const COW: u8 = 0;
+    pub const SHEEP: u8 = 1;
+    pub const GOAT: u8 = 2;
+    pub const PIG: u8 = 3;
+    pub const BOAR: u8 = 4;
+    pub const HEN: u8 = 5;
+    pub const DUCK: u8 = 6;
+    pub const HORSE: u8 = 7;
+    pub const HOWL: u8 = 8;
+    pub const FOX: u8 = 9;
+    pub const BEAR: u8 = 10;
+    pub const FROG: u8 = 11;
+    pub const CROW: u8 = 12;
+    pub const SQUEAK: u8 = 13;
+    pub const DEER: u8 = 14;
+    pub const CAMEL: u8 = 15;
+    pub const PENGUIN: u8 = 16;
+    pub const BARK: u8 = 17;
+    pub const COUNT: u8 = 18;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -948,6 +975,213 @@ fn music(seed: u32) -> Vec<f32> {
     o
 }
 
+/// source-filter voice: a buzzing glottal pulse (pitch contour `f0`), roughness and breath noise,
+/// shaped by formant resonances (`form` gives up to 3 formant frequencies over time) and an envelope
+#[allow(clippy::too_many_arguments)]
+fn vox(dur: f32, seed: u32, f0: &dyn Fn(f32) -> f32, form: &dyn Fn(f32) -> [f32; 3], amp: &dyn Fn(f32) -> f32, rough: f32, breath: f32, bright: f32) -> Vec<f32> {
+    let mut o = buf(dur + 0.15);
+    let mut r = Rng(seed | 1);
+    let n = (dur * SR) as usize;
+    let mut ph = 0.0f32;
+    let mut jit = 0.0f32;
+    let mut fl = [Biquad::new(2, 500.0, 5.0), Biquad::new(2, 1500.0, 6.0), Biquad::new(2, 2500.0, 7.0)];
+    let mut lp = Lp { y: 0.0 };
+    for i in 0..n {
+        let t = i as f32 / SR;
+        if i % 64 == 0 {
+            let f = form(t);
+            for k in 0..3 {
+                let (z1, z2) = (fl[k].z1, fl[k].z2);
+                fl[k] = Biquad::new(2, f[k].max(80.0), 5.0 + k as f32 * 1.5);
+                fl[k].z1 = z1;
+                fl[k].z2 = z2;
+            }
+        }
+        jit += (r.n() * 0.5 - jit) * 0.02;
+        let f = (f0(t) * (1.0 + jit * rough * 0.25)).max(20.0);
+        ph += f / SR;
+        if ph >= 1.0 {
+            ph -= 1.0;
+        }
+        // glottal pulse: sharp closing edge, rich in harmonics
+        let pulse = if ph < 0.6 { (ph / 0.6 * std::f32::consts::PI).sin() } else { -((ph - 0.6) / 0.4 * std::f32::consts::PI).sin() * 0.35 };
+        let src = pulse * (1.0 + r.n() * rough * 0.5) + r.n() * breath;
+        let src = lp.run(src, 3000.0 + bright * 5000.0) * 0.6 + src * 0.4 * bright;
+        let y = fl[0].run(src) * 1.0 + fl[1].run(src) * 0.6 + fl[2].run(src) * 0.3;
+        o[i] = y * amp(t);
+    }
+    filt(&mut o, 1, 60.0, 0.7);
+    room(&mut o, 0.12);
+    normalize(&mut o, 0.8);
+    o
+}
+
+fn ease(t: f32, a: f32, d: f32, dur: f32) -> f32 {
+    (t / a).min(1.0).min(((dur - t) / d).max(0.0)).clamp(0.0, 1.0)
+}
+
+/// a few short calls in a row (clucks, grunts, quacks)
+#[allow(clippy::too_many_arguments)]
+fn bursts(times: &[(f32, f32)], seed: u32, f0: f32, fall: f32, form: [f32; 3], rough: f32, breath: f32, bright: f32) -> Vec<f32> {
+    let dur = times.iter().map(|x| x.0 + x.1).fold(0.0, f32::max) + 0.05;
+    let tv: Vec<(f32, f32)> = times.to_vec();
+    let tv2 = tv.clone();
+    vox(
+        dur,
+        seed,
+        &move |t| {
+            let mut f = f0;
+            for (s, d) in &tv {
+                if t >= *s && t < s + d {
+                    f = f0 * (1.0 - fall * (t - s) / d);
+                }
+            }
+            f
+        },
+        &move |_| form,
+        &move |t| {
+            let mut a = 0.0f32;
+            for (s, d) in &tv2 {
+                if t >= *s && t < s + d {
+                    let k = (t - s) / d;
+                    a = a.max((k * 8.0).min(1.0) * (1.0 - k).powf(0.7));
+                }
+            }
+            a
+        },
+        rough,
+        breath,
+        bright,
+    )
+}
+
+/// animal call `v` at pitch step `p` (0 low .. 2 high)
+pub fn animal_voice(v: u8, p: u8, seed: u32) -> Vec<f32> {
+    use voice::*;
+    let k = [0.88f32, 1.0, 1.14][p as usize % 3];
+    let sd = seed * 31 + v as u32 * 7 + 1;
+    match v {
+        COW => {
+            let d = 1.6;
+            vox(d, sd, &|t| (98.0 + 40.0 * (t / d * 3.0).min(1.0) - 30.0 * (t / d)) * k, &|t| { let o = (t / 0.35).min(1.0); [260.0 + 180.0 * o, 650.0 + 250.0 * o, 2300.0] }, &|t| ease(t, 0.25, 0.4, d), 0.15, 0.04, 0.2)
+        }
+        SHEEP => {
+            let d = 0.85;
+            vox(d, sd, &|t| 330.0 * k * (1.0 + (t * 24.0 * std::f32::consts::TAU).sin() * 0.09) * (1.0 - t * 0.12), &|_| [620.0, 1750.0, 2700.0], &|t| ease(t, 0.04, 0.25, d) * (0.75 + 0.25 * (t * 24.0 * std::f32::consts::TAU).sin()), 0.25, 0.05, 0.5)
+        }
+        GOAT => {
+            let d = 0.7;
+            vox(d, sd, &|t| 430.0 * k * (1.0 + (t * 19.0 * std::f32::consts::TAU).sin() * 0.13), &|_| [760.0, 1300.0, 2800.0], &|t| ease(t, 0.03, 0.2, d) * (0.6 + 0.4 * (t * 19.0 * std::f32::consts::TAU).sin().abs()), 0.35, 0.06, 0.6)
+        }
+        PIG => bursts(&[(0.0, 0.13), (0.17, 0.11), (0.33, 0.16)], sd, 150.0 * k, 0.15, [320.0, 1050.0, 2400.0], 0.9, 0.25, 0.3),
+        BOAR => bursts(&[(0.0, 0.18), (0.24, 0.14), (0.45, 0.22)], sd, 95.0 * k, 0.2, [300.0, 850.0, 2200.0], 1.1, 0.35, 0.2),
+        HEN => bursts(&[(0.0, 0.06), (0.14, 0.06), (0.27, 0.06), (0.36, 0.22)], sd, 460.0 * k, 0.25, [950.0, 1900.0, 3100.0], 0.4, 0.08, 0.7),
+        DUCK => bursts(&[(0.0, 0.17), (0.24, 0.15), (0.45, 0.19)], sd, 270.0 * k, 0.2, [720.0, 1550.0, 2600.0], 1.2, 0.2, 0.9),
+        HORSE => {
+            let d = 1.5;
+            vox(d, sd, &|t| { let base = if t < 0.45 { 620.0 + t * 700.0 } else { 935.0 - (t - 0.45) * 480.0 }; base * k * (1.0 + (t * 11.0 * std::f32::consts::TAU).sin() * (0.05 + 0.12 * (t / d))) }, &|_| [820.0, 1350.0, 2600.0], &|t| ease(t, 0.06, 0.5, d), 0.3, 0.12, 0.6)
+        }
+        HOWL => {
+            let d = 2.6;
+            vox(d, sd, &|t| { let x = t / d; (if x < 0.25 { 360.0 + 960.0 * x } else { 600.0 - 300.0 * ((x - 0.25) / 0.75).powf(1.6) }) * k * (1.0 + (t * 5.0 * std::f32::consts::TAU).sin() * 0.012) }, &|t| { let o = (t / 0.5).min(1.0); [380.0 + 120.0 * o, 760.0 + 140.0 * o, 2400.0] }, &|t| ease(t, 0.4, 0.8, d), 0.03, 0.03, 0.1)
+        }
+        FOX => {
+            let d = 0.32;
+            vox(d, sd, &|t| (950.0 - t * 1200.0) * k, &|_| [1150.0, 2300.0, 3400.0], &|t| ease(t, 0.01, 0.15, d), 0.5, 0.15, 0.9)
+        }
+        BARK => bursts(&[(0.0, 0.12), (0.2, 0.1)], sd, 420.0 * k, 0.3, [800.0, 1500.0, 2800.0], 0.9, 0.3, 0.8),
+        BEAR => {
+            let d = 1.3;
+            vox(d, sd, &|t| 72.0 * k * (1.0 + 0.2 * (t / d)), &|_| [330.0, 720.0, 2100.0], &|t| ease(t, 0.15, 0.35, d) * (0.6 + 0.4 * (t * 23.0 * std::f32::consts::TAU).sin().abs()), 1.6, 0.4, 0.2)
+        }
+        FROG => {
+            let d = 0.45;
+            vox(d, sd, &|_| 175.0 * k, &|_| [480.0, 1150.0, 2400.0], &|t| ease(t, 0.02, 0.06, d) * (t * 34.0 * std::f32::consts::TAU).sin().max(0.0).powf(3.0), 0.6, 0.1, 0.4)
+        }
+        CROW => bursts(&[(0.0, 0.3), (0.42, 0.26)], sd, 520.0 * k, 0.15, [1100.0, 1750.0, 2700.0], 1.6, 0.35, 1.0),
+        SQUEAK => {
+            let mut o = buf(0.4);
+            for (i, at) in [0.0f32, 0.09, 0.19].iter().enumerate() {
+                tone(&mut o, *at, 0.06, 2600.0 * k + i as f32 * 150.0, 3300.0 * k, 0.5, 0.03);
+            }
+            normalize(&mut o, 0.6);
+            o
+        }
+        DEER => {
+            let d = 0.5;
+            vox(d, sd, &|t| (700.0 - t * 350.0) * k, &|_| [880.0, 1600.0, 2900.0], &|t| ease(t, 0.03, 0.2, d), 0.35, 0.18, 0.6)
+        }
+        CAMEL => {
+            let d = 1.1;
+            vox(d, sd, &|t| 115.0 * k * (1.0 + 0.15 * (t * 3.0).sin()), &|t| [480.0 + 80.0 * (t * 6.0).sin(), 900.0, 2300.0], &|t| ease(t, 0.1, 0.3, d) * (0.55 + 0.45 * (t * 12.0 * std::f32::consts::TAU).sin().abs()), 1.1, 0.3, 0.3)
+        }
+        _ => {
+            // penguin: honking bray
+            let d = 0.6;
+            vox(d, sd, &|t| 310.0 * k * (1.0 - 0.2 * t), &|_| [700.0, 1250.0, 2500.0], &|t| ease(t, 0.03, 0.15, d) * (0.5 + 0.5 * (t * 10.0 * std::f32::consts::TAU).sin().abs()), 0.8, 0.15, 0.6)
+        }
+    }
+}
+
+/// villager "speech": a run of soft made-up syllables with a sentence melody
+pub fn babble(high: bool, seed: u32) -> Vec<f32> {
+    let mut r = Rng(seed * 7919 + 13);
+    let n = 6 + (r.u() % 5) as usize;
+    let vowels = [[730.0f32, 1090.0, 2440.0], [530.0, 1840.0, 2480.0], [300.0, 2200.0, 2950.0], [570.0, 840.0, 2410.0], [330.0, 900.0, 2300.0]];
+    let mut syl: Vec<(f32, f32, [f32; 3], f32)> = Vec::new();
+    let mut t = 0.0;
+    for i in 0..n {
+        let d = 0.075 + r.f() * 0.06;
+        let v = vowels[(r.u() % 5) as usize];
+        let up = if i + 1 == n { -0.12 } else { (r.f() - 0.5) * 0.12 };
+        syl.push((t, d, v, up));
+        t += d + 0.015 + if r.f() < 0.18 { 0.09 } else { 0.0 };
+    }
+    let base = if high { 215.0 } else { 128.0 } * (0.94 + r.f() * 0.12);
+    let dur = t + 0.05;
+    let s1 = syl.clone();
+    let s2 = syl.clone();
+    let s3 = syl;
+    let mut o = vox(
+        dur,
+        seed + 3,
+        &move |t| {
+            let mut f = base * (1.0 + 0.08 * (1.0 - t / dur));
+            for (s, d, _, up) in &s1 {
+                if t >= *s && t < s + d {
+                    f *= 1.0 + up * (t - s) / d;
+                }
+            }
+            f
+        },
+        &move |t| {
+            let mut v = [500.0, 1500.0, 2500.0];
+            for (s, d, f, _) in &s2 {
+                if t >= *s - 0.02 && t < s + d {
+                    v = *f;
+                }
+            }
+            v
+        },
+        &move |t| {
+            let mut a = 0.0f32;
+            for (s, d, _, _) in &s3 {
+                if t >= *s && t < s + d {
+                    let k = (t - s) / d;
+                    a = a.max((k * 6.0).min(1.0) * ((1.0 - k) * 5.0).min(1.0));
+                }
+            }
+            a
+        },
+        0.08,
+        0.05,
+        0.35,
+    );
+    filt(&mut o, 0, 3200.0, 0.7);
+    normalize(&mut o, 0.55);
+    o
+}
+
 fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
     let mats = [Mat::Grass, Mat::Dirt, Mat::Stone, Mat::Wood, Mat::Sand, Mat::Snow, Mat::Glass, Mat::Leaves, Mat::Crystal, Mat::Liquid];
     let send = |k: Key, v: Vec<f32>| {
@@ -975,6 +1209,16 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
     send(Key::Sfx(Sfx::Hurt, 0), hurt());
     send(Key::Sfx(Sfx::DoorOpen, 0), door_open());
     send(Key::Sfx(Sfx::DoorClose, 0), door_close());
+    for v in 0..voice::COUNT {
+        for p in 0..3u8 {
+            send(Key::Sfx(Sfx::Call(v), p), animal_voice(v, p, p as u32 + 1));
+        }
+    }
+    for h in 0..2u8 {
+        for k in 0..4u8 {
+            send(Key::Sfx(Sfx::Babble(h), k), babble(h == 1, k as u32 * 5 + h as u32 + 1));
+        }
+    }
     for v in 0..3u8 {
         send(Key::Sfx(Sfx::Thunder, v), thunder(v as u32));
     }
@@ -1085,14 +1329,23 @@ impl Audio {
     }
 
     pub fn play(&mut self, s: Sfx, vol: f32) {
-        let Some(be) = &self.be else { return };
+        if self.be.is_none() {
+            return;
+        }
         let variants = match s {
             Sfx::Step(_) => 4,
             Sfx::Break(_) | Sfx::Place(_) => 4,
             Sfx::Swim | Sfx::Drip | Sfx::Thunder => 3,
+            Sfx::Babble(_) => 4,
             _ => 1,
         };
         let v = (self.rng.f() * variants as f32) as u8 % variants;
+        self.play_variant(s, v, vol);
+    }
+
+    /// a specific variant (animal calls: pitch step 0..2)
+    pub fn play_variant(&mut self, s: Sfx, v: u8, vol: f32) {
+        let Some(be) = &self.be else { return };
         if let Some(snd) = self.sounds.get(&Key::Sfx(s, v)) {
             let vv = vol * self.vol.sfx * self.vol.master;
             if vv > 0.001 {
@@ -1196,6 +1449,14 @@ mod export {
         }
         std::fs::write(format!("{}/splash.wav", dir), wav(&splash(1, true))).unwrap();
         std::fs::write(format!("{}/lava_water_hiss.wav", dir), wav(&hiss())).unwrap();
+        for v in 0..voice::COUNT {
+            let a = animal_voice(v, 1, 1);
+            nan += a.iter().filter(|x| !x.is_finite()).count();
+            std::fs::write(format!("{}/call_{}.wav", dir, v), wav(&a)).unwrap();
+        }
+        for h in 0..2 {
+            std::fs::write(format!("{}/babble_{}.wav", dir, h), wav(&babble(h == 1, 1))).unwrap();
+        }
         assert_eq!(nan, 0);
     }
 }

@@ -1453,6 +1453,66 @@ pub struct Pose {
     pub turn: f32,     // 0..1 shuffling the feet while turning on the spot
     pub turn_phase: f32,
     pub swim: f32, // 0..1 swimming
+    /// small idle action (see `idle_action`) and how far into it we are (0..1)
+    pub idle: u8,
+    pub idle_k: f32,
+    /// 0..1 calling out (animals lift the head and open up)
+    pub call: f32,
+}
+
+pub mod idle {
+    pub const LOOK: u8 = 1;
+    pub const SHAKE: u8 = 2;
+    pub const SNIFF: u8 = 3;
+    pub const SWISH: u8 = 4;
+    pub const SIT: u8 = 5;
+    pub const SCRATCH: u8 = 6;
+    pub const STAMP: u8 = 7;
+    pub const STRETCH: u8 = 8;
+    pub const PECK: u8 = 9;
+    pub const PREEN: u8 = 10;
+    pub const WINGS: u8 = 11;
+    pub const SITUP: u8 = 12;
+    // people
+    pub const P_LOOK: u8 = 20;
+    pub const P_STRETCH: u8 = 21;
+    pub const P_SCRATCH: u8 = 22;
+    pub const P_HIPS: u8 = 23;
+    pub const P_SHIFT: u8 = 24;
+    pub const P_KICK: u8 = 25;
+    pub const P_SKY: u8 = 26;
+    pub const P_TALK: u8 = 27;
+}
+
+/// a little idle action every few seconds, picked only from the time and the creature's seed
+/// (so every player in a multiplayer game sees the same thing without sending anything).
+/// Returns (index into the creature's repertoire + 1, progress 0..1) or (0, 0) when just standing
+pub fn idle_action(t: f32, seed: u32, period: f32, count: u32) -> (u32, f32) {
+    if count == 0 {
+        return (0, 0.0);
+    }
+    let off = (seed % 1000) as f32 * 0.7371;
+    let x = (t + off) / period;
+    let slot = x.floor() as i64;
+    let mut h = (slot as u64 ^ (seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 31;
+    let h = h as u32;
+    if h % 5 == 0 {
+        return (0, 0.0); // sometimes they just stand there
+    }
+    let dur = (0.3 + (h >> 8) as f32 % 100.0 / 100.0 * 0.25) * period;
+    let start = ((h >> 16) % 100) as f32 / 100.0 * (period - dur);
+    let within = (x - slot as f32) * period - start;
+    if within < 0.0 || within > dur {
+        return (0, 0.0);
+    }
+    (1 + (h >> 3) % count, within / dur)
+}
+
+/// 0 -> 1 -> 0 envelope for an action with ease in/out
+pub fn bump(k: f32, edge: f32) -> f32 {
+    let e = (k / edge).min((1.0 - k) / edge).clamp(0.0, 1.0);
+    e * e * (3.0 - 2.0 * e)
 }
 
 /// how a body turns, like players in Minecraft: while moving the body faces the way you walk
@@ -1519,19 +1579,26 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
     let t = pose.time;
     let airk = pose.air.abs().min(1.0);
     let swim = pose.swim.clamp(0.0, 1.0);
+    // idle actions (people): ease in/out, only while standing
+    let ak = pose.idle_k;
+    let ie = bump(ak, 0.2) * (1.0 - amt) * (1.0 - airk);
+    let is = |a: u8| if pose.idle == a { ie } else { 0.0 };
+    let (i_look, i_stretch, i_scratch, i_hips, i_shift, i_kick, i_sky, i_talk) =
+        (is(idle::P_LOOK), is(idle::P_STRETCH), is(idle::P_SCRATCH), is(idle::P_HIPS), is(idle::P_SHIFT), is(idle::P_KICK), is(idle::P_SKY), if pose.idle == idle::P_TALK { 1.0 - amt } else { 0.0 });
     // walk cycle (contact - down - passing - up): legs swing opposite, the arms swing against
     // the legs a little behind them, the body is lowest on contact and highest when the legs
     // pass, it rolls over the supporting leg and the shoulders counter-rotate against the hips
-    let stride = w.sin() * amt * (0.52 + 0.26 * run) * (1.0 - airk);
+    let stride = w.sin() * amt * (0.62 + 0.16 * run) * (1.0 - airk);
     let arm_sw = (w - 0.35).sin() * amt * (0.42 + 0.33 * run) * (1.0 - airk);
     let bob = w.cos() * w.cos() * amt * (0.6 + 0.6 * run) - amt * 0.35;
-    let roll = w.sin() * 0.045 * amt + (t * 0.7).sin() * 0.012 * (1.0 - amt);
+    // standing people slowly shift their weight from one leg to the other
+    let roll = w.sin() * 0.045 * amt + (t * 0.37).sin() * 0.03 * (1.0 - amt) + i_shift * 0.07;
     let twist = w.sin() * (0.1 + 0.08 * run) * amt;
-    let lean = 0.05 * amt + 0.22 * run + swim * 1.25;
+    let lean = 0.05 * amt + 0.22 * run + swim * 1.25 - i_stretch * 0.18 + i_kick * 0.08;
     let breathe = (t * 1.6).sin() * 0.12;
     let hip_y = 10.2 * BODY_S.y;
     let chest = root
-        * Mat4::from_translation(Vec3::new(0.0, BODY_Y + breathe + bob, 0.0))
+        * Mat4::from_translation(Vec3::new(0.0, BODY_Y + breathe + bob + i_stretch * 0.5 - i_shift * 0.3, 0.0))
         * Mat4::from_translation(Vec3::new(0.0, hip_y, 0.0))
         * Mat4::from_rotation_x(-lean)
         * Mat4::from_rotation_y(twist)
@@ -1545,6 +1612,12 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
         rx += (pose.turn_phase + if side > 0.0 { 0.0 } else { std::f32::consts::PI }).sin().max(0.0) * -0.35 * pose.turn * (1.0 - amt);
         rx += airk * if side > 0.0 { -0.45 } else { 0.25 } * if pose.air > 0.0 { 1.0 } else { 0.6 };
         rx += swim * (t * 9.0 + side * 1.5).sin() * 0.35;
+        // weight on one leg, the other knee relaxed forward; a bored little kick at the ground
+        if side < 0.0 {
+            rx += i_shift * 0.22;
+        } else {
+            rx += i_kick * ((ak * 4.0 * std::f32::consts::PI).sin().max(0.0) * 0.6);
+        }
         let rz = airk * side * 0.06;
         root * Mat4::from_translation(Vec3::new(side * 1.75, HIP + bob * 0.6, 0.0)) * Mat4::from_rotation_x(rx - swim * lean * 0.9) * Mat4::from_rotation_z(rz)
     };
@@ -1559,6 +1632,23 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
             let st = (t * 3.2 + side * 0.4).sin();
             rot = rot * (1.0 - swim) + swim * (-2.4 + st * 0.6);
             out = out * (1.0 - swim) + swim * (0.3 + st.max(0.0) * 0.5);
+        }
+        // stretching both arms up, hands on the hips
+        rot = rot * (1.0 - i_stretch) - i_stretch * 2.9;
+        out += i_stretch * 0.25 + i_hips * 0.62;
+        rot += i_hips * 0.35;
+        if side > 0.0 {
+            // scratching the head / shading the eyes to look at the sky
+            rot = rot * (1.0 - i_scratch) - i_scratch * (2.75 + (t * 14.0).sin() * 0.12);
+            out -= i_scratch * 0.55;
+            rot = rot * (1.0 - i_sky) - i_sky * 2.5;
+            out -= i_sky * 0.6;
+        }
+        // talking with the hands
+        if i_talk > 0.0 {
+            let g = (t * if side > 0.0 { 3.1 } else { 2.3 } + side).sin();
+            rot -= i_talk * (0.35 + g.max(0.0) * 0.55) * if side > 0.0 { 1.0 } else { 0.6 };
+            out += i_talk * g.max(0.0) * 0.15;
         }
         if side > 0.0 && pose.swing > 0.0 {
             let s = (pose.swing * std::f32::consts::PI).sin();
@@ -1575,8 +1665,9 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
     // the head keeps looking where it looks: it cancels the torso's twist and lean
     let head = chest
         * at(0.0, 20.0, 0.0)
-        * Mat4::from_rotation_y(pose.head_yaw.clamp(-1.35, 1.35) - twist * 0.8)
-        * Mat4::from_rotation_x(pose.pitch.clamp(-1.2, 1.2) * 0.85 - pose.graze * 0.6 + lean * 0.85)
+        * Mat4::from_rotation_y((pose.head_yaw + i_look * (ak * std::f32::consts::TAU).sin() * 0.85).clamp(-1.35, 1.35) - twist * 0.8)
+        * Mat4::from_rotation_x(pose.pitch.clamp(-1.2, 1.2) * 0.85 - pose.graze * 0.6 + lean * 0.85 + i_sky * 0.6 - i_kick * 0.35 + i_stretch * 0.3 + i_talk * (t * 4.3).sin().max(0.0) * 0.08)
+        * Mat4::from_rotation_z(i_scratch * 0.25 - i_look * 0.05)
         * Mat4::from_scale(Vec3::splat(HEAD_S));
     let cape = chest * at(0.0, 19.4, 2.4) * Mat4::from_rotation_x(0.08 + amt * 0.35 + run * 0.3 + airk * 0.4) * Mat4::from_scale(Vec3::new(BODY_S.x, 1.2, 1.0));
     let tail = head * Mat4::from_translation(Vec3::new(0.0, 6.6, 5.6)) * Mat4::from_rotation_x(0.35 + amt * 0.3 + run * 0.3);
@@ -2335,37 +2426,119 @@ pub fn make_animal(sp: Species, variant: u8) -> Skin {
     Skin { w: TW, h: TH, rgba, parts: b.parts, used }
 }
 
+/// what a species does when it has nothing to do
+pub fn animal_idles(sp: Species) -> &'static [u8] {
+    use idle::*;
+    match sp {
+        Species::Wolf | Species::Fox => &[LOOK, SIT, SCRATCH, STRETCH, SHAKE, SNIFF, LOOK],
+        Species::Bear => &[LOOK, SNIFF, SIT, STRETCH, SHAKE],
+        Species::Horse | Species::Cow | Species::Camel | Species::Deer => &[LOOK, SWISH, STAMP, SHAKE, SNIFF, SWISH],
+        Species::Goat | Species::Sheep | Species::Boar | Species::Pig => &[LOOK, SHAKE, SNIFF, STAMP, SWISH],
+        Species::Hen | Species::Duck | Species::Crow => &[PECK, PREEN, WINGS, LOOK, PECK],
+        Species::Penguin => &[PREEN, WINGS, LOOK, SHAKE],
+        Species::Rabbit | Species::Squirrel => &[SITUP, LOOK, SNIFF, SITUP],
+        Species::Frog | Species::Lizard | Species::Salamander | Species::Turtle => &[LOOK, SNIFF],
+        Species::Crab | Species::Scorpion => &[LOOK, SWISH],
+        Species::Butterfly | Species::Bat | Species::Fish => &[],
+    }
+}
+
 fn animal_mats(sp: Species, pose: &Pose, root: Mat4) -> [Mat4; 9] {
+    use idle::*;
     let r = rig(sp);
     let t = pose.time;
-    let amt = pose.amount;
+    let amt = pose.amount.clamp(0.0, 1.0);
+    let run = pose.run.clamp(0.0, 1.0);
     let lie = pose.lie;
-    let mut body = root * Mat4::from_translation(Vec3::new(0.0, -lie * r.leg * 0.75, 0.0));
-    let stride = pose.walk.sin() * amt;
+    let w = pose.walk;
+    let act = pose.idle;
+    let ak = pose.idle_k;
+    let e = bump(ak, 0.18) * (1.0 - amt) * (1.0 - lie);
+    let is = |a: u8| if act == a { e } else { 0.0 };
+    let quad = !sp.winged() && !sp.hops() && !matches!(sp, Species::Fish | Species::Crab | Species::Scorpion);
+    let big = matches!(sp, Species::Horse | Species::Cow | Species::Camel | Species::Bear | Species::Deer);
+
+    // breathing: slow for big animals, quick for small ones
+    let br_rate = if big { 1.5 } else if r.leg < 3.0 { 4.0 } else { 2.2 };
+    let breathe = (t * br_rate).sin() * 0.18 * (1.0 - amt * 0.5);
+    // body bobs twice per stride, gallop rocks the body
+    let bob = (w * 2.0).cos() * 0.35 * amt * (1.0 - run) + (w).sin().abs() * 1.2 * run * amt;
+    let mut body = root * Mat4::from_translation(Vec3::new(0.0, -lie * r.leg * 0.75 + breathe * 0.4 + bob, 0.0));
+    if quad {
+        // gallop rocks nose-up / nose-down, walking rolls a little over the supporting legs
+        let rock = w.cos() * 0.12 * run * amt;
+        let roll = w.sin() * 0.03 * amt * (1.0 - run);
+        body = body * Mat4::from_translation(Vec3::new(0.0, r.back[1], 0.0)) * Mat4::from_rotation_x(rock) * Mat4::from_rotation_z(roll) * Mat4::from_translation(Vec3::new(0.0, -r.back[1], 0.0));
+    }
     if sp == Species::Penguin {
-        // waddle
-        body = body * Mat4::from_rotation_z(pose.walk.sin() * 0.18 * amt);
+        body = body * Mat4::from_rotation_z(w.sin() * 0.18 * amt);
     }
     if sp == Species::Fish {
         body = body * Mat4::from_rotation_y((t * 6.0).sin() * 0.12);
     }
+    if matches!(sp, Species::Hen | Species::Duck | Species::Crow) {
+        body = body * Mat4::from_rotation_z(w.sin() * 0.08 * amt);
+    }
     if sp.hops() {
-        // hopping: the whole body arcs
-        let hop = pose.walk.sin().abs() * amt;
-        body = body * Mat4::from_translation(Vec3::new(0.0, hop * 3.0, 0.0)) * Mat4::from_rotation_x(pose.walk.cos() * 0.3 * amt);
+        let hop = w.sin().abs() * amt;
+        body = body * Mat4::from_translation(Vec3::new(0.0, hop * 3.0, 0.0)) * Mat4::from_rotation_x(w.cos() * 0.3 * amt);
+    }
+    // sitting (dogs, bears) / sitting up on the hind legs (rabbits, squirrels): pivot on the hips
+    let sit = is(SIT) + is(SITUP) * 1.4;
+    let stretch = is(STRETCH);
+    if sit > 0.0 || stretch > 0.0 {
+        let a = sit * 0.55 - stretch * 0.35;
+        let drop = sit * r.leg * 0.35 + stretch * r.leg * 0.15;
+        body = body
+            * Mat4::from_translation(Vec3::new(0.0, r.back[1] - drop, r.back[2]))
+            * Mat4::from_rotation_x(a)
+            * Mat4::from_translation(Vec3::new(0.0, -r.back[1], -r.back[2]));
     }
     let fold = lie * 1.35;
-    let leg = |p: [f32; 3], side: f32, phase: f32, front: bool| {
-        let swing = if sp.hops() { -pose.walk.cos() * amt * 0.9 } else { stride * phase * 0.75 };
+    // walk: lateral sequence (back-left, front-left, back-right, front-right a quarter apart);
+    // gallop: the back pair and the front pair land almost together
+    let phase = |side: f32, front: bool| -> f32 {
+        let walkp = match (side < 0.0, front) {
+            (true, false) => 0.0,
+            (true, true) => 1.5708,
+            (false, false) => 3.1416,
+            (false, true) => 4.7124,
+        };
+        let gallp = match (side < 0.0, front) {
+            (true, false) => 0.0,
+            (false, false) => 0.5,
+            (true, true) => 3.1416,
+            (false, true) => 3.6416,
+        };
+        walkp + (gallp - walkp) * run
+    };
+    let leg = |p: [f32; 3], side: f32, front: bool| {
+        let mut swing = if sp.hops() { -w.cos() * amt * 0.9 } else { (w + phase(side, front)).sin() * amt * (0.6 + 0.35 * run) };
         let f = if front { -fold } else { fold };
+        // sitting: hind legs fold forward under the body, front legs stay upright
+        if front {
+            swing -= sit * 0.55 - stretch * 0.9;
+        } else {
+            swing += sit * 1.3 - stretch * 0.35;
+        }
+        // stamping / pawing with the front right hoof
+        if front && side > 0.0 {
+            let st = is(STAMP);
+            swing += st * (((ak * 6.0) * std::f32::consts::PI).sin().max(0.0) * 0.8);
+        }
+        // scratching the ear with a hind leg
+        if !front && side > 0.0 {
+            let sc = is(SCRATCH);
+            swing += sc * (1.4 + (t * 22.0).sin() * 0.35);
+        }
         body * Mat4::from_translation(Vec3::new(side * p[0], p[1], p[2])) * Mat4::from_rotation_x(swing + f)
     };
     let (bl, br, fl, fr);
     if sp.winged() {
-        bl = leg(r.back, -1.0, 1.0, false);
-        br = leg(r.back, 1.0, -1.0, false);
-        // wings flap when flying (wave) or when scared
+        bl = leg(r.back, -1.0, false);
+        br = leg(r.back, 1.0, false);
         let flying = pose.wave > 0.5;
+        let wings = is(WINGS);
         let flap = if flying {
             match sp {
                 Species::Butterfly => (t * 11.0).sin() * 1.1,
@@ -2373,38 +2546,69 @@ fn animal_mats(sp: Species, pose: &Pose, root: Mat4) -> [Mat4; 9] {
                 _ => (t * 14.0).sin() * 0.8 + 0.1,
             }
         } else if sp == Species::Penguin {
-            0.25 + pose.walk.sin().abs() * 0.4 * amt + pose.alert * (t * 16.0).sin().abs() * 0.6
+            0.25 + w.sin().abs() * 0.4 * amt + pose.alert * (t * 16.0).sin().abs() * 0.6 + wings * (0.6 + (t * 12.0).sin() * 0.3)
         } else if matches!(sp, Species::Butterfly | Species::Bat) {
-            -1.3 // resting: wings folded up
+            -1.3 + (t * 0.9).sin().max(0.0) * 0.4 // resting: wings folded up, opening now and then
         } else {
-            pose.alert * (t * 22.0).sin().abs() * 0.9
+            pose.alert * (t * 22.0).sin().abs() * 0.9 + wings * (0.9 + (t * 16.0).sin().abs() * 0.5)
         };
         fl = body * Mat4::from_translation(Vec3::new(-r.front[0], r.front[1], r.front[2])) * Mat4::from_rotation_z(-flap);
         fr = body * Mat4::from_translation(Vec3::new(r.front[0], r.front[1], r.front[2])) * Mat4::from_rotation_z(flap);
     } else {
-        bl = leg(r.back, -1.0, 1.0, false);
-        br = leg(r.back, 1.0, -1.0, false);
-        fl = leg(r.front, -1.0, -1.0, true);
-        fr = leg(r.front, 1.0, 1.0, true);
+        bl = leg(r.back, -1.0, false);
+        br = leg(r.back, 1.0, false);
+        fl = leg(r.front, -1.0, true);
+        fr = leg(r.front, 1.0, true);
     }
-    let bob = (t * 2.2).sin() * 0.04;
-    let head = body * Mat4::from_translation(Vec3::from(r.head)) * Mat4::from_rotation_y(pose.head_yaw.clamp(-1.1, 1.1)) * Mat4::from_rotation_x(pose.pitch * 0.6 - pose.graze * 1.15 + bob - lie * 0.25);
+    // head: nods with the stride (horses, deer), birds thrust it back and forth as they walk
+    let mut hyaw = pose.head_yaw;
+    let mut hpitch = pose.pitch * 0.6 - pose.graze * 1.15 - lie * 0.25 + (t * 2.2).sin() * 0.04;
+    let mut hpos = Vec3::from(r.head);
+    let bird = matches!(sp, Species::Hen | Species::Duck | Species::Crow | Species::Penguin);
+    if quad {
+        hpitch += (w * 2.0).sin() * 0.07 * amt * if big { 1.5 } else { 1.0 } - run * amt * 0.15;
+    }
+    if bird {
+        hpos.z += ((w * 2.0).sin() * 0.9) * amt;
+    }
+    // idle actions on the head
+    let look = is(LOOK);
+    hyaw += look * (ak * std::f32::consts::TAU).sin() * 0.9;
+    hpitch += look * 0.1;
+    let shake = is(SHAKE);
+    hyaw += shake * (t * 26.0).sin() * 0.35;
+    let sniff = is(SNIFF);
+    hpitch -= sniff * (0.7 + (t * 14.0).sin() * 0.08);
+    let peck = is(PECK);
+    hpitch -= peck * ((ak * 7.0 * std::f32::consts::PI).sin().max(0.0) * 1.2);
+    hpos.z -= peck * 0.6;
+    let preen = is(PREEN);
+    hyaw += preen * 2.3 * if pose.idle_k > 0.0 { 1.0 } else { 0.0 };
+    hpitch -= preen * (0.5 + (t * 9.0).sin() * 0.15);
+    hyaw += is(SCRATCH) * 0.35;
+    hpitch += is(SCRATCH) * 0.25 + sit * 0.35 + is(SITUP) * 0.2;
+    hpitch -= stretch * 0.2;
+    // calling out: head goes up (a wolf howls at the sky)
+    let call = pose.call.clamp(0.0, 1.0);
+    hpitch += call * if matches!(sp, Species::Wolf) { 0.9 } else { 0.35 };
+    let head = body * Mat4::from_translation(hpos) * Mat4::from_rotation_y(hyaw.clamp(-2.4, 2.4)) * Mat4::from_rotation_x(hpitch) * Mat4::from_rotation_z(is(SCRATCH) * 0.3);
+    let swish = is(SWISH);
     let wag = match sp {
         Species::Fox => (t * 7.0).sin() * (0.15 + 0.25 * pose.alert) - 0.5 + pose.alert * 0.4,
         Species::Deer => -pose.alert * 1.1 + (t * 5.0).sin() * 0.06,
-        Species::Wolf => (t * 6.0).sin() * (0.12 + 0.3 * pose.alert) - pose.alert * 0.4,
-        Species::Cow | Species::Horse | Species::Camel => (t * 1.7).sin() * 0.25,
+        Species::Wolf => (t * 6.0).sin() * (0.12 + 0.3 * pose.alert) - pose.alert * 0.4 - sit * 0.6,
+        Species::Cow | Species::Horse | Species::Camel => (t * 1.7).sin() * 0.25 + amt * 0.2,
         Species::Fish => 0.0,
-        Species::Scorpion => -pose.alert * 0.5 + (t * 3.0).sin() * 0.05,
-        Species::Squirrel => (t * 5.0).sin() * 0.12 - pose.alert * 0.3,
+        Species::Scorpion => -pose.alert * 0.5 + (t * 3.0).sin() * 0.05 - swish * 0.4,
+        Species::Squirrel => (t * 5.0).sin() * 0.12 - pose.alert * 0.3 - sit * 0.3,
         _ => (t * 4.0).sin() * 0.08,
     };
     let tail = if sp == Species::Fish || matches!(sp, Species::Lizard | Species::Salamander) {
-        // side-to-side swish
         let k = if sp == Species::Fish { 0.6 + 0.6 * amt } else { 0.25 + 0.4 * amt };
-        body * Mat4::from_translation(Vec3::from(r.tail)) * Mat4::from_rotation_y((t * if sp == Species::Fish { 9.0 } else { 6.0 } + pose.walk).sin() * k)
+        body * Mat4::from_translation(Vec3::from(r.tail)) * Mat4::from_rotation_y((t * if sp == Species::Fish { 9.0 } else { 6.0 } + w).sin() * k)
     } else {
-        body * Mat4::from_translation(Vec3::from(r.tail)) * Mat4::from_rotation_x(wag)
+        // swatting flies: a fast side-to-side swish
+        body * Mat4::from_translation(Vec3::from(r.tail)) * Mat4::from_rotation_x(wag) * Mat4::from_rotation_y((t * 13.0).sin() * swish * 0.7 + (t * 9.0).sin() * shake * 0.4)
     };
     // Body, LegL, LegR, ArmL, ArmR, Head, Cape, Tail, FpExt
     [body, bl, br, fl, fr, head, Mat4::ZERO, tail, Mat4::ZERO]
@@ -2457,7 +2661,7 @@ impl Gait {
         let run = if flying { 0.0 } else { ((speed - 4.8) / 1.5).clamp(0.0, 1.0) };
         self.run += (run - self.run) * k(6.0);
         // stride phase: ~one step per 0.9 blocks walked, backwards runs the legs in reverse
-        self.walk += dt * fwd.signum() * speed.min(if flying { 3.0 } else { 7.5 }) * 1.75 / (1.0 + 0.25 * self.run);
+        self.walk += dt * fwd.signum() * speed.min(if flying { 3.0 } else { 7.5 }) * 2.6;
         if speed < 0.4 {
             // settle the legs back to standing instead of freezing mid-stride
             let target = (self.walk / std::f32::consts::PI).round() * std::f32::consts::PI;
@@ -2475,7 +2679,7 @@ impl Gait {
         }
     }
 
-    pub fn pose(&self, head: f32, pitch: f32, time: f32) -> Pose {
+    pub fn pose(&self, head: f32, pitch: f32, time: f32, seed: u32) -> Pose {
         let wrap = |mut a: f32| {
             while a > std::f32::consts::PI {
                 a -= std::f32::consts::TAU;
@@ -2485,6 +2689,16 @@ impl Gait {
             }
             a
         };
-        Pose { walk: self.walk, amount: self.amount, pitch, time, head_yaw: wrap(self.body - head), run: self.run, air: self.air, turn: self.turn, turn_phase: self.turn_phase, swim: self.swim, ..Default::default() }
+        let mut p = Pose { walk: self.walk, amount: self.amount, pitch, time, head_yaw: wrap(self.body - head), run: self.run, air: self.air, turn: self.turn, turn_phase: self.turn_phase, swim: self.swim, ..Default::default() };
+        // someone who stands still for a while starts fidgeting
+        if self.still > 4.0 && self.amount < 0.05 && self.air.abs() < 0.05 && self.swim < 0.05 {
+            const L: [u8; 6] = [idle::P_SHIFT, idle::P_STRETCH, idle::P_HIPS, idle::P_KICK, idle::P_SCRATCH, idle::P_SHIFT];
+            let (i, k) = idle_action(time, seed.wrapping_mul(7919), 9.0, L.len() as u32);
+            if i > 0 {
+                p.idle = L[i as usize - 1];
+                p.idle_k = k;
+            }
+        }
+        p
     }
 }

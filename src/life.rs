@@ -174,12 +174,116 @@ impl Stage {
         if let Some(e) = self.ents.list.iter_mut().find(|e| e.id == id) {
             e.say = Some((text.to_string(), 4.5));
             e.talk = e.talk.max(2.0);
-            info = Some((e.name.clone(), (e.pos - eye).length()));
+            info = Some((e.name.clone(), (e.pos - eye).length(), e.seed));
         }
-        if let Some((name, d)) = info {
+        if let Some((name, d, seed)) = info {
+            // their voice: soft made-up syllables, each villager low or high
+            if d < 24.0 {
+                let v = (1.0 - d / 24.0).powf(1.5) * 0.75;
+                self.audio.play(Sfx::Babble((seed % 2) as u8), v);
+            }
             if d < 14.0 {
                 self.chat_add(format!("<{}> {}", name, text), [0.85, 1.0, 0.85, 1.0]);
             }
+        }
+    }
+
+    /// animals calling: now and then, when scared, when hurt; wolves howl at night, frogs croak
+    pub fn entity_voices(&mut self, dt: f32) {
+        use crate::audio::voice::*;
+        use crate::character::Species as S;
+        if dt <= 0.0 || !self.spawned {
+            return;
+        }
+        let eye = self.player.eye();
+        let night = entities::is_night(self.tod);
+        let mut seen: Vec<u32> = Vec::new();
+        let mut plays: Vec<(u8, u8, f32)> = Vec::new();
+        let t = self.time;
+        // a herd shouldn't sound like a choir: idle calls keep a little gap between them
+        let mut gap = self.voices.get(&u32::MAX).map(|g| g.0).unwrap_or(0.0) - dt;
+        for e in self.ents.list.iter_mut() {
+            e.call = (e.call - dt * 1.3).max(0.0);
+            let Kind::Animal(sp) = e.kind else { continue };
+            let d = (e.pos - eye).length();
+            if d > 44.0 {
+                continue;
+            }
+            seen.push(e.id);
+            // (voice, mean seconds between calls)
+            let (v, every) = match sp {
+                S::Cow => (COW, 28.0),
+                S::Sheep => (SHEEP, 20.0),
+                S::Goat => (GOAT, 24.0),
+                S::Pig => (PIG, 16.0),
+                S::Boar => (BOAR, 18.0),
+                S::Hen => (HEN, 11.0),
+                S::Duck => (DUCK, 13.0),
+                S::Horse => (HORSE, 38.0),
+                S::Wolf => if night { (HOWL, 40.0) } else { (BARK, 45.0) },
+                S::Fox => (FOX, if night { 22.0 } else { 50.0 }),
+                S::Bear => (BEAR, 40.0),
+                S::Frog => (FROG, if night { 5.0 } else { 14.0 }),
+                S::Crow => (CROW, 15.0),
+                S::Rabbit | S::Squirrel => (SQUEAK, 35.0),
+                S::Bat => (SQUEAK, 9.0),
+                S::Deer => (DEER, 45.0),
+                S::Camel => (CAMEL, 34.0),
+                S::Penguin => (PENGUIN, 16.0),
+                _ => continue,
+            };
+            let h = |k: u32| {
+                let mut x = e.id.wrapping_mul(2654435761) ^ k.wrapping_mul(0x9E37_79B9) ^ ((t * 997.0) as u32);
+                x ^= x >> 15;
+                x = x.wrapping_mul(0x2C1B_3C6D);
+                x ^= x >> 12;
+                (x % 10000) as f32 / 10000.0
+            };
+            let st = self.voices.entry(e.id).or_insert((every * (0.3 + h(1) * 1.4), false, false));
+            let pitch = if e.scale > 1.2 { 0 } else if e.scale < 0.85 { 2 } else { 1 };
+            let hurt = e.hurt > 0.0;
+            let scared = e.fear > 0.6;
+            let mut go: Option<u8> = None;
+            if e.dying <= 0.0 && !e.sleeping {
+                if hurt && !st.1 {
+                    go = Some(2);
+                } else if scared && !st.2 && h(2) < 0.6 {
+                    go = Some(pitch);
+                } else {
+                    st.0 -= dt;
+                    if st.0 <= 0.0 {
+                        if gap > 0.0 {
+                            st.0 = 1.5 + h(4) * 5.0;
+                        } else {
+                            go = Some(pitch);
+                            gap = 1.6 + h(5) * 1.5;
+                        }
+                    }
+                }
+            }
+            st.1 = hurt;
+            st.2 = scared;
+            if let Some(p) = go {
+                st.0 = every * (0.5 + h(3));
+                let loud = match v {
+                    HOWL => 1.0,
+                    SQUEAK | FROG => 0.45,
+                    HEN | DUCK | CROW => 0.55,
+                    _ => 0.7,
+                };
+                let range = if v == HOWL { 44.0 } else { 32.0 };
+                if d < range {
+                    plays.push((v, p, (1.0 - d / range).powf(1.6) * loud));
+                }
+                e.call = 1.0;
+            }
+        }
+        self.voices.insert(u32::MAX, (gap.max(0.0), false, false));
+        for (v, p, vol) in plays {
+            self.audio.play_variant(Sfx::Call(v), p, vol);
+        }
+        if self.voices.len() > 600 {
+            self.voices.retain(|k, _| *k == u32::MAX || seen.contains(k));
         }
     }
 

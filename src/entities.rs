@@ -230,6 +230,8 @@ pub struct Ent {
     greet_cd: f32,
     surprise: f32,
     pub scale: f32,
+    /// 0..1 calling out (sound + head up), set by the sound code
+    pub call: f32,
     /// in the air (birds, bats, butterflies)
     pub flying: bool,
     // client-side interpolation targets
@@ -308,7 +310,7 @@ pub fn villager_look(seed: u32) -> Look {
     l
 }
 
-fn is_night(tod: f32) -> bool {
+pub fn is_night(tod: f32) -> bool {
     tod > 0.6 || tod < 0.0
 }
 fn sleep_time(tod: f32) -> bool {
@@ -422,6 +424,7 @@ impl Ent {
             graze: 0.0,
             lie: 0.0,
             sleeping: false,
+            call: 0.0,
             wave: 0.0,
             home: None,
             look: if kind == Kind::Villager { Some(villager_look(seed)) } else { None },
@@ -472,7 +475,8 @@ impl Ent {
             time: t,
             // eyes wander when idle; straight at you when talking, busy or scared
             expr: character::eye_expr(t, (self.seed % 997) as f32, if self.talk > 0.0 || self.fear > 0.3 || self.spd > 2.5 || self.sleeping { 0.0 } else if self.spd < 0.3 { 0.45 } else { 0.2 }, e),
-            head_yaw: self.head_yaw,
+            // AI head_yaw is (look - body); the model turns the other way round
+            head_yaw: -self.head_yaw,
             graze: self.graze,
             lie: self.lie,
             alert: if self.state == State::Flee || self.fear > 0.5 { 1.0 } else { 0.0 },
@@ -482,7 +486,12 @@ impl Ent {
             turn: 0.0,
             turn_phase: 0.0,
             swim: 0.0,
+            idle: 0,
+            idle_k: 0.0,
+            call: self.call,
         };
+        let mut pose = pose;
+        self.idle_pose(&mut pose, t);
         let base = if self.kind == Kind::Villager && self.sleeping {
             // lying in bed, head on the pillow (beds run along X, head at -X)
             Mat4::from_translation(self.pos) * Mat4::from_rotation_y(-std::f32::consts::FRAC_PI_2) * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
@@ -490,6 +499,50 @@ impl Ent {
             Mat4::from_translation(self.pos) * Mat4::from_rotation_y(-self.yaw) * Mat4::from_scale(Vec3::splat(self.scale))
         };
         (pose, base)
+    }
+
+    /// little things creatures do when nothing is going on, so they never stand there like statues
+    fn idle_pose(&self, pose: &mut Pose, t: f32) {
+        use character::idle::*;
+        // test hook: AETHER_POSE=<idle code> forces an idle action on everyone, k follows the clock
+        static FORCE: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
+        if let Some(v) = *FORCE.get_or_init(|| std::env::var("AETHER_POSE").ok().and_then(|v| v.parse().ok())) {
+            pose.idle = v;
+            pose.idle_k = 0.3 + (t * 0.05).fract() * 0.4;
+            return;
+        }
+        let calm = self.spd < 0.35 && !self.sleeping && self.dying <= 0.0 && self.fear < 0.3 && !self.flying && self.graze < 0.2 && self.lie < 0.1;
+        match self.kind {
+            Kind::Villager => {
+                if self.talk > 0.0 || self.state == State::Chat {
+                    pose.idle = P_TALK;
+                    return;
+                }
+                if !calm || self.wave > 0.05 {
+                    return;
+                }
+                const L: [u8; 9] = [P_LOOK, P_STRETCH, P_SCRATCH, P_HIPS, P_SHIFT, P_KICK, P_SKY, P_LOOK, P_SHIFT];
+                let (i, k) = character::idle_action(t, self.seed, 7.5, L.len() as u32);
+                if i > 0 {
+                    pose.idle = L[i as usize - 1];
+                    pose.idle_k = k;
+                }
+            }
+            Kind::Animal(sp) => {
+                let p = params(self.kind);
+                pose.run = ((self.spd - p.walk * 1.25) / (p.run - p.walk * 1.25).max(0.5)).clamp(0.0, 1.0);
+                if !calm {
+                    return;
+                }
+                let l = character::animal_idles(sp);
+                let period = if self.scale > 1.3 { 9.0 } else { 6.5 };
+                let (i, k) = character::idle_action(t, self.seed, period, l.len() as u32);
+                if i > 0 {
+                    pose.idle = l[i as usize - 1];
+                    pose.idle_k = k;
+                }
+            }
+        }
     }
 
     fn say(&mut self, out: &mut Vec<Out>, text: &str) {
