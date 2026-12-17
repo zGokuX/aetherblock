@@ -1070,10 +1070,12 @@ impl EventHandler for Launcher {
             let inst = self.installed.clone().map(|v| format!("v{}", v)).unwrap_or_else(|| "not installed".into());
             let avail = self.latest.as_ref().map(|l| format!("v{}", l.version)).unwrap_or_else(|| "-".into());
             let newer = self.update_available();
-            fg.text_s("Installed:", ux, y, u, [0.6, 0.95, 1.0, 1.0]);
-            fg.text_s(&inst, ux + 64.0 * u, y, u, [1.0; 4]);
-            fg.text_s("Latest:", ux + 140.0 * u, y, u, [0.6, 0.95, 1.0, 1.0]);
-            fg.text_s(&avail, ux + 186.0 * u, y, u, if newer { [0.5, 1.0, 0.7, 1.0] } else { [1.0; 4] });
+            // laid out by the real text widths so nothing runs into anything else
+            let mut x = ux;
+            for (txt, c) in [("Installed: ".to_string(), [0.6, 0.95, 1.0, 1.0]), (inst.clone(), [1.0; 4]), ("    Latest: ".to_string(), [0.6, 0.95, 1.0, 1.0]), (avail.clone(), if newer { [0.5, 1.0, 0.7, 1.0] } else { [1.0; 4] })] {
+                fg.text_s(&txt, x, y, u, c);
+                x += Batch::text_width(&txt, u);
+            }
             y += 12.0 * u;
             if newer {
                 let a = 0.6 + 0.4 * (t * 4.0).sin();
@@ -1186,10 +1188,12 @@ impl EventHandler for Launcher {
         if let Some((part, total, t0)) = &self.dl {
             // progress bar: how much is downloaded, of how much, and how fast
             let got = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-            let x0 = 16.0 * u;
-            let bw2 = (bx - bw - 8.0 * u) - 32.0 * u;
-            let y0 = by - 26.0 * u;
-            let bh2 = 10.0 * u;
+            // in the strip at the bottom, between "Open game folder" and the buttons,
+            // so it never covers the update notes above
+            let x0 = 16.0 * u + 100.0 * u;
+            let bw2 = ((bx - bw - 8.0 * u) - 12.0 * u - x0).max(40.0 * u);
+            let y0 = by + 1.0 * u;
+            let bh2 = 9.0 * u;
             let f = if *total > 0 { (got as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
             fg.rect(x0 - 1.0 * u, y0 - 1.0 * u, bw2 + 2.0 * u, bh2 + 2.0 * u, [0.3, 0.6, 0.8, 0.8]);
             fg.rect(x0, y0, bw2, bh2, [0.06, 0.06, 0.12, 1.0]);
@@ -1197,13 +1201,20 @@ impl EventHandler for Launcher {
             fg.rect(x0, y0, bw2 * f, bh2, [0.3 + shine, 0.75 + shine, 1.0, 1.0]);
             let secs = (self.t - *t0).max(0.1);
             let speed = mb(got) / secs;
-            let left = if speed > 0.01 && *total > got { format!("  -  about {}s left", ((mb(*total - got)) / speed).ceil() as u64) } else { String::new() };
-            let txt = if *total > 0 {
-                format!("{:.1} MB / {:.1} MB  ({}%)   {:.1} MB/s{}", mb(got), mb(*total), (f * 100.0) as u32, speed, left)
+            let ts = (u * 0.85).max(1.0);
+            let left = if speed > 0.01 && *total > got { format!("  {}s left", ((mb(*total - got)) / speed).ceil() as u64) } else { String::new() };
+            // the longest version that still fits under the bar
+            let mut options = Vec::new();
+            if *total > 0 {
+                options.push(format!("{:.1} / {:.1} MB  {}%  {:.1} MB/s{}", mb(got), mb(*total), (f * 100.0) as u32, speed, left));
+                options.push(format!("{:.1} / {:.1} MB  {}%{}", mb(got), mb(*total), (f * 100.0) as u32, left));
+                options.push(format!("{:.1} / {:.1} MB", mb(got), mb(*total)));
+                options.push(format!("{}%", (f * 100.0) as u32));
             } else {
-                format!("{:.1} MB   {:.1} MB/s", mb(got), speed)
-            };
-            fg.text_s(&txt, x0, y0 + bh2 + 4.0 * u, u, [0.85, 0.9, 1.0, 1.0]);
+                options.push(format!("{:.1} MB  {:.1} MB/s", mb(got), speed));
+            }
+            let txt = options.iter().find(|o| Batch::text_width(o, ts) <= bw2).cloned().unwrap_or_default();
+            fg.text_s(&txt, x0, y0 + bh2 + 4.0 * u, ts, [0.85, 0.9, 1.0, 1.0]);
         } else if (newer || !inst) && !self.busy {
             // how big the download is
             if let Some(l) = self.latest.as_ref().filter(|l| l.size > 0) {
@@ -1215,7 +1226,7 @@ impl EventHandler for Launcher {
         }
         if !self.status.0.is_empty() {
             let (s, c) = self.status.clone();
-            let sy = if self.dl.is_some() { by - 40.0 * u } else { by - 4.0 * u };
+            let sy = if self.dl.is_some() { by - 7.0 * u } else { by - 4.0 * u };
             fg.text_s(&s, 16.0 * u, sy, u, c);
         }
 
@@ -1292,7 +1303,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 5;
+const LAUNCHER_BUILD: u32 = 6;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.

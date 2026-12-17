@@ -1,9 +1,13 @@
-version=0.18.4
-file=AetherBlock-0.18.4.exe
-size=4555264
-launcher=5
-launcher_file=AetherBlock-Launcher-5.exe
+version=0.18.5
+file=AetherBlock-0.18.5.exe
+size=4557824
+launcher=6
+launcher_file=AetherBlock-Launcher-6.exe
 ---
+v0.18.5 - Tidier launcher
+- The download bar sits in the bottom strip, under the update notes, so it no longer covers them; the details under it always fit
+- "Installed" and "Latest" no longer run into each other when the game is not installed yet
+
 v0.18.4 - Launcher updates right away
 - The launcher now sees a new update the moment it is published (GitHub's file server could show the old version for a few minutes), both for the game and for the launcher itself
 
