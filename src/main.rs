@@ -2154,7 +2154,14 @@ impl EventHandler for Stage {
                             let x = base.x - 2.0 - (count as f32 - 1.0) * sp_x * 0.5 + k as f32 * sp_x;
                             let z = base.z - dist;
                             let g = (0..20).rev().map(|d| base.y as i32 + 6 - d).find(|y| crate::blocks::def(self.world.block(x as i32, *y - 1, z as i32)).solid && !crate::blocks::def(self.world.block(x as i32, *y, z as i32)).solid).unwrap_or(base.y as i32);
-                            self.ents.spawn_test(entities::Kind::Animal(*sp), 0, Vec3::new(x, g as f32, z), std::f32::consts::PI * 0.5 + 0.35);
+                            let ay = std::env::var("AETHER_ZOO_YAW").ok().and_then(|v| v.parse().ok()).unwrap_or(std::f32::consts::PI * 0.5 + 0.35);
+                            let var = std::env::var("AETHER_ZOO_VAR").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                            self.ents.spawn_test(entities::Kind::Animal(*sp), var, Vec3::new(x, g as f32, z), ay);
+                            if count == 1 {
+                                let to = Vec3::new(x, g as f32 + 1.0, z) - self.player.eye();
+                                self.player.yaw = to.x.atan2(-to.z);
+                                self.player.pitch = (to.y / to.length()).asin();
+                            }
                         }
                     }
                     if let Ok(v) = std::env::var("AETHER_DECOR") {

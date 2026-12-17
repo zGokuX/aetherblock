@@ -101,7 +101,8 @@ impl Stage {
                 if let (Some((p, h, yaw)), false) = (pick, placed) {
                     let dist: f32 = std::env::var("AETHER_WATCH_D").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0);
                     // stand in front of it
-                    let fwd = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
+                    let a = yaw + std::env::var("AETHER_WATCH_SIDE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+                    let fwd = Vec3::new(a.sin(), 0.0, -a.cos());
                     let eye_h = 1.62;
                     let cam = p + fwd * dist + Vec3::new(0.0, h * 0.6 + 0.3 - eye_h, 0.0);
                     self.player.pos = cam;

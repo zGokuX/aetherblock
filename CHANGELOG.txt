@@ -1,3 +1,10 @@
+v0.16.1 - A real horse
+- New horse model with real horse proportions: as tall at the withers as it is long, a deep chest, rounded hindquarters and withers
+- A long, thick neck that leans forward with a mane along the crest, and a long head that hangs forward and down with cheeks, a narrower muzzle, ears and a forelock (the old one looked up at the sky)
+- Legs with forearm and gaskin, knees and hocks, slim cannons, fetlocks and hooves
+- A full tail that falls from a short dock
+- Coats: bay with black lower legs and a star, black, grey, and chestnut with a white blaze and two white socks
+
 v0.16.0 - A world with a soul
 - Animals have voices: cows moo, sheep and goats bleat, pigs oink, boars grunt, hens cluck, ducks quack, horses neigh, crows caw, frogs croak (a chorus at night), bears growl, camels grumble, penguins bray, rabbits, squirrels and bats squeak, foxes yip, deer call; wolves bark by day and howl at night. Big animals sound deeper, young ones higher. They cry out when hurt or scared, and lift their head when they call. Close animals are loud, far ones faint, and a herd takes turns instead of all calling at once
 - Villagers speak with a voice: soft made-up syllables with a sentence melody while their speech bubble is up, each with a lower or higher voice

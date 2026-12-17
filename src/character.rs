@@ -1961,7 +1961,7 @@ fn rig(sp: Species) -> Rig {
         Species::Sheep => Rig { back: [2.0, 7.0, 3.8], front: [2.0, 7.0, -3.8], head: [0.0, 12.0, -5.5], tail: [0.0, 12.5, 6.0], leg: 7.0 },
         Species::Cow => Rig { back: [2.6, 9.0, 5.0], front: [2.6, 9.0, -5.0], head: [0.0, 15.0, -7.0], tail: [0.0, 16.0, 7.0], leg: 9.0 },
         Species::Pig => Rig { back: [2.0, 5.0, 3.6], front: [2.0, 5.0, -3.4], head: [0.0, 8.5, -5.2], tail: [0.0, 10.0, 5.5], leg: 5.0 },
-        Species::Horse => Rig { back: [2.0, 12.0, 5.5], front: [2.0, 12.0, -5.5], head: [0.0, 17.5, -7.0], tail: [0.0, 18.0, 7.5], leg: 12.0 },
+        Species::Horse => Rig { back: [2.0, 11.5, 6.2], front: [2.0, 11.5, -6.3], head: [0.0, 16.2, -7.4], tail: [0.0, 17.4, 8.7], leg: 11.5 },
         Species::Goat => Rig { back: [1.6, 8.0, 3.4], front: [1.6, 8.0, -3.4], head: [0.0, 13.0, -4.8], tail: [0.0, 13.0, 5.0], leg: 8.0 },
         Species::Wolf => Rig { back: [1.4, 7.0, 4.0], front: [1.4, 7.0, -4.0], head: [0.0, 11.0, -5.6], tail: [0.0, 11.0, 5.5], leg: 7.0 },
         Species::Bear => Rig { back: [3.0, 8.0, 5.0], front: [3.0, 8.0, -5.0], head: [0.0, 15.0, -7.5], tail: [0.0, 14.0, 7.0], leg: 8.0 },
@@ -2138,25 +2138,62 @@ pub fn make_animal(sp: Species, variant: u8) -> Skin {
             b.part(Tail, tm, [-0.3, -0.3, 0.0], [0.3, 0.3, 1.6], Flesh, skin, Dc::None);
         }
         Species::Horse => {
-            let coat = rgb([0x7a4e2c, 0x2a2220, 0xe8e2d8, 0xa8602c][variant as usize % 4]);
-            let mane = rgb([0x2a1c14, 0x141010, 0xc8c0b4, 0x4a2a18][variant as usize % 4]);
-            b.bx(Body, [-3.0, 12.0, -7.6], [3.0, 19.0, 7.6], Fur, coat, Dc::None);
-            for bone in [LegL, LegR, ArmL, ArmR] {
-                b.bx(bone, [-1.0, -11.2, -1.0], [1.0, 0.6, 1.0], Fur, coat, Dc::None);
-                b.bx(bone, [-1.2, -12.0, -1.2], [1.2, -10.6, 1.2], Plain, rgb(0x2a2420), Dc::None);
+            // classic proportions: about two and a half head-lengths tall at the withers and as long
+            // as it is tall, chest as deep as the legs are long, a neck one and a half heads long
+            let v = variant as usize % 4;
+            let coat = rgb([0x7a4a28, 0x262020, 0xd8d4cc, 0xa8602c][v]);
+            let mane = rgb([0x1e1612, 0x121010, 0xb8b2a8, 0x6a3818][v]);
+            // bay horses have black "points" (lower legs), the chestnut has white socks and a blaze
+            let points = rgb([0x1e1814, 0x1a1616, 0xc8c2b8, 0xa8602c][v]);
+            let white = rgb(0xf2eee6);
+            let hoof = rgb(0x3a3430);
+            // body: barrel, deeper shoulders with the withers on top, round hindquarters
+            b.bx(Body, [-3.1, 10.6, -7.0], [3.1, 17.4, 7.0], Fur, coat, Dc::None);
+            b.bx(Body, [-3.2, 11.2, -8.6], [3.2, 18.2, -3.6], Fur, coat, Dc::None);
+            b.bx(Body, [-3.25, 11.0, 3.6], [3.25, 17.9, 8.8], Fur, coat, Dc::None);
+            b.bx(Body, [-2.6, 17.8, 4.4], [2.6, 18.4, 8.2], Fur, coat, Dc::None); // round croup
+            b.bx(Body, [-2.4, 18.0, -8.0], [2.4, 18.8, -5.2], Fur, coat, Dc::None); // withers
+            for (k, bone) in [LegL, LegR, ArmL, ArmR].into_iter().enumerate() {
+                let front = k >= 2;
+                let sock = if v == 3 && (k == 1 || k == 2) { white } else { points };
+                if front {
+                    b.bx(bone, [-1.3, -5.0, -1.4], [1.3, 0.8, 1.4], Fur, coat, Dc::None); // forearm
+                    b.bx(bone, [-1.1, -6.3, -1.2], [1.1, -4.8, 1.2], Fur, if v == 0 { sock } else { coat }, Dc::None); // knee
+                } else {
+                    b.bx(bone, [-1.4, -5.2, -1.3], [1.4, 0.8, 1.9], Fur, coat, Dc::None); // gaskin
+                    b.bx(bone, [-1.1, -6.6, -1.0], [1.1, -5.0, 1.7], Fur, if v == 0 { sock } else { coat }, Dc::None); // hock
+                }
+                b.bx(bone, [-0.85, -10.0, -0.9], [0.85, -6.0, 0.9], Fur, sock, Dc::None); // cannon
+                b.bx(bone, [-1.0, -10.7, -1.05], [1.0, -9.8, 1.1], Hair, sock, Dc::None); // fetlock
+                b.bx(bone, [-1.15, -11.5, -1.3], [1.15, -10.6, 1.05], Plain, hoof, Dc::None); // hoof
             }
-            let neck = Mat4::from_rotation_x(-0.55);
-            b.part(Head, neck, [-1.5, -2.0, -2.0], [1.5, 7.0, 1.8], Fur, coat, Dc::None);
-            b.part(Head, neck, [-0.6, -1.0, 1.6], [0.6, 7.6, 2.6], Hair, mane, Dc::Bangs);
-            let hm = Mat4::from_translation(Vec3::new(0.0, 6.4, -3.2)) * Mat4::from_rotation_x(0.75);
-            b.part(Head, hm, [-1.7, -1.4, -6.4], [1.7, 1.6, 0.4], Fur, coat, eye(0.2, 0.25, 2));
-            b.part(Head, hm, [-1.3, -1.5, -7.2], [1.3, 0.6, -6.2], Fur, shade(coat, 0.8), Dc::Nose(0x1a1414));
+            // neck: thick at the shoulders, thinner up at the head, leaning forward
+            let neck = Mat4::from_rotation_x(-0.72);
+            b.part(Head, neck, [-1.7, -2.0, -3.0], [1.7, 6.0, 2.2], Fur, coat, Dc::None);
+            b.part(Head, neck, [-1.45, 5.0, -2.2], [1.45, 10.6, 1.7], Fur, coat, Dc::None);
+            // mane along the crest, forelock between the ears
+            b.part(Head, neck, [-0.55, -0.5, 1.6], [0.55, 11.4, 2.9], Hair, mane, Dc::Bangs);
+            b.part(Head, neck, [-1.75, 2.0, 1.2], [-0.4, 10.8, 2.5], Hair, mane, Dc::Bangs);
+            // head: hangs forward and down from the poll
+            let poll = neck.transform_point3(Vec3::new(0.0, 10.2, -0.3));
+            let hm = Mat4::from_translation(poll) * Mat4::from_rotation_x(-0.62);
+            b.part(Head, hm, [-1.75, -2.0, -4.6], [1.75, 1.4, 1.0], Fur, coat, eye(0.62, 0.3, 2)); // skull
+            b.part(Head, hm, [-1.85, -3.3, -3.2], [1.85, -1.6, 0.9], Fur, coat, Dc::None); // cheeks / jaw
+            b.part(Head, hm, [-1.35, -2.2, -7.6], [1.35, 0.8, -4.4], Fur, shade(coat, 0.92), Dc::Nose(0x1a1414)); // muzzle
+            if v == 3 || v == 0 {
+                // white blaze / star down the face
+                b.part(Head, hm, [-0.45, 0.75, -7.0], [0.45, 1.45, -1.5], Fur, white, Dc::None);
+            }
+            b.part(Head, hm, [-0.7, 1.3, -1.2], [0.7, 2.0, 0.6], Hair, mane, Dc::Bangs); // forelock
             for side in [-1.0f32, 1.0] {
-                let em = hm * Mat4::from_translation(Vec3::new(side * 0.9, 1.4, -0.4));
-                b.part(Head, em, [-0.4, 0.0, -0.3], [0.4, 1.8, 0.4], Fur, coat, Dc::None);
+                let em = hm * Mat4::from_translation(Vec3::new(side * 0.95, 1.2, 0.3)) * Mat4::from_rotation_x(0.25) * Mat4::from_rotation_z(-side * 0.15);
+                b.part(Head, em, [-0.45, 0.0, -0.3], [0.45, 2.1, 0.35], Fur, coat, Dc::None);
             }
-            let tm = Mat4::from_rotation_x(0.35);
-            b.part(Tail, tm, [-0.8, -9.0, -0.2], [0.8, 0.4, 1.4], Hair, mane, Dc::Bangs);
+            // tail: a short dock, then long hair falling down
+            let dock = Mat4::from_rotation_x(-0.6);
+            b.part(Tail, dock, [-0.75, -2.6, -0.4], [0.75, 0.5, 1.1], Hair, mane, Dc::None);
+            let hair = dock * Mat4::from_translation(Vec3::new(0.0, -2.2, 0.4)) * Mat4::from_rotation_x(0.45);
+            b.part(Tail, hair, [-1.05, -9.0, -0.7], [1.05, 0.3, 0.9], Hair, mane, Dc::Bangs);
         }
         Species::Goat => {
             let coat = rgb([0xeeeae2, 0x8a7a68, 0x4a3a30][variant as usize % 3]);
