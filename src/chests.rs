@@ -21,7 +21,16 @@ pub struct Chests {
     pub open: Option<[i32; 3]>,
     /// multiplayer client: waiting for the host to send this chest
     pub waiting: Option<[i32; 3]>,
+    /// furnaces: (seconds of fire left, seconds the last fuel gave, smelting progress)
+    pub heat: HashMap<[i32; 3], (f32, f32, f32)>,
+    /// client: time until the open furnace is asked for again
+    pub refresh: f32,
 }
+
+/// furnace slots inside a container
+pub const F_IN: usize = 0;
+pub const F_FUEL: usize = 1;
+pub const F_OUT: usize = 2;
 
 pub fn empty() -> Contents {
     vec![None; SLOTS]
@@ -185,7 +194,7 @@ impl Stage {
     pub(crate) fn chest_contents(&mut self, p: [i32; 3]) -> &mut Contents {
         if !self.chests.map.contains_key(&p) {
             let b = self.world.block(p[0], p[1], p[2]);
-            let c = generate(self.loot_kind(p, b), p, self.world.seed);
+            let c = if is_furnace(b) { empty() } else { generate(self.loot_kind(p, b), p, self.world.seed) };
             self.chests.map.insert(p, c);
         }
         self.chests.map.get_mut(&p).unwrap()
@@ -248,6 +257,63 @@ impl Stage {
     pub(crate) fn chest_click(&mut self, chest: Option<usize>, inv: Option<usize>, right: bool, shift: bool) {
         let Some(p) = self.chests.open else { return };
         let survival = self.survival;
+        let furnace = is_furnace(self.world.block(p[0], p[1], p[2]));
+        if furnace {
+            if !survival {
+                return;
+            }
+            if let Some(i) = chest {
+                if shift {
+                    if let Some(s) = self.chest_contents(p)[i] {
+                        let left = self.inv.add_stack(s);
+                        self.chest_contents(p)[i] = if left > 0 { Some(Stack { count: left, ..s }) } else { None };
+                    }
+                } else if i == F_OUT {
+                    // the result can only be taken
+                    let out = self.chest_contents(p)[i];
+                    match (self.inv.cursor, out) {
+                        (None, Some(_)) => {
+                            let mut cur = None;
+                            survival::click_slot(&mut self.chest_contents(p)[i], &mut cur, false);
+                            self.inv.cursor = cur;
+                        }
+                        (Some(c), Some(o)) if c.item == o.item && c.count + o.count <= survival::stack_max(c.item) => {
+                            self.inv.cursor = Some(Stack { count: c.count + o.count, ..c });
+                            self.chest_contents(p)[i] = None;
+                        }
+                        _ => return,
+                    }
+                } else {
+                    let mut cur = self.inv.cursor.take();
+                    survival::click_slot(&mut self.chest_contents(p)[i], &mut cur, right);
+                    self.inv.cursor = cur;
+                }
+            } else if let Some(i) = inv {
+                if shift {
+                    if let Some(s) = self.inv.slots[i].take() {
+                        let to = if survival::smelt(s.item).is_some() { F_IN } else if survival::fuel(s.item) > 0.0 { F_FUEL } else { 99 };
+                        if to == 99 {
+                            self.inv.slots[i] = Some(s);
+                            return;
+                        }
+                        let c = self.chest_contents(p);
+                        let mut slot = c[to];
+                        let mut cur = Some(s);
+                        survival::click_slot(&mut slot, &mut cur, false);
+                        c[to] = slot;
+                        self.inv.slots[i] = cur;
+                    }
+                } else {
+                    self.inv.click(i, right);
+                }
+            } else {
+                return;
+            }
+            self.sync_hotbar();
+            self.click_sound();
+            self.furnace_sync(p);
+            return;
+        }
         if let Some(i) = chest {
             if shift || !survival {
                 // take the whole stack into the inventory (creative: blocks go to the hotbar)
@@ -287,6 +353,93 @@ impl Stage {
         }
         self.sync_hotbar();
         self.click_sound();
+    }
+}
+
+impl Stage {
+    /// client: send the furnace right away (the host keeps smelting while it is open)
+    pub(crate) fn furnace_sync(&mut self, p: [i32; 3]) {
+        if self.mp_role() == Some(crate::mp::Role::Client) {
+            if let (Some(m), Some(c)) = (&self.mp, self.chests.map.get(&p)) {
+                let mut w = W::new();
+                w.u8(net::M_CHEST_SET).i32(p[0]).i32(p[1]).i32(p[2]).str(&to_text(c));
+                m.conn.send(w.b);
+            }
+        }
+    }
+
+    /// host / singleplayer: burn fuel and smelt in every loaded furnace
+    pub fn furnace_tick(&mut self, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        if self.mp_role() == Some(crate::mp::Role::Client) {
+            // keep the open furnace window up to date
+            if let Some(p) = self.chests.open {
+                if is_furnace(self.world.block(p[0], p[1], p[2])) {
+                    self.chests.refresh -= dt;
+                    if self.chests.refresh <= 0.0 {
+                        self.chests.refresh = 0.7;
+                        if let Some(m) = &self.mp {
+                            let mut w = W::new();
+                            w.u8(net::M_CHEST_REQ).i32(p[0]).i32(p[1]).i32(p[2]);
+                            m.conn.send(w.b);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        let keys: Vec<[i32; 3]> = self.chests.map.keys().copied().filter(|p| is_furnace(self.world.block(p[0], p[1], p[2]))).collect();
+        for p in keys {
+            let (mut burn, mut burn_max, mut cook) = self.chests.heat.get(&p).copied().unwrap_or((0.0, 0.0, 0.0));
+            let c = self.chests.map.get_mut(&p).unwrap();
+            let input = c[F_IN];
+            let result = input.and_then(|s| survival::smelt(s.item));
+            let room = match (result, c[F_OUT]) {
+                (Some(_), None) => true,
+                (Some(r), Some(o)) => o.item == r && o.count < survival::stack_max(r),
+                _ => false,
+            };
+            if burn <= 0.0 && room {
+                if let Some(f) = c[F_FUEL] {
+                    let t = survival::fuel(f.item);
+                    if t > 0.0 {
+                        burn = t;
+                        burn_max = t;
+                        c[F_FUEL] = if f.count > 1 { Some(Stack { count: f.count - 1, ..f }) } else { None };
+                    }
+                }
+            }
+            if burn > 0.0 {
+                burn -= dt;
+                if room {
+                    cook += dt;
+                    if cook >= survival::SMELT_TIME {
+                        cook = 0.0;
+                        let r = result.unwrap();
+                        c[F_OUT] = Some(match c[F_OUT] {
+                            Some(o) => Stack { count: o.count + 1, ..o },
+                            None => Stack::new(r, 1),
+                        });
+                        let i = input.unwrap();
+                        c[F_IN] = if i.count > 1 { Some(Stack { count: i.count - 1, ..i }) } else { None };
+                    }
+                } else {
+                    cook = 0.0;
+                }
+            } else {
+                burn = 0.0;
+                cook = (cook - dt * 2.0).max(0.0);
+            }
+            self.chests.heat.insert(p, (burn, burn_max, cook));
+            // the fire shows on the block
+            let b = self.world.block(p[0], p[1], p[2]);
+            let want = if burn > 0.0 { FURNACE_LIT } else { FURNACE };
+            if b != want {
+                self.world.set(p[0], p[1], p[2], want);
+            }
+        }
     }
 }
 

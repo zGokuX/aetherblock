@@ -24,6 +24,29 @@ pub const AETHER_SHARD: Item = 223;
 pub const APPLE: Item = 230;
 pub const BREAD: Item = 231;
 pub const WHEAT_ITEM: Item = 232;
+pub const WOOD_HOE: Item = 212;
+pub const STONE_HOE: Item = 213;
+pub const IRON_HOE: Item = 214;
+pub const IRON_SHOVEL: Item = 215;
+pub const SEEDS: Item = 233;
+pub const CARROT: Item = 234;
+pub const RAW_BEEF: Item = 235;
+pub const STEAK: Item = 236;
+pub const RAW_PORK: Item = 237;
+pub const COOKED_PORK: Item = 238;
+pub const RAW_MUTTON: Item = 239;
+pub const COOKED_MUTTON: Item = 240;
+pub const RAW_CHICKEN: Item = 241;
+pub const COOKED_CHICKEN: Item = 242;
+pub const EGG: Item = 243;
+pub const LEATHER: Item = 244;
+pub const FEATHER: Item = 245;
+pub const SADDLE: Item = 246;
+pub const MAP: Item = 247;
+pub const COMPASS: Item = 248;
+pub const SHEARS: Item = 249;
+pub const SILK: Item = 250;
+pub const EMBER: Item = 251;
 
 pub const SLOTS: usize = 36;
 pub const MAX_HEALTH: f32 = 20.0;
@@ -57,6 +80,29 @@ pub fn name(i: Item) -> &'static str {
         APPLE => "Apple",
         BREAD => "Bread",
         WHEAT_ITEM => "Wheat",
+        WOOD_HOE => "Wooden Hoe",
+        STONE_HOE => "Stone Hoe",
+        IRON_HOE => "Iron Hoe",
+        IRON_SHOVEL => "Iron Shovel",
+        SEEDS => "Wheat Seeds",
+        CARROT => "Carrot",
+        RAW_BEEF => "Raw Beef",
+        STEAK => "Steak",
+        RAW_PORK => "Raw Pork",
+        COOKED_PORK => "Roast Pork",
+        RAW_MUTTON => "Raw Mutton",
+        COOKED_MUTTON => "Cooked Mutton",
+        RAW_CHICKEN => "Raw Chicken",
+        COOKED_CHICKEN => "Roast Chicken",
+        EGG => "Egg",
+        LEATHER => "Leather",
+        FEATHER => "Feather",
+        SADDLE => "Saddle",
+        MAP => "Map",
+        COMPASS => "Compass",
+        SHEARS => "Shears",
+        SILK => "Crawler Silk",
+        EMBER => "Living Ember",
         _ => "?",
     }
 }
@@ -68,6 +114,8 @@ pub enum Tool {
     Axe,
     Sword,
     Shovel,
+    Hoe,
+    Shears,
 }
 
 /// (tool kind, tier 1 wood / 2 stone / 3 iron)
@@ -84,6 +132,11 @@ pub fn tool(i: Item) -> (Tool, u8) {
         IRON_SWORD => (Tool::Sword, 3),
         WOOD_SHOVEL => (Tool::Shovel, 1),
         STONE_SHOVEL => (Tool::Shovel, 2),
+        IRON_SHOVEL => (Tool::Shovel, 3),
+        WOOD_HOE => (Tool::Hoe, 1),
+        STONE_HOE => (Tool::Hoe, 2),
+        IRON_HOE => (Tool::Hoe, 3),
+        SHEARS => (Tool::Shears, 3),
         _ => (Tool::None, 0),
     }
 }
@@ -98,7 +151,7 @@ pub fn max_durability(i: Item) -> u16 {
 }
 
 pub fn stack_max(i: Item) -> u16 {
-    if tool(i).0 != Tool::None {
+    if tool(i).0 != Tool::None || i == SADDLE || i == MAP || i == COMPASS {
         1
     } else {
         64
@@ -110,6 +163,12 @@ pub fn food(i: Item) -> f32 {
     match i {
         APPLE => 4.0,
         BREAD => 7.0,
+        CARROT => 3.0,
+        RAW_BEEF | RAW_PORK | RAW_MUTTON => 2.0,
+        RAW_CHICKEN => 1.5,
+        STEAK | COOKED_PORK => 9.0,
+        COOKED_MUTTON => 7.0,
+        COOKED_CHICKEN => 6.0,
         _ => 0.0,
     }
 }
@@ -137,9 +196,33 @@ pub fn sprite_tile(i: Item) -> Option<u8> {
         APPLE => 16,
         BREAD => 17,
         WHEAT_ITEM => return Some(t::WHEAT),
+        WOOD_HOE => 18,
+        STONE_HOE => 19,
+        IRON_HOE => 20,
+        IRON_SHOVEL => 21,
+        SEEDS => 22,
+        CARROT => 23,
+        RAW_BEEF => 24,
+        STEAK => 25,
+        RAW_PORK => 26,
+        COOKED_PORK => 27,
+        RAW_MUTTON => 28,
+        COOKED_MUTTON => 29,
+        RAW_CHICKEN => 30,
+        COOKED_CHICKEN => 31,
+        EGG => 32,
+        LEATHER => 33,
+        FEATHER => 34,
+        SADDLE => 35,
+        MAP => 36,
+        COMPASS => 37,
+        SHEARS => 38,
+        SILK => 39,
+        EMBER => 40,
         _ => return None,
     };
-    Some(base + k)
+    let _ = base;
+    Some(crate::atlas::item_tile(k))
 }
 
 // ------------------------------------------------------------------ blocks
@@ -148,7 +231,10 @@ pub fn sprite_tile(i: Item) -> Option<u8> {
 fn mining(b: BlockId) -> (Tool, u8, f32) {
     // (tool, tier needed for a drop, hardness)
     match b {
-        DIRT | GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | PATH | CAVE_MOSS => (Tool::Shovel, 0, 0.6),
+        DIRT | GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | FARMLAND_WET | PATH | CAVE_MOSS => (Tool::Shovel, 0, 0.6),
+        FURNACE | FURNACE_LIT => (Tool::Pick, 1, 2.5),
+        WOOL_BLOCK => (Tool::Shears, 0, 0.6),
+        WHEAT_0..=CARROTS => (Tool::None, 0, 0.0),
         SAND | GRAVEL | SNOW => (Tool::Shovel, 0, 0.5),
         OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG => (Tool::Axe, 0, 2.0),
         PLANKS | DARK_PLANKS | BOOKSHELF | BARREL | TABLE | FENCE => (Tool::Axe, 0, 2.0),
@@ -221,7 +307,11 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
     }
     let one = |i: Item| vec![(i, 1)];
     match b {
-        GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | PATH | CAVE_MOSS | DEAD_GRASS => one(DIRT as Item),
+        GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | FARMLAND_WET | PATH | CAVE_MOSS | DEAD_GRASS => one(DIRT as Item),
+        FURNACE_LIT => one(FURNACE as Item),
+        WHEAT_0..=WHEAT_2 => one(SEEDS),
+        CARROT_0..=CARROT_2 => one(CARROT),
+        CARROTS => vec![(CARROT, 2 + (r * 3.0) as u16)],
         DEAD_LEAVES => {
             if r < 0.15 {
                 one(STICK)
@@ -232,8 +322,9 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
         WITHERED_GRASS => vec![],
         STONE | DEEPSLATE => one(COBBLE as Item),
         COAL_ORE => one(COAL),
-        IRON_ORE => one(IRON_INGOT),
-        GOLD_ORE => one(GOLD_INGOT),
+        // ores have to be smelted in a furnace
+        IRON_ORE => one(IRON_ORE as Item),
+        GOLD_ORE => one(GOLD_ORE as Item),
         AETHER_ORE => vec![(AETHER_SHARD, 1 + (r * 2.0) as u16)],
         OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES => {
             if r < 0.06 {
@@ -246,13 +337,13 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
         }
         GLASS | ICE => vec![],
         TALL_GRASS => {
-            if r < 0.1 {
-                one(WHEAT_ITEM)
+            if r < 0.14 {
+                one(SEEDS)
             } else {
                 vec![]
             }
         }
-        WHEAT => vec![(WHEAT_ITEM, 1 + (r * 2.0) as u16)],
+        WHEAT => vec![(WHEAT_ITEM, 1 + (r * 2.0) as u16), (SEEDS, 1 + (r * 2.5) as u16)],
         BED_FOOT => one(BED_HEAD as Item),
         DOOR..=DOOR_LAST => one(DOOR as Item),
         ROOF0..=ROOF_LAST => {
@@ -464,12 +555,57 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { out: BOOKSHELF as Item, count: 1, inputs: &[(PL, 6), (WHEAT_ITEM, 3)] },
     Recipe { out: BED_HEAD as Item, count: 1, inputs: &[(PL, 3), (WHEAT_ITEM, 6)] },
     Recipe { out: LANTERN as Item, count: 1, inputs: &[(IRON_INGOT, 1), (TORCH as Item, 1)] },
-    Recipe { out: GLASS as Item, count: 1, inputs: &[(SAND as Item, 2), (COAL, 1)] },
+    Recipe { out: WOOD_HOE, count: 1, inputs: &[(PL, 2), (STICK, 2)] },
+    Recipe { out: STONE_HOE, count: 1, inputs: &[(CB, 2), (STICK, 2)] },
+    Recipe { out: IRON_HOE, count: 1, inputs: &[(IRON_INGOT, 2), (STICK, 2)] },
+    Recipe { out: IRON_SHOVEL, count: 1, inputs: &[(IRON_INGOT, 1), (STICK, 2)] },
+    Recipe { out: FURNACE as Item, count: 1, inputs: &[(CB, 8)] },
+    Recipe { out: SHEARS, count: 1, inputs: &[(IRON_INGOT, 2)] },
+    Recipe { out: SADDLE, count: 1, inputs: &[(LEATHER, 5), (IRON_INGOT, 1)] },
+    Recipe { out: MAP, count: 1, inputs: &[(WHEAT_ITEM, 8), (COMPASS, 1)] },
+    Recipe { out: COMPASS, count: 1, inputs: &[(IRON_INGOT, 4), (AETHER_SHARD, 1)] },
+    Recipe { out: WOOL_BLOCK as Item, count: 1, inputs: &[(SILK, 4)] },
+    Recipe { out: BED_HEAD as Item, count: 1, inputs: &[(PL, 3), (WOOL_BLOCK as Item, 3)] },
+    Recipe { out: TORCH as Item, count: 8, inputs: &[(STICK, 2), (EMBER, 1)] },
     Recipe { out: BRICKS as Item, count: 1, inputs: &[(DIRT as Item, 2), (SAND as Item, 1), (COAL, 1)] },
     Recipe { out: SANDSTONE as Item, count: 1, inputs: &[(SAND as Item, 4)] },
     Recipe { out: MOSSY_STONE as Item, count: 1, inputs: &[(CB, 1), (TALL_GRASS as Item, 1)] },
     Recipe { out: GILDED as Item, count: 1, inputs: &[(GOLD_INGOT, 4)] },
 ];
+
+// ------------------------------------------------------------------ furnace
+
+/// what an item turns into in the furnace
+pub fn smelt(i: Item) -> Option<Item> {
+    Some(match i {
+        x if x == IRON_ORE as Item => IRON_INGOT,
+        x if x == GOLD_ORE as Item => GOLD_INGOT,
+        x if x == SAND as Item => GLASS as Item,
+        x if x == COBBLE as Item => STONE as Item,
+        x if x == OAK_LOG as Item || x == BIRCH_LOG as Item || x == PINE_LOG as Item || x == AETHER_LOG as Item || x == DEAD_LOG as Item => COAL,
+        RAW_BEEF => STEAK,
+        RAW_PORK => COOKED_PORK,
+        RAW_MUTTON => COOKED_MUTTON,
+        RAW_CHICKEN => COOKED_CHICKEN,
+        _ => return None,
+    })
+}
+
+/// seconds of burning a fuel gives (one item smelts in 8 seconds)
+pub fn fuel(i: Item) -> f32 {
+    match i {
+        COAL => 64.0,
+        EMBER => 160.0,
+        STICK => 4.0,
+        x if x == PLANKS as Item || x == DARK_PLANKS as Item => 12.0,
+        x if x == OAK_LOG as Item || x == BIRCH_LOG as Item || x == PINE_LOG as Item || x == DEAD_LOG as Item || x == CHARRED_LOG as Item || x == AETHER_LOG as Item => 12.0,
+        x if x == HAY as Item => 20.0,
+        x if x == SULFUR as Item => 48.0,
+        x if tool(x).1 == 1 => 8.0, // wooden tools
+        _ => 0.0,
+    }
+}
+pub const SMELT_TIME: f32 = 8.0;
 
 impl Recipe {
     pub fn can(&self, inv: &Inventory) -> bool {
@@ -537,7 +673,7 @@ mod tests {
         assert!(drops(STONE, 0, 0.5).is_empty());
         assert_eq!(drops(STONE, WOOD_PICK, 0.5), vec![(COBBLE as Item, 1)]);
         assert!(drops(IRON_ORE, WOOD_PICK, 0.5).is_empty());
-        assert_eq!(drops(IRON_ORE, STONE_PICK, 0.5), vec![(IRON_INGOT, 1)]);
+        assert_eq!(drops(IRON_ORE, STONE_PICK, 0.5), vec![(IRON_ORE as Item, 1)]);
         assert!(break_time(STONE, WOOD_PICK) < break_time(STONE, 0));
     }
     #[test]

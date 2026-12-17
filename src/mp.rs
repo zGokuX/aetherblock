@@ -216,6 +216,9 @@ impl Stage {
         if p.flying {
             flags |= 2;
         }
+        if self.riding.is_some() {
+            flags |= 8;
+        }
         PState { id: self.mp.as_ref().map(|m| m.my_id).unwrap_or(0), pos: p.pos.to_array(), yaw: p.yaw, pitch: p.pitch, held: self.hotbar[self.slot], flags }
     }
 
@@ -584,7 +587,7 @@ impl Stage {
                     if budget != Some(true) {
                         continue;
                     }
-                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_door(id) || is_roof(id));
+                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_door(id) || is_roof(id) || id == WHEAT_0 || id == CARROT_0 || is_farmland(id));
                     let near = m.players.get(&from).map(|p| (Vec3::from(p.st.pos) - Vec3::new(x as f32, y as f32, z as f32)).length() < 12.0).unwrap_or(false);
                     if ok_id && near && self.world.block(x, y, z) != BEDROCK {
                         let old = self.world.block(x, y, z);
@@ -611,6 +614,9 @@ impl Stage {
                     let near = self.ents.get(id).map(|e| (e.pos - ppos).length() < 7.0).unwrap_or(false);
                     if p.act_budget >= 0.0 && near && (act <= 1 || (10..=18).contains(&act)) {
                         self.ent_remote_act(from, id, act, ppos);
+                    } else if (2..=5).contains(&act) && (near || act == 5) {
+                        let item = r.u16().unwrap_or(0);
+                        self.ent_remote_use(from, id, act, item);
                     }
                 }
                 net::M_CHEST_REQ | net::M_CHEST_SET => {
@@ -859,7 +865,14 @@ pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: 
     let mut pose = r.gait.pose(r.yaw, r.pitch, time + r.st.id as f32 * 1.7, r.st.id);
     pose.swing = r.swing;
     pose.expr = crate::character::eye_expr(time + r.st.id as f32 * 2.3, r.st.id as f32, if r.still > 20.0 { 0.9 } else if r.still > 4.0 { 0.25 } else { 0.0 }, if r.talk > 0.0 { crate::character::talk_expr(time, r.st.id as f32) } else { 0 });
-    let base = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.gait.body);
+    let riding = r.st.flags & 8 != 0;
+    if riding {
+        pose.sit = 1.0;
+        pose.amount = 0.0;
+        pose.run = 0.0;
+        pose.idle = 0;
+    }
+    let base = Mat4::from_translation(r.pos + Vec3::new(0.0, if riding { 1.02 } else { 0.0 }, 0.0)) * Mat4::from_rotation_y(-r.gait.body);
     crate::character::build(skin, &pose, base, light, v, ix);
     (pose, base)
 }

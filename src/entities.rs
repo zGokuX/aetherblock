@@ -89,6 +89,9 @@ fn params(k: Kind) -> Params {
             Bat => pr(0.12, 0.2, 4.0, 6.0, 3.0, 1.5),
             Fish => pr(0.12, 0.15, 1.2, 4.0, 4.5, 2.4),
             Salamander => pr(0.12, 0.15, 1.2, 4.5, 4.0, 1.8),
+            Deadwood => pr(0.35, 2.1, 1.1, 3.4, 0.0, 0.0),
+            Crawler => pr(0.55, 0.75, 1.5, 4.6, 0.0, 0.0),
+            Cinderling => pr(0.3, 1.0, 1.8, 5.0, 0.0, 0.0),
         },
     }
 }
@@ -163,6 +166,9 @@ fn traits(sp: Species) -> Traits {
         Bat => t(Move::Fly, Temper::Skittish, true, true, false, false, NONE, (0.0, "")),
         Fish => t(Move::Swim, Temper::Skittish, false, true, false, false, NONE, (0.0, "")),
         Salamander => t(Move::Lava, Temper::Calm, false, false, false, false, NONE, (0.0, "")),
+        Deadwood => t(Move::Walk, Temper::Aggressive, true, false, false, false, NONE, (3.0, "was clawed by a deadwood husk")),
+        Crawler => t(Move::Walk, Temper::Aggressive, true, false, false, false, NONE, (2.5, "was bitten by a cave crawler")),
+        Cinderling => t(Move::Lava, Temper::Aggressive, true, false, false, false, NONE, (2.0, "was burned by a cinderling")),
     }
 }
 
@@ -234,6 +240,21 @@ pub struct Ent {
     pub call: f32,
     /// in the air (birds, bats, butterflies)
     pub flying: bool,
+    /// horses and camels: 0..1 taming progress (1 = tame), wears a saddle, who rides it
+    pub tame: f32,
+    pub saddled: bool,
+    pub rider: Option<u32>,
+    /// ready to breed (seconds left) and the pause before it can breed again
+    pub love: f32,
+    pub love_cd: f32,
+    /// >0: a young one, seconds until fully grown
+    pub baby: f32,
+    /// sheep: seconds until the wool has grown back
+    pub sheared: f32,
+    /// hens: seconds until the next egg
+    pub egg_t: f32,
+    /// monsters: time until the next attack
+    pub atk_cd: f32,
     // client-side interpolation targets
     net_pos: Vec3,
     net_yaw: f32,
@@ -254,9 +275,29 @@ pub enum Out {
     SetBlock([i32; 3], BlockId),
     /// a villager walks through a closed door
     OpenDoor([i32; 3]),
-    /// a creature died here
-    Died(Vec3),
+    /// a creature died here: (where, what, was a baby)
+    Died(Vec3, Kind, bool),
+    /// something to pick up appears (an egg, sheared wool)
+    Drop(Vec3, u16, u16),
+    /// little hearts (taming, breeding)
+    Hearts(Vec3),
 }
+
+/// what happened when a player used an item on a creature
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Used {
+    Nothing,
+    /// the item was used up (food, saddle)
+    Consumed,
+    /// the tool was used (shears)
+    Tool,
+    /// the player climbs on
+    Mount,
+    Message(&'static str),
+}
+
+/// seconds a baby needs to grow up
+pub const GROW_TIME: f32 = 600.0;
 
 pub struct Ctx<'a> {
     /// players holding wheat (farm animals follow them)
@@ -267,6 +308,8 @@ pub struct Ctx<'a> {
     pub tod: f32,
     pub rain: f32,
     pub time: f64,
+    /// survival: monsters attack players
+    pub hostile: bool,
 }
 
 pub struct Ents {
@@ -439,6 +482,15 @@ impl Ent {
             surprise: 0.0,
             scale,
             flying: false,
+            tame: 0.0,
+            saddled: false,
+            rider: None,
+            love: 0.0,
+            love_cd: 0.0,
+            baby: 0.0,
+            sheared: 0.0,
+            egg_t: 200.0 + (seed % 300) as f32,
+            atk_cd: 0.0,
             net_pos: pos,
             net_yaw: 0.0,
             net_seen: 0.0,
@@ -449,11 +501,23 @@ impl Ent {
         format!("{:?} pos=({:.2},{:.2},{:.2}) vel=({:.2},{:.2},{:.2}) fear={:.2} t={:.1} ground={} stuck={:.1} detour={:.1}", self.state, self.pos.x, self.pos.y, self.pos.z, self.vel.x, self.vel.y, self.vel.z, self.fear, self.timer, self.on_ground, self.stuck, self.detour)
     }
 
+    /// size including growing up
+    pub fn size(&self) -> f32 {
+        if self.baby > 0.0 {
+            self.scale * (0.5 + 0.5 * (1.0 - self.baby / GROW_TIME).clamp(0.0, 1.0))
+        } else {
+            self.scale
+        }
+    }
     pub fn height(&self) -> f32 {
-        params(self.kind).h * self.scale
+        params(self.kind).h * self.size()
     }
     pub fn half_width(&self) -> f32 {
-        params(self.kind).hw * self.scale.max(0.6)
+        params(self.kind).hw * self.size().max(0.6)
+    }
+    /// skin variant including the saddle / sheared wool
+    pub fn skin_variant(&self) -> u8 {
+        (self.variant & 31) | if self.saddled { 64 } else { 0 } | if self.sheared > 0.0 { 32 } else { 0 }
     }
 
     /// pose + model matrix for rendering
@@ -479,7 +543,7 @@ impl Ent {
             head_yaw: -self.head_yaw,
             graze: self.graze,
             lie: self.lie,
-            alert: if self.state == State::Flee || self.fear > 0.5 { 1.0 } else { 0.0 },
+            alert: if self.state == State::Flee || self.fear > 0.5 || (self.state == State::Charge && matches!(self.kind, Kind::Animal(sp) if sp.hostile())) { 1.0 } else { 0.0 },
             wave: if self.flying { 1.0 } else { self.wave },
             run: if self.kind == Kind::Villager { ((self.spd - 3.6) / 2.0).clamp(0.0, 1.0) } else { 0.0 },
             air: if self.on_ground || self.flying || self.kind != Kind::Villager { 0.0 } else { (self.vel.y / 6.0).clamp(-1.0, 1.0) },
@@ -489,6 +553,7 @@ impl Ent {
             idle: 0,
             idle_k: 0.0,
             call: self.call,
+            sit: 0.0,
         };
         let mut pose = pose;
         self.idle_pose(&mut pose, t);
@@ -496,7 +561,7 @@ impl Ent {
             // lying in bed, head on the pillow (beds run along X, head at -X)
             Mat4::from_translation(self.pos) * Mat4::from_rotation_y(-std::f32::consts::FRAC_PI_2) * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
         } else {
-            Mat4::from_translation(self.pos) * Mat4::from_rotation_y(-self.yaw) * Mat4::from_scale(Vec3::splat(self.scale))
+            Mat4::from_translation(self.pos) * Mat4::from_rotation_y(-self.yaw) * Mat4::from_scale(Vec3::splat(self.size()))
         };
         (pose, base)
     }
@@ -647,7 +712,7 @@ impl Ent {
             Kind::Villager => Move::Walk,
         };
         // big animals keep a manageable hit box so they can still get between trees
-        let (hw, h) = ((p.hw * self.scale.max(0.6)).min(0.62), (p.h * self.scale).min(1.9));
+        let (hw, h) = ((p.hw * self.size().max(0.6)).min(0.62), (p.h * self.size()).min(1.9));
         let feet = w.block(self.pos.x.floor() as i32, (self.pos.y + 0.3).floor() as i32, self.pos.z.floor() as i32);
         let in_water = is_water(feet) || (mv == Move::Lava && is_lava(feet));
         if self.flying {
@@ -1105,7 +1170,44 @@ impl Ents {
             if *FROZEN.get_or_init(|| std::env::var("AETHER_ZOO").is_ok()) {
                 continue; // test line-up: hold still for the camera
             }
+            // growing up, love, wool, eggs
+            e.baby = (e.baby - dt).max(0.0);
+            e.love = (e.love - dt).max(0.0);
+            e.love_cd = (e.love_cd - dt).max(0.0);
+            e.sheared = (e.sheared - dt).max(0.0);
+            e.atk_cd = (e.atk_cd - dt).max(0.0);
+            if e.kind == Kind::Animal(Species::Hen) && e.baby <= 0.0 {
+                e.egg_t -= dt;
+                if e.egg_t <= 0.0 {
+                    e.egg_t = 300.0 + rr[2] * 300.0;
+                    out.push(Out::Drop(e.pos + Vec3::new(0.0, 0.3, 0.0), crate::survival::EGG, 1));
+                }
+            }
+            // carrying a rider: it goes where the rider steers
+            if let Some(rid) = e.rider {
+                match ctx.players.iter().find(|p| p.0 == rid) {
+                    Some(&(_, pp, _)) => {
+                        let d = Vec3::new(pp.x - e.pos.x, 0.0, pp.z - e.pos.z);
+                        let sp_now = d.length() / dt.max(1e-3);
+                        if d.length() > 0.01 {
+                            e.yaw += wrap(yaw_of(d) - e.yaw) * (dt * 8.0).min(1.0);
+                        }
+                        e.pos = pp;
+                        e.vel = Vec3::ZERO;
+                        e.spd += (sp_now.min(14.0) - e.spd) * (dt * 8.0).min(1.0);
+                        e.walk += dt * e.spd * 3.2;
+                        e.state = State::Idle;
+                        e.fear = 0.0;
+                        e.graze = 0.0;
+                        e.lie = 0.0;
+                        e.sleeping = false;
+                        continue;
+                    }
+                    None => e.rider = None,
+                }
+            }
             match e.kind {
+                Kind::Animal(sp) if sp.hostile() => hostile_ai(e, sp, dt, ctx, np, rr, &mut out),
                 Kind::Animal(sp) => match traits(sp).mv {
                     Move::Fly => flyer_ai(e, sp, dt, ctx, np, rr),
                     Move::Swim => fish_ai(e, sp, dt, ctx, np, &snapshot, rr),
@@ -1149,8 +1251,9 @@ impl Ents {
         }
         // creatures whose death animation finished
         for e in self.list.iter().filter(|e| e.dying > 0.8) {
-            out.push(Out::Died(e.pos + Vec3::new(0.0, e.height() * 0.4, 0.0)));
+            out.push(Out::Died(e.pos + Vec3::new(0.0, e.height() * 0.4, 0.0), e.kind, e.baby > 0.0));
         }
+        self.breed(dt, &mut out);
         self.list.retain(|e| e.dying <= 0.8);
         // a fox caught a rabbit
         if !caught.is_empty() {
@@ -1187,6 +1290,178 @@ impl Ents {
             }
         }
         self.out = out;
+    }
+
+    // ------------------------------------------------------------------ players and animals
+    /// what food a species likes (taming, breeding, luring)
+    pub fn likes(sp: Species, item: u16) -> bool {
+        use crate::survival::*;
+        match sp {
+            Species::Cow | Species::Sheep | Species::Goat => item == WHEAT_ITEM,
+            Species::Horse | Species::Camel => item == WHEAT_ITEM || item == APPLE || item == CARROT,
+            Species::Pig | Species::Rabbit => item == CARROT,
+            Species::Hen | Species::Duck => item == SEEDS || item == WHEAT_ITEM,
+            Species::Wolf | Species::Fox => item == RAW_BEEF || item == RAW_PORK || item == RAW_MUTTON || item == RAW_CHICKEN,
+            _ => false,
+        }
+    }
+
+    /// a player right-clicked a creature holding `item` (host / singleplayer decides)
+    pub fn use_item(&mut self, id: u32, by: u32, item: u16, creative: bool) -> Used {
+        use crate::survival::*;
+        let r = self.rand();
+        let Some(e) = self.list.iter_mut().find(|e| e.id == id) else { return Used::Nothing };
+        if e.dying > 0.0 {
+            return Used::Nothing;
+        }
+        let Kind::Animal(sp) = e.kind else { return Used::Nothing };
+        let top = e.pos + Vec3::new(0.0, e.height(), 0.0);
+        if sp.mount() {
+            if creative && e.baby <= 0.0 && item != SADDLE {
+                // creative: every horse is ready to ride
+                e.tame = 1.0;
+                e.saddled = true;
+            }
+            if e.tame < 1.0 && Ents::likes(sp, item) {
+                e.tame += 0.25 + r * 0.2;
+                e.fear = 0.0;
+                e.state = State::Idle;
+                if e.tame >= 1.0 {
+                    e.tame = 1.0;
+                    self.out.push(Out::Hearts(top));
+                    self.out.push(Out::Say { id: u32::MAX, text: format!("The {} trusts you now", sp.name()) });
+                } else {
+                    self.out.push(Out::Poof(top, [0.85, 0.75, 0.6]));
+                }
+                return Used::Consumed;
+            }
+            if e.tame >= 1.0 && item == SADDLE && !e.saddled && e.baby <= 0.0 {
+                e.saddled = true;
+                return Used::Consumed;
+            }
+            if e.tame >= 1.0 && e.saddled && e.rider.is_none() && !(Ents::likes(sp, item) && e.love <= 0.0 && e.love_cd <= 0.0) {
+                e.rider = Some(by);
+                e.state = State::Idle;
+                return Used::Mount;
+            }
+            if e.tame < 1.0 && item == SADDLE {
+                return Used::Message("It is too wild for a saddle - feed it first");
+            }
+            if e.tame < 1.0 {
+                return Used::Message("It is too wild to ride - feed it to tame it");
+            }
+            if !e.saddled && !Ents::likes(sp, item) {
+                return Used::Message("It needs a saddle");
+            }
+        }
+        if sp == Species::Sheep && item == SHEARS && e.sheared <= 0.0 && e.baby <= 0.0 {
+            e.sheared = 420.0 + r * 240.0;
+            let n = 1 + (r * 2.9) as u16;
+            self.out.push(Out::Drop(e.pos + Vec3::new(0.0, 0.8, 0.0), crate::blocks::WOOL_BLOCK as u16, n));
+            return Used::Tool;
+        }
+        if Ents::likes(sp, item) && e.baby <= 0.0 && e.love <= 0.0 && e.love_cd <= 0.0 && (!sp.mount() || e.tame >= 1.0) {
+            e.love = 30.0;
+            e.fear = 0.0;
+            e.state = State::Idle;
+            self.out.push(Out::Hearts(top));
+            return Used::Consumed;
+        }
+        if Ents::likes(sp, item) && e.baby > 0.0 {
+            // feeding the young makes them grow faster
+            e.baby = (e.baby - GROW_TIME * 0.1).max(0.0);
+            self.out.push(Out::Hearts(top));
+            return Used::Consumed;
+        }
+        Used::Nothing
+    }
+
+    pub fn set_rider(&mut self, id: u32, rider: Option<u32>) {
+        if let Some(e) = self.list.iter_mut().find(|e| e.id == id) {
+            e.rider = rider;
+        }
+    }
+
+    /// two animals in love find each other and have a young one
+    fn breed(&mut self, dt: f32, out: &mut Vec<Out>) {
+        let lovers: Vec<(usize, Kind, Vec3)> = self.list.iter().enumerate().filter(|(_, e)| e.love > 0.0 && e.dying <= 0.0).map(|(i, e)| (i, e.kind, e.pos)).collect();
+        let mut born: Vec<(Kind, u8, Vec3, f32)> = Vec::new();
+        let mut done: Vec<usize> = Vec::new();
+        for (i, k, p) in &lovers {
+            if done.contains(i) {
+                continue;
+            }
+            let mate = lovers.iter().filter(|(j, k2, _)| j != i && k2 == k && !done.contains(j)).min_by(|a, b| (a.2 - *p).length().partial_cmp(&(b.2 - *p).length()).unwrap());
+            let Some(&(j, _, q)) = mate else { continue };
+            let d = (q - *p).length();
+            if d > 10.0 {
+                continue;
+            }
+            if d < 1.6 {
+                done.push(*i);
+                done.push(j);
+                born.push((*k, self.list[*i].variant & 31, (*p + q) * 0.5, self.list[*i].tame.max(self.list[j].tame)));
+            } else {
+                // walk towards each other
+                for (a, t) in [(*i, q), (j, *p)] {
+                    let e = &mut self.list[a];
+                    e.state = State::Wander;
+                    e.target = Some(t);
+                    e.timer = 1.0;
+                    let _ = dt;
+                }
+            }
+        }
+        for i in done {
+            let e = &mut self.list[i];
+            e.love = 0.0;
+            e.love_cd = 300.0;
+        }
+        for (k, v, p, tame) in born {
+            let seed = (self.rand() * 1.0e6) as u32;
+            let i = self.add(k, v, seed, p);
+            self.list[i].baby = GROW_TIME;
+            self.list[i].tame = tame;
+            out.push(Out::Hearts(p + Vec3::new(0.0, 1.0, 0.0)));
+        }
+    }
+
+    /// put a monster in the world (host spawner)
+    pub fn spawn_monster(&mut self, sp: Species, variant: u8, pos: Vec3) {
+        let seed = (self.rand() * 1.0e6) as u32;
+        let i = self.add(Kind::Animal(sp), variant, seed, pos);
+        self.list[i].state = State::Wander;
+    }
+
+    pub fn monsters_near(&self, p: Vec3, r: f32) -> usize {
+        self.list.iter().filter(|e| matches!(e.kind, Kind::Animal(sp) if sp.hostile()) && (e.pos - p).length() < r).count()
+    }
+
+    /// monsters far from every player disappear; husks crumble in the sun
+    pub fn monster_cleanup(&mut self, players: &[Vec3], day: bool, w: &World) -> Vec<Vec3> {
+        let mut gone = Vec::new();
+        for e in self.list.iter_mut() {
+            let Kind::Animal(sp) = e.kind else { continue };
+            if !sp.hostile() || e.dying > 0.0 {
+                continue;
+            }
+            let near = players.iter().map(|p| (*p - e.pos).length()).fold(f32::MAX, f32::min);
+            if near > 72.0 {
+                e.dying = 0.9; // silently removed
+                continue;
+            }
+            // a husk born outside the barrens falls apart in daylight under the open sky
+            if sp == Species::Deadwood && e.variant == 0 && day {
+                let top = (e.pos.y + 2.2).floor() as i32;
+                let open = (top..top + 40).all(|y| !crate::blocks::def(w.block(e.pos.x.floor() as i32, y, e.pos.z.floor() as i32)).opaque);
+                if open && self_rand(e.seed, e.walk) < 0.01 {
+                    e.health = 0.0;
+                    e.dying = 0.001;
+                    gone.push(e.pos);
+                }
+            }
+        }
+        gone
     }
 
     // ------------------------------------------------------------------ queries
@@ -1231,6 +1506,8 @@ impl Ents {
             w.u8(((e.head_pitch.clamp(-1.5, 1.5) * 80.0) as i32 + 128) as u8);
             w.u8(e.expr | if e.sleeping { 128 } else { 0 } | if e.state == State::Flee || e.fear > 0.5 { 64 } else { 0 });
             w.u8((e.spd.min(12.0) * 20.0) as u8).u8((e.graze * 255.0) as u8).u8((e.lie * 255.0) as u8).u8((e.wave * 255.0) as u8).u8((e.talk.min(2.5) * 100.0) as u8);
+            let fl2 = if e.saddled { 1 } else { 0 } | if e.sheared > 0.0 { 2 } else { 0 } | if e.love > 0.0 { 4 } else { 0 } | if e.tame >= 1.0 { 8 } else { 0 } | if e.rider.is_some() { 16 } else { 0 } | if e.state == State::Charge { 32 } else { 0 };
+            w.u8(fl2).u8((e.baby / GROW_TIME * 255.0).clamp(0.0, 255.0) as u8);
         }
         Some(w.b)
     }
@@ -1253,6 +1530,8 @@ impl Ents {
             let lie = r.u8()? as f32 / 255.0;
             let wave = r.u8()? as f32 / 255.0;
             let talk = r.u8()? as f32 / 100.0;
+            let fl2 = r.u8()?;
+            let growth = r.u8()? as f32 / 255.0 * GROW_TIME;
             let idx = match self.list.iter().position(|e| e.id == id) {
                 Some(i) => i,
                 None => {
@@ -1273,6 +1552,17 @@ impl Ents {
             e.lie = lie;
             e.wave = wave;
             e.talk = talk;
+            e.saddled = fl2 & 1 != 0;
+            e.sheared = if fl2 & 2 != 0 { 1.0 } else { 0.0 };
+            e.love = if fl2 & 4 != 0 { 1.0 } else { 0.0 };
+            e.tame = if fl2 & 8 != 0 { 1.0 } else { 0.0 };
+            e.rider = if fl2 & 16 != 0 { Some(u32::MAX) } else { None };
+            if fl2 & 32 != 0 {
+                e.state = State::Charge;
+            } else if e.state == State::Charge {
+                e.state = State::Idle;
+            }
+            e.baby = growth;
             e.net_seen = now;
         }
         Some(())
@@ -1339,7 +1629,7 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
     // ---- players
     if let Some((pid, pp, pv, d)) = np {
         let speed = Vec3::new(pv.x, 0.0, pv.z).length();
-        let scared = match tr.temper {
+        let scared = e.tame < 1.0 && match tr.temper {
             Temper::Skittish => d < p.fear_r,
             Temper::Calm => d < p.fear_r && speed > 3.0,
             _ => false,
@@ -1633,6 +1923,79 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
 }
 
 /// highest solid block under a point (searching down a little)
+fn self_rand(seed: u32, t: f32) -> f32 {
+    (hashu(seed, (t * 1000.0) as u32) % 10000) as f32 / 10000.0
+}
+
+/// monsters: hunt the nearest player in survival, wander otherwise
+fn hostile_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32)>, rr: [f32; 4], out: &mut Vec<Out>) {
+    let p = params(e.kind);
+    let tr = traits(sp);
+    let w = ctx.w;
+    let sense = match sp {
+        Species::Crawler => 18.0,
+        Species::Cinderling => 16.0,
+        _ => 22.0,
+    };
+    let target = np.filter(|n| ctx.hostile && n.3 < sense);
+    if let Some((pid, pp, _, d)) = target {
+        e.state = State::Charge;
+        e.partner = Some(pid);
+        let want = wrap(yaw_of(pp - e.pos) - e.yaw);
+        e.head_yaw += (want.clamp(-0.9, 0.9) - e.head_yaw) * (dt * 6.0).min(1.0);
+        let speed = if d < 6.0 { p.run } else { p.run * 0.8 };
+        e.steer(w, pp, speed, dt, false);
+        // crawlers climb walls when something is in the way
+        if sp == Species::Crawler && e.stuck > 0.2 {
+            e.vel.y = e.vel.y.max(4.0);
+        }
+        // cinderlings hop around
+        if sp == Species::Cinderling && e.on_ground && rr[1] < dt * 2.0 {
+            e.vel.y = 6.0;
+        }
+        let reach = p.hw * e.size() + 1.0;
+        let dy = (pp.y - e.pos.y).abs();
+        if d < reach && dy < 2.2 && e.atk_cd <= 0.0 {
+            e.atk_cd = if sp == Species::Cinderling { 0.8 } else { 1.1 };
+            let dir = Vec3::new(pp.x - e.pos.x, 0.0, pp.z - e.pos.z).normalize_or(Vec3::X);
+            out.push(Out::Push { by: pid, vel: dir * 5.0 + Vec3::new(0.0, 3.5, 0.0), dmg: tr.hit.0, why: tr.hit.1 });
+            if sp == Species::Crawler {
+                e.vel.y = 4.0; // pounce back
+            }
+        }
+        e.expr = expr::ANGRY;
+    } else {
+        if e.state == State::Charge {
+            e.state = State::Idle;
+            e.timer = 1.0;
+        }
+        e.timer -= dt;
+        if e.timer <= 0.0 {
+            e.timer = 3.0 + rr[0] * 5.0;
+            if rr[1] < 0.6 {
+                let a = rr[2] * std::f32::consts::TAU;
+                e.target = Some(e.pos + Vec3::new(a.sin(), 0.0, -a.cos()) * (3.0 + rr[3] * 6.0));
+                e.state = State::Wander;
+            } else {
+                e.target = None;
+                e.state = State::Idle;
+            }
+        }
+        match (e.state, e.target) {
+            (State::Wander, Some(t)) => {
+                if e.steer(w, t, p.walk, dt, true) {
+                    e.state = State::Idle;
+                }
+            }
+            _ => {
+                e.vel.x *= (-dt * 6.0).exp();
+                e.vel.z *= (-dt * 6.0).exp();
+            }
+        }
+        e.head_yaw *= 1.0 - (dt * 2.0).min(1.0);
+    }
+}
+
 fn floor_below(w: &World, p: Vec3) -> f32 {
     let (x, z) = (p.x.floor() as i32, p.z.floor() as i32);
     let mut y = p.y.floor() as i32;
@@ -2194,6 +2557,51 @@ pub fn max_health(k: Kind) -> f32 {
             Bat => 2.0,
             Fish => 2.0,
             Salamander => 4.0,
+            Deadwood => 16.0,
+            Crawler => 12.0,
+            Cinderling => 8.0,
         },
+    }
+}
+
+#[cfg(test)]
+mod ride_tests {
+    use super::*;
+    #[test]
+    fn tame_saddle_and_ride_a_horse() {
+        let mut es = Ents::new();
+        es.spawn_test(Kind::Animal(Species::Horse), 0, Vec3::new(0.0, 70.0, 0.0), 0.0);
+        let id = es.list[0].id;
+        assert_eq!(es.use_item(id, 0, crate::survival::SADDLE, false), Used::Message("It is too wild for a saddle - feed it first"));
+        let mut n = 0;
+        while es.list[0].tame < 1.0 {
+            assert_eq!(es.use_item(id, 0, crate::survival::APPLE, false), Used::Consumed);
+            n += 1;
+            assert!(n < 6);
+        }
+        assert_eq!(es.use_item(id, 0, crate::survival::SADDLE, false), Used::Consumed);
+        assert_eq!(es.use_item(id, 0, 0, false), Used::Mount);
+        assert_eq!(es.list[0].rider, Some(0));
+    }
+    #[test]
+    fn two_fed_cows_have_a_calf() {
+        let mut es = Ents::new();
+        es.spawn_test(Kind::Animal(Species::Cow), 0, Vec3::new(0.0, 70.0, 0.0), 0.0);
+        es.spawn_test(Kind::Animal(Species::Cow), 0, Vec3::new(1.0, 70.0, 0.0), 0.0);
+        let (a, b) = (es.list[0].id, es.list[1].id);
+        assert_eq!(es.use_item(a, 0, crate::survival::WHEAT_ITEM, false), Used::Consumed);
+        assert_eq!(es.use_item(b, 0, crate::survival::WHEAT_ITEM, false), Used::Consumed);
+        let mut out = Vec::new();
+        es.breed(0.1, &mut out);
+        assert_eq!(es.list.len(), 3);
+        assert!(es.list[2].baby > 0.0);
+        assert!(es.list[2].size() < es.list[0].size());
+    }
+    #[test]
+    fn monsters_drop_their_loot() {
+        let d = crate::life::death_drops(Kind::Animal(Species::Crawler), 0.9, 0.9);
+        assert!(d.iter().any(|x| x.0 == crate::survival::SILK));
+        let c = crate::life::death_drops(Kind::Animal(Species::Cow), 0.5, 0.9);
+        assert!(c.iter().any(|x| x.0 == crate::survival::RAW_BEEF));
     }
 }

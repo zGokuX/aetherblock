@@ -1,3 +1,19 @@
+v0.17.0 - Riders, monsters and farmers (big update)
+- Riding: tame a wild horse or camel by feeding it (wheat, apples or carrots) until hearts appear, put a saddle on it and right-click to climb on. Steer with the movement keys, Ctrl to gallop, Space to jump (horses clear two blocks), Shift to get off. Works in third person too, and in multiplayer everyone sees you ride. In creative every horse is ready to ride
+- Monsters come out at night and in dark caves (survival):
+  - Deadwood Husks: walking husks of dead wood with glowing eyes; they fall apart in the morning sun, except the ones from the Withered Barrens
+  - Cave Crawlers: big many-eyed spiders that climb walls and pounce
+  - Cinderlings: little fire imps of the volcanic lands that hop around and burn
+  - light keeps them away: torches and lanterns protect your home, and they never come into villages
+  - sleep in a bed to skip the night (not with monsters close by)
+- Furnace: craft it from 8 cobblestone. Put something to smelt on top and fuel below (coal, wood, planks, sticks, hay, sulfur, Living Embers); the fire glows and lights up the room. Ores must now be smelted: iron and gold ore give ingots, sand gives glass, cobblestone gives stone, logs give coal, raw meat gets cooked
+- Villagers have jobs and trade: Farmers, Blacksmiths, Cartographers, Shepherds and Butchers. Talk to one (right click) and their stall opens. Aether Shards are the money: sell wheat, carrots, eggs, coal, iron, wool, leather and meat, buy bread, iron tools, saddles, maps, compasses, lanterns and more
+- Farming: craft a hoe, till grass or dirt into farmland, plant wheat seeds (from tall grass) and carrots. Crops grow in four stages, much faster on farmland near water (it turns dark when it is wet). Ripe wheat gives wheat and seeds back
+- Animals: they leave meat, leather, wool, feathers when they die; feed two of the same kind their favourite food and they have a young one that grows up over time (feeding it makes it grow faster). Hens lay eggs. Shear sheep with shears for wool; it grows back. Farm animals follow you if you hold wheat, carrots or seeds
+- Map and compass: the map remembers every place you have been. Press M to open it (scroll to zoom), or hold a map to see a minimap in the corner; other players and your bed show on it. Hold a compass for a heading strip that points home
+- New items: hoes, iron shovel, shears, saddle, map, compass, wheat seeds, carrots, raw and cooked beef, pork, mutton and chicken, eggs, leather, feathers, crawler silk, living embers, wool blocks
+- The camel looks better too (thicker neck and legs), and wears a blanket when saddled
+
 v0.16.1 - A real horse
 - New horse model with real horse proportions: as tall at the withers as it is long, a deep chest, rounded hindquarters and withers
 - A long, thick neck that leans forward with a mane along the crest, and a long head that hangs forward and down with cheeks, a narrower muzzle, ears and a forelock (the old one looked up at the sky)

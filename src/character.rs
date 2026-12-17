@@ -1458,6 +1458,8 @@ pub struct Pose {
     pub idle_k: f32,
     /// 0..1 calling out (animals lift the head and open up)
     pub call: f32,
+    /// 0..1 sitting astride a mount
+    pub sit: f32,
 }
 
 pub mod idle {
@@ -1618,7 +1620,10 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
         } else {
             rx += i_kick * ((ak * 4.0 * std::f32::consts::PI).sin().max(0.0) * 0.6);
         }
-        let rz = airk * side * 0.06;
+        let mut rz = airk * side * 0.06;
+        // riding: thighs forward and apart around the saddle
+        rx = rx * (1.0 - pose.sit) - pose.sit * 1.3;
+        rz += pose.sit * side * 0.42;
         root * Mat4::from_translation(Vec3::new(side * 1.75, HIP + bob * 0.6, 0.0)) * Mat4::from_rotation_x(rx - swim * lean * 0.9) * Mat4::from_rotation_z(rz)
     };
     let arm = |side: f32| {
@@ -1660,6 +1665,8 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
             out += (t * 9.0).sin() * 0.35 * pose.wave;
         }
         rot -= pose.graze * 0.7;
+        // holding the reins
+        rot = rot * (1.0 - pose.sit * 0.7) - pose.sit * 0.55;
         chest * at(side * 5.75, 18.6, 0.0) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(0.88, 1.28, 0.88))
     };
     // the head keeps looking where it looks: it cancels the torso's twist and lean
@@ -1866,10 +1873,14 @@ pub enum Species {
     Bat,
     Fish,
     Salamander,
+    // creatures of the night and the deep
+    Deadwood,
+    Crawler,
+    Cinderling,
 }
 
 impl Species {
-    pub const ALL: [Species; 26] = [
+    pub const ALL: [Species; 29] = [
         Species::Deer,
         Species::Rabbit,
         Species::Boar,
@@ -1896,6 +1907,9 @@ impl Species {
         Species::Bat,
         Species::Fish,
         Species::Salamander,
+        Species::Deadwood,
+        Species::Crawler,
+        Species::Cinderling,
     ];
     pub fn from_u8(v: u8) -> Species {
         Species::ALL[(v as usize).min(Species::ALL.len() - 1)]
@@ -1931,7 +1945,22 @@ impl Species {
             Species::Bat => "bat",
             Species::Fish => "fish",
             Species::Salamander => "salamander",
+            Species::Deadwood => "deadwood husk",
+            Species::Crawler => "cave crawler",
+            Species::Cinderling => "cinderling",
         }
+    }
+    /// hunts players at night / in the dark
+    pub fn hostile(self) -> bool {
+        matches!(self, Species::Deadwood | Species::Crawler | Species::Cinderling)
+    }
+    /// walks on two legs; the front bones are arms
+    pub fn biped(self) -> bool {
+        matches!(self, Species::Deadwood | Species::Cinderling)
+    }
+    /// can carry a rider
+    pub fn mount(self) -> bool {
+        matches!(self, Species::Horse | Species::Camel)
     }
     /// wings on the front bones (flap instead of walking)
     pub fn winged(self) -> bool {
@@ -1979,11 +2008,18 @@ fn rig(sp: Species) -> Rig {
         Species::Bat => Rig { back: [0.4, 0.4, 0.4], front: [0.8, 1.2, 0.0], head: [0.0, 1.6, -0.5], tail: [0.0, 0.4, 0.8], leg: 0.4 },
         Species::Fish => Rig { back: [0.0, 0.8, 0.0], front: [0.6, 0.8, -0.6], head: [0.0, 0.8, -2.0], tail: [0.0, 0.8, 2.0], leg: 0.0 },
         Species::Salamander => Rig { back: [1.3, 0.8, 1.6], front: [1.3, 0.8, -1.6], head: [0.0, 1.3, -2.5], tail: [0.0, 1.2, 2.5], leg: 0.8 },
+        Species::Deadwood => Rig { back: [1.5, 13.0, 0.0], front: [3.4, 24.0, 0.0], head: [0.0, 25.0, 0.0], tail: [0.0, 20.0, 1.6], leg: 13.0 },
+        Species::Crawler => Rig { back: [2.6, 4.0, 2.4], front: [2.6, 4.0, -2.2], head: [0.0, 4.4, -4.6], tail: [0.0, 5.0, 3.0], leg: 4.0 },
+        Species::Cinderling => Rig { back: [1.2, 6.0, 0.0], front: [2.6, 12.0, 0.0], head: [0.0, 12.5, 0.0], tail: [0.0, 8.0, 1.4], leg: 6.0 },
     }
 }
 
 /// textured model of an animal (variant picks colours / antlers)
 pub fn make_animal(sp: Species, variant: u8) -> Skin {
+    // bit 6: wears a saddle, bit 5: sheared (sheep)
+    let saddled = variant & 64 != 0;
+    let sheared = variant & 32 != 0;
+    let variant = variant & 31;
     let dl = Look::default_look();
     let mut b = Builder { look: &dl, img: vec![[0.0, 0.0, 0.0]; TW * TH], x: 0, y: 0, row: 0, parts: Vec::new(), seed: 11 + variant as u32 * 31, expr: 0 };
     use Bone::*;
@@ -2082,8 +2118,12 @@ pub fn make_animal(sp: Species, variant: u8) -> Skin {
         Species::Sheep => {
             let wool = rgb([0xf0ece2, 0xd8d4cc, 0x5a5048, 0xe8dcc0][variant as usize % 4]);
             let face = if variant == 2 { rgb(0x2a2420) } else { rgb([0x3a302a, 0xe8d8c4][variant as usize % 2]) };
-            b.bx(Body, [-3.6, 7.0, -5.6], [3.6, 14.2, 6.0], Fur, wool, Dc::None);
-            b.bx(Body, [-3.2, 13.6, -4.6], [3.2, 14.8, 5.0], Fur, shade(wool, 1.06), Dc::None);
+            if sheared {
+                b.bx(Body, [-2.6, 7.8, -4.8], [2.6, 12.6, 5.2], Fur, rgb(0xe8d8c8), Dc::None);
+            } else {
+                b.bx(Body, [-3.6, 7.0, -5.6], [3.6, 14.2, 6.0], Fur, wool, Dc::None);
+                b.bx(Body, [-3.2, 13.6, -4.6], [3.2, 14.8, 5.0], Fur, shade(wool, 1.06), Dc::None);
+            }
             for bone in [LegL, LegR, ArmL, ArmR] {
                 b.bx(bone, [-0.9, -6.6, -0.9], [0.9, 0.6, 0.9], Fur, face, Dc::None);
                 b.bx(bone, [-1.4, -2.2, -1.4], [1.4, 0.8, 1.4], Fur, wool, Dc::None);
@@ -2194,6 +2234,19 @@ pub fn make_animal(sp: Species, variant: u8) -> Skin {
             b.part(Tail, dock, [-0.75, -2.6, -0.4], [0.75, 0.5, 1.1], Hair, mane, Dc::None);
             let hair = dock * Mat4::from_translation(Vec3::new(0.0, -2.2, 0.4)) * Mat4::from_rotation_x(0.45);
             b.part(Tail, hair, [-1.05, -9.0, -0.7], [1.05, 0.3, 0.9], Hair, mane, Dc::Bangs);
+            if saddled {
+                let leather = rgb(0x6a3a1a);
+                b.bx(Body, [-3.4, 18.2, -4.0], [3.4, 18.9, 1.6], Leather, leather, Dc::None);
+                b.bx(Body, [-2.2, 18.8, 0.6], [2.2, 19.8, 1.8], Leather, shade(leather, 0.9), Dc::None); // cantle
+                b.bx(Body, [-1.6, 18.8, -4.2], [1.6, 19.6, -3.2], Leather, shade(leather, 0.9), Dc::None); // pommel
+                for sd in [-1.0f32, 1.0] {
+                    let x0 = if sd < 0.0 { -3.55 } else { 3.35 };
+                    b.bx(Body, [x0, 12.0, -2.2], [x0 + 0.2, 18.4, -1.6], Leather, shade(leather, 0.8), Dc::None); // girth strap
+                    b.bx(Body, [x0 - sd * 0.1, 11.0, -2.6], [x0 + 0.3, 12.0, -1.2], Metal, rgb(0xb8b8c0), Dc::None); // stirrup
+                }
+                // bridle
+                b.part(Head, hm, [-1.8, -1.2, -5.2], [1.8, -0.7, -4.8], Leather, leather, Dc::None);
+            }
         }
         Species::Goat => {
             let coat = rgb([0xeeeae2, 0x8a7a68, 0x4a3a30][variant as usize % 3]);
@@ -2335,18 +2388,103 @@ pub fn make_animal(sp: Species, variant: u8) -> Skin {
         }
         Species::Camel => {
             let coat = rgb([0xc8a068, 0xa8804a][variant as usize % 2]);
-            b.bx(Body, [-3.0, 13.0, -7.0], [3.0, 19.0, 7.0], Fur, coat, Dc::None);
-            b.bx(Body, [-2.4, 18.5, -2.6], [2.4, 22.5, 3.0], Fur, shade(coat, 1.05), Dc::None); // hump
+            b.bx(Body, [-3.1, 12.6, -7.2], [3.1, 19.4, 7.2], Fur, coat, Dc::None);
+            b.bx(Body, [-2.5, 18.8, -3.0], [2.5, 23.2, 3.4], Fur, shade(coat, 1.05), Dc::None); // hump
+            b.bx(Body, [-1.8, 22.8, -1.8], [1.8, 24.0, 2.2], Fur, shade(coat, 1.08), Dc::None);
             for bone in [LegL, LegR, ArmL, ArmR] {
-                b.bx(bone, [-0.9, -12.4, -0.9], [0.9, 0.6, 0.9], Fur, coat, Dc::None);
-                b.bx(bone, [-1.2, -13.0, -1.4], [1.2, -12.2, 1.2], Plain, rgb(0x6a5a4a), Dc::None);
+                b.bx(bone, [-1.25, -5.0, -1.25], [1.25, 0.6, 1.25], Fur, coat, Dc::None);
+                b.bx(bone, [-1.05, -6.2, -1.05], [1.05, -4.8, 1.05], Fur, shade(coat, 0.92), Dc::None); // knee
+                b.bx(bone, [-0.85, -12.4, -0.85], [0.85, -6.0, 0.85], Fur, coat, Dc::None);
+                b.bx(bone, [-1.4, -13.0, -1.6], [1.4, -12.2, 1.3], Plain, rgb(0x6a5a4a), Dc::None);
             }
             let neck = Mat4::from_rotation_x(-0.9);
-            b.part(Head, neck, [-1.1, -1.0, -1.2], [1.1, 7.0, 1.2], Fur, coat, Dc::None);
+            b.part(Head, neck, [-1.4, -1.5, -1.6], [1.4, 7.4, 1.6], Fur, coat, Dc::None);
             let hm = Mat4::from_translation(Vec3::new(0.0, 5.6, -4.6)) * Mat4::from_rotation_x(0.2);
             b.part(Head, hm, [-1.4, -1.0, -4.8], [1.4, 1.8, 0.6], Fur, coat, eye(0.25, 0.25, 2));
             b.part(Head, hm, [-1.0, -1.1, -5.6], [1.0, 0.6, -4.6], Fur, shade(coat, 0.85), Dc::Nose(0x3a2a20));
             b.bx(Tail, [-0.4, -5.0, -0.2], [0.4, 0.3, 0.6], Fur, coat, Dc::None);
+            if saddled {
+                // a blanket and a seat behind the hump
+                let cloth = rgb(0xa83a2a);
+                b.bx(Body, [-3.3, 15.0, 2.8], [3.3, 19.8, 6.4], Cloth, cloth, Dc::Hem);
+                b.bx(Body, [-2.4, 19.6, 3.2], [2.4, 20.6, 6.0], Leather, rgb(0x6a3a1a), Dc::None);
+            }
+        }
+        Species::Deadwood => {
+            // a walking husk of dead wood with a cold light in its eyes
+            let bark = rgb([0x6a6258, 0x4a4038][variant as usize % 2]);
+            let dark = shade(bark, 0.7);
+            let glow = rgb(0xd8ff6a);
+            b.bx(Body, [-2.4, 12.0, -1.3], [2.4, 18.0, 1.3], Leather, bark, Dc::None); // hips & belly
+            b.bx(Body, [-3.0, 17.5, -1.6], [3.0, 24.2, 1.6], Leather, bark, Dc::None); // chest
+            for k in 0..3 {
+                let y = 18.4 + k as f32 * 1.7;
+                b.bx(Body, [-3.15, y, -1.75], [3.15, y + 0.5, 1.75], Leather, dark, Dc::None); // rib-like rings
+            }
+            b.bx(Body, [-0.5, 21.0, 1.5], [0.5, 27.0, 2.3], Leather, dark, Dc::None); // a branch from the back
+            for bone in [LegL, LegR] {
+                b.bx(bone, [-1.0, -13.0, -1.0], [1.0, 0.5, 1.0], Leather, bark, Dc::None);
+                b.bx(bone, [-1.3, -13.0, -1.8], [1.3, -12.0, 1.0], Leather, dark, Dc::None); // root feet
+            }
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.8, -12.5, -0.8], [0.8, 0.8, 0.8], Leather, bark, Dc::None);
+                b.bx(bone, [-1.1, -14.0, -1.1], [1.1, -12.0, 1.1], Leather, dark, Dc::None); // twig claws
+            }
+            b.bx(Head, [-2.0, 0.0, -2.0], [2.0, 4.8, 2.0], Leather, bark, Dc::None);
+            for sd in [-1.0f32, 1.0] {
+                b.bx(Head, [sd * 0.9 - 0.45, 2.3, -2.15], [sd * 0.9 + 0.45, 3.0, -1.95], Plain, glow, Dc::None);
+                let cm = Mat4::from_translation(Vec3::new(sd * 1.2, 4.6, 0.0)) * Mat4::from_rotation_z(-sd * 0.5);
+                b.part(Head, cm, [-0.3, 0.0, -0.3], [0.3, 3.2, 0.3], Leather, dark, Dc::None); // twig crown
+            }
+            b.bx(Head, [-0.8, 0.8, -2.1], [0.8, 1.3, -1.95], Plain, rgb(0x1a1612), Dc::None); // mouth crack
+        }
+        Species::Crawler => {
+            // a big cave spider-beetle: shiny black shell, many red eyes, legs spread wide
+            let shell = rgb([0x2a2430, 0x3a2a22][variant as usize % 2]);
+            let eye_c = rgb(0xe8302a);
+            b.bx(Body, [-2.2, 2.6, -3.2], [2.2, 5.6, 0.6], Leather, shell, Dc::None); // front body
+            b.bx(Body, [-3.0, 2.8, 0.2], [3.0, 7.2, 6.4], Leather, shade(shell, 1.15), Dc::None); // abdomen
+            b.bx(Body, [-1.0, 6.9, 1.6], [1.0, 7.4, 5.2], Leather, rgb(0x6a2a3a), Dc::None); // stripe
+            for (bone, sd) in [(LegL, -1.0f32), (LegR, 1.0), (ArmL, -1.0), (ArmR, 1.0)] {
+                let (x0, x1) = if sd < 0.0 { (-3.6, 0.0) } else { (0.0, 3.6) };
+                b.bx(bone, [x0, -0.3, -0.4], [x1, 0.5, 0.4], Leather, shell, Dc::None); // thigh out to the side
+                let kx = sd * 3.3;
+                b.bx(bone, [kx - 0.4, -4.0, -0.4], [kx + 0.4, 0.3, 0.4], Leather, shade(shell, 0.8), Dc::None);
+                // a second pair close by
+                b.bx(bone, [x0 * 0.9, -0.2, -1.6], [x1 * 0.9, 0.5, -1.0], Leather, shell, Dc::None);
+                let kx2 = sd * 3.0;
+                b.bx(bone, [kx2 - 0.35, -4.0, -1.6], [kx2 + 0.35, 0.3, -1.0], Leather, shade(shell, 0.8), Dc::None);
+            }
+            b.bx(Head, [-1.6, -1.4, -2.4], [1.6, 1.2, 0.4], Leather, shell, Dc::None);
+            for (x, y) in [(-0.9f32, 0.4f32), (0.9, 0.4), (-0.4, 0.8), (0.4, 0.8), (-1.2, -0.2), (1.2, -0.2)] {
+                b.bx(Head, [x - 0.22, y - 0.22, -2.55], [x + 0.22, y + 0.22, -2.35], Plain, eye_c, Dc::None);
+            }
+            for sd in [-1.0f32, 1.0] {
+                b.bx(Head, [sd * 0.6 - 0.25, -2.4, -2.6], [sd * 0.6 + 0.25, -1.2, -2.0], Plain, rgb(0xd8d0c0), Dc::None); // fangs
+            }
+        }
+        Species::Cinderling => {
+            // a little fire imp of basalt with glowing cracks and ember horns
+            let rock = rgb(0x2e2826);
+            let fire = rgb(0xff7a1a);
+            b.bx(Body, [-2.0, 5.8, -1.4], [2.0, 12.4, 1.4], Leather, rock, Dc::None);
+            b.bx(Body, [-0.4, 6.4, -1.55], [0.4, 11.6, -1.4], Plain, fire, Dc::None); // glowing seam
+            b.bx(Body, [-1.6, 9.0, -1.55], [1.6, 9.5, -1.4], Plain, fire, Dc::None);
+            for bone in [LegL, LegR] {
+                b.bx(bone, [-0.8, -6.0, -0.8], [0.8, 0.4, 0.8], Leather, rock, Dc::None);
+            }
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.6, -6.0, -0.6], [0.6, 0.6, 0.6], Leather, rock, Dc::None);
+                b.bx(bone, [-0.75, -6.8, -0.75], [0.75, -5.6, 0.75], Plain, fire, Dc::None); // burning hands
+            }
+            b.bx(Head, [-1.9, 0.0, -1.8], [1.9, 3.6, 1.8], Leather, rock, Dc::None);
+            for sd in [-1.0f32, 1.0] {
+                b.bx(Head, [sd * 0.85 - 0.4, 1.6, -1.95], [sd * 0.85 + 0.4, 2.3, -1.8], Plain, rgb(0xffe060), Dc::None);
+                let hm = Mat4::from_translation(Vec3::new(sd * 1.3, 3.4, 0.0)) * Mat4::from_rotation_z(-sd * 0.4);
+                b.part(Head, hm, [-0.35, 0.0, -0.35], [0.35, 2.0, 0.35], Plain, fire, Dc::None);
+            }
+            b.bx(Tail, [-0.3, -0.3, 0.0], [0.3, 0.3, 3.0], Leather, rock, Dc::None);
+            b.bx(Tail, [-0.5, -0.5, 2.8], [0.5, 0.5, 3.8], Plain, fire, Dc::None);
         }
         Species::Scorpion => {
             let c = rgb([0x2a2420, 0xc8a050][variant as usize % 2]);
@@ -2477,6 +2615,8 @@ pub fn animal_idles(sp: Species) -> &'static [u8] {
         Species::Frog | Species::Lizard | Species::Salamander | Species::Turtle => &[LOOK, SNIFF],
         Species::Crab | Species::Scorpion => &[LOOK, SWISH],
         Species::Butterfly | Species::Bat | Species::Fish => &[],
+        Species::Deadwood | Species::Cinderling => &[LOOK, SHAKE],
+        Species::Crawler => &[LOOK, SNIFF],
     }
 }
 
@@ -2549,8 +2689,14 @@ fn animal_mats(sp: Species, pose: &Pose, root: Mat4) -> [Mat4; 9] {
         };
         walkp + (gallp - walkp) * run
     };
+    let biped = sp.biped();
     let leg = |p: [f32; 3], side: f32, front: bool| {
-        let mut swing = if sp.hops() { -w.cos() * amt * 0.9 } else { (w + phase(side, front)).sin() * amt * (0.6 + 0.35 * run) };
+        let ph = if biped { (if side < 0.0 { 0.0 } else { 3.1416 }) + (if front { 3.1416 } else { 0.0 }) } else { phase(side, front) };
+        let mut swing = if sp.hops() { -w.cos() * amt * 0.9 } else { (w + ph).sin() * amt * (0.6 + 0.35 * run) };
+        if biped && front {
+            // arms reach out for you when hunting, sway a little when idle
+            swing = swing * 0.6 - pose.alert * (1.25 + (t * 5.0 + side).sin() * 0.12) + (t * 1.3 + side).sin() * 0.05;
+        }
         let f = if front { -fold } else { fold };
         // sitting: hind legs fold forward under the body, front legs stay upright
         if front {

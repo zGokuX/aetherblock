@@ -509,6 +509,9 @@ pub fn items(st: &Stage) -> Vec<Item> {
                         ("T (hold)", "Fast time"),
                         ("F3 / F6 / F11", "Debug / Save / Fullscreen"),
                         ("F5", "Camera: first / third person"),
+                        ("M", "Map"),
+                        ("Shift", "Get off a horse"),
+                        ("Right Click", "Trade / feed / ride / sleep"),
                         ("Esc", "Pause menu"),
                     ];
                     for (k, d) in lines {
@@ -709,7 +712,7 @@ fn do_act(st: &mut Stage, a: Act) {
 }
 
 // ------------------------------------------------------------------ drawing
-fn panel(b: &mut Batch, x: f32, y: f32, w: f32, h: f32, u: f32, alpha: f32) {
+pub fn panel(b: &mut Batch, x: f32, y: f32, w: f32, h: f32, u: f32, alpha: f32) {
     b.rect(x, y, w, h, [0.04, 0.035, 0.09, 0.82 * alpha]);
     let t = u.max(1.0);
     let c = [0.35, 0.8, 0.95, 0.55 * alpha];
@@ -719,7 +722,7 @@ fn panel(b: &mut Batch, x: f32, y: f32, w: f32, h: f32, u: f32, alpha: f32) {
     b.rect(x + w - t, y, t, h, c);
 }
 
-fn centered(b: &mut Batch, s: &str, cx: f32, y: f32, scale: f32, c: [f32; 4]) {
+pub fn centered(b: &mut Batch, s: &str, cx: f32, y: f32, scale: f32, c: [f32; 4]) {
     b.text_s(s, cx - Batch::text_width(s, scale) * 0.5, y, scale, c);
 }
 
@@ -814,6 +817,7 @@ fn draw_items(st: &Stage, b: &mut Batch) {
 }
 
 pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
+    st.draw_compass(ui);
     let (w, h) = st.screen_size;
     let sc = ui_scale(st);
 
@@ -950,6 +954,13 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.5]);
             draw_chest(st, ui, icons);
         }
+        Screen::Trade => {
+            ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.5]);
+            st.draw_trade(ui, icons, &mut Batch::default());
+        }
+        Screen::Map => {
+            ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.6]);
+        }
         Screen::Paused | Screen::Settings(_) | Screen::Invite => {
             ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.55]);
             let its = items(st);
@@ -1007,6 +1018,10 @@ pub fn draw_overlay(st: &Stage, b: &mut Batch) {
         chest_overlay(st, b);
         return;
     }
+    if st.screen == Screen::Trade {
+        st.draw_trade(&mut Batch::default(), &mut Batch::default(), b);
+        return;
+    }
     if st.screen != Screen::Inventory {
         return;
     }
@@ -1059,7 +1074,7 @@ fn draw_chat(st: &Stage, ui: &mut Batch, bottom: f32) {
 // ------------------------------------------------------------------ survival UI
 
 /// item count and durability bar drawn over an item icon
-fn stack_badge(b: &mut Batch, s: Option<crate::survival::Stack>, x: f32, y: f32, cell: f32, sc: f32) {
+pub fn stack_badge(b: &mut Batch, s: Option<crate::survival::Stack>, x: f32, y: f32, cell: f32, sc: f32) {
     let Some(s) = s else { return };
     if s.count > 1 {
         let t = format!("{}", s.count);
@@ -1364,6 +1379,8 @@ pub struct ChestLayout {
     pub py: f32,
     pub pw: f32,
     pub ph: f32,
+    /// the open container is a furnace (3 slots: input, fuel, result)
+    pub furnace: bool,
 }
 
 pub fn chest_layout(st: &Stage) -> ChestLayout {
@@ -1379,11 +1396,27 @@ pub fn chest_layout(st: &Stage) -> ChestLayout {
     let chest_y = py + 26.0 * sc;
     let inv_y = chest_y + cell * 3.0 + 22.0 * sc;
     let hot_y = if st.survival { inv_y + cell * 3.0 + 4.0 * sc } else { inv_y };
-    ChestLayout { cell, x, chest_y, inv_y, hot_y, px, py, pw, ph }
+    let furnace = st.chests.open.map(|p| crate::blocks::is_furnace(st.world.block(p[0], p[1], p[2]))).unwrap_or(false);
+    ChestLayout { cell, x, chest_y, inv_y, hot_y, px, py, pw, ph, furnace }
 }
 
 fn chest_slot_pos(l: &ChestLayout, i: usize) -> (f32, f32) {
+    if l.furnace {
+        return match i {
+            0 => (l.x + l.cell * 2.0, l.chest_y),
+            1 => (l.x + l.cell * 2.0, l.chest_y + l.cell * 2.0),
+            _ => (l.x + l.cell * 6.0, l.chest_y + l.cell),
+        };
+    }
     (l.x + (i % 9) as f32 * l.cell, l.chest_y + (i / 9) as f32 * l.cell)
+}
+
+fn chest_slot_count(l: &ChestLayout) -> usize {
+    if l.furnace {
+        3
+    } else {
+        crate::chests::SLOTS
+    }
 }
 
 fn inv_slot_pos(l: &ChestLayout, i: usize) -> (f32, f32) {
@@ -1399,7 +1432,7 @@ fn inv_slot_pos(l: &ChestLayout, i: usize) -> (f32, f32) {
 fn chest_hit(st: &Stage, x: f32, y: f32) -> (Option<usize>, Option<usize>) {
     let l = chest_layout(st);
     let inside = |(sx, sy): (f32, f32)| x >= sx && x < sx + l.cell && y >= sy && y < sy + l.cell;
-    for i in 0..crate::chests::SLOTS {
+    for i in 0..chest_slot_count(&l) {
         if inside(chest_slot_pos(&l, i)) {
             return (Some(i), None);
         }
@@ -1435,7 +1468,7 @@ fn draw_chest(st: &Stage, ui: &mut Batch, icons: &mut Batch) {
     let sc = ui_scale(st);
     let l = chest_layout(st);
     panel(ui, l.px, l.py, l.pw, l.ph, sc, 1.0);
-    let title = st.chests.open.map(|p| if st.world.block(p[0], p[1], p[2]) == crate::blocks::ANCIENT_CHEST { "ANCIENT CHEST" } else { "CHEST" }).unwrap_or("CHEST");
+    let title = st.chests.open.map(|p| if st.world.block(p[0], p[1], p[2]) == crate::blocks::ANCIENT_CHEST { "ANCIENT CHEST" } else if l.furnace { "FURNACE" } else { "CHEST" }).unwrap_or("CHEST");
     ui.text_s(title, l.x, l.py + 10.0 * sc, sc, [1.0, 0.85, 0.5, 1.0]);
     ui.text_s(if st.survival { "INVENTORY" } else { "HOTBAR" }, l.x, l.inv_y - 12.0 * sc, sc, [0.6, 0.95, 1.0, 1.0]);
     let (hc, hi) = chest_hit(st, st.mouse.0, st.mouse.1);
@@ -1444,7 +1477,28 @@ fn draw_chest(st: &Stage, ui: &mut Batch, icons: &mut Batch) {
     let slot_bg = |ui: &mut Batch, x: f32, y: f32, hl: bool| {
         ui.rect(x + 1.0, y + 1.0, l.cell - 2.0, l.cell - 2.0, if hl { [0.35, 0.3, 0.55, 0.95] } else { [0.12, 0.11, 0.2, 0.9] });
     };
-    for i in 0..crate::chests::SLOTS {
+    if l.furnace {
+        // fire between the ingredient and the fuel, arrow towards the result
+        let (burn, burn_max, cook) = st.chests.open.and_then(|p| st.chests.heat.get(&p).copied()).unwrap_or((0.0, 0.0, 0.0));
+        let lit = burn > 0.0 || st.chests.open.map(|p| st.world.block(p[0], p[1], p[2]) == crate::blocks::FURNACE_LIT).unwrap_or(false);
+        let fx = l.x + l.cell * 2.0 + l.cell * 0.25;
+        let fy = l.chest_y + l.cell * 1.15;
+        let fw = l.cell * 0.5;
+        let fh = l.cell * 0.7;
+        ui.rect(fx, fy, fw, fh, [0.15, 0.12, 0.12, 0.9]);
+        if lit {
+            let k = if burn_max > 0.0 { (burn / burn_max).clamp(0.0, 1.0) } else { 0.6 };
+            ui.rect(fx, fy + fh * (1.0 - k), fw, fh * k, [1.0, 0.55, 0.15, 1.0]);
+            ui.rect(fx + fw * 0.25, fy + fh * (1.0 - k * 0.7), fw * 0.5, fh * k * 0.7, [1.0, 0.85, 0.3, 1.0]);
+        }
+        let ax = l.x + l.cell * 3.4;
+        let ay = l.chest_y + l.cell * 1.35;
+        let aw = l.cell * 2.3;
+        ui.rect(ax, ay, aw, l.cell * 0.3, [0.2, 0.18, 0.26, 0.95]);
+        ui.rect(ax, ay, aw * (cook / crate::survival::SMELT_TIME).clamp(0.0, 1.0), l.cell * 0.3, [0.95, 0.95, 1.0, 1.0]);
+        ui.rect(ax + aw, ay - l.cell * 0.15, l.cell * 0.3, l.cell * 0.6, [0.2, 0.18, 0.26, 0.95]);
+    }
+    for i in 0..chest_slot_count(&l) {
         let (x, y) = chest_slot_pos(&l, i);
         slot_bg(ui, x, y, hc == Some(i));
         if let Some(Some(s)) = c.get(i) {
@@ -1466,7 +1520,7 @@ fn draw_chest(st: &Stage, ui: &mut Batch, icons: &mut Batch) {
             st.iso_icon(icons, st.hotbar[i], x + l.cell * 0.5, y + l.cell * 0.5, l.cell * 0.34, 1.0);
         }
     }
-    let hint = if st.survival { "Click: pick/place  Right: half  Shift: move stack  E: close" } else { "Click a block to take it into your hotbar  E: close" };
+    let hint = if l.furnace { "Top: what to smelt  Bottom: fuel (coal, wood, embers)  Shift: move stack  E: close" } else if st.survival { "Click: pick/place  Right: half  Shift: move stack  E: close" } else { "Click a block to take it into your hotbar  E: close" };
     centered(ui, hint, st.screen_size.0 * 0.5, l.py + l.ph + 8.0 * sc, (sc * 0.75).max(1.0), [0.9, 0.9, 1.0, 0.75]);
     if let Some(cur) = st.inv.cursor {
         st.item_icon(icons, cur.item, st.mouse.0, st.mouse.1, l.cell * 0.34, 1.0);
@@ -1478,7 +1532,7 @@ fn chest_overlay(st: &Stage, b: &mut Batch) {
     let l = chest_layout(st);
     let empty = Vec::new();
     let c = chest_contents_ref(st).unwrap_or(&empty);
-    for i in 0..crate::chests::SLOTS {
+    for i in 0..chest_slot_count(&l) {
         let (x, y) = chest_slot_pos(&l, i);
         stack_badge(b, c.get(i).copied().flatten(), x, y, l.cell, sc);
     }

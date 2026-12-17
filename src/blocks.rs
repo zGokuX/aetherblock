@@ -142,11 +142,45 @@ pub const CRACKED_BRICKS: BlockId = 127;
 /// a wooden chest that can hold items
 pub const CHEST: BlockId = 128;
 pub const SULFUR: BlockId = 129;
-pub const NUM_BLOCKS: usize = 130;
+// farming
+pub const FARMLAND_WET: BlockId = 130;
+/// young wheat: WHEAT_0..WHEAT_2, then the ripe WHEAT block
+pub const WHEAT_0: BlockId = 131;
+pub const WHEAT_2: BlockId = 133;
+/// carrots: CARROT_0..CARROT_2 growing, CARROTS ripe
+pub const CARROT_0: BlockId = 134;
+pub const CARROT_2: BlockId = 136;
+pub const CARROTS: BlockId = 137;
+/// a stone kiln to smelt ores and cook food (lit while burning)
+pub const FURNACE: BlockId = 138;
+pub const FURNACE_LIT: BlockId = 139;
+pub const WOOL_BLOCK: BlockId = 140;
+pub const NUM_BLOCKS: usize = 141;
+
+/// planted crops (growing or ripe)
+pub fn is_crop(b: BlockId) -> bool {
+    (WHEAT_0..=CARROTS).contains(&b) || b == WHEAT
+}
+/// growth stage 0..3 (3 = ripe) and the ripe block of a crop
+pub fn crop_stage(b: BlockId) -> Option<(u8, BlockId)> {
+    match b {
+        WHEAT_0..=WHEAT_2 => Some((b - WHEAT_0, WHEAT)),
+        WHEAT => Some((3, WHEAT)),
+        CARROT_0..=CARROT_2 => Some((b - CARROT_0, CARROTS)),
+        CARROTS => Some((3, CARROTS)),
+        _ => None,
+    }
+}
+pub fn is_farmland(b: BlockId) -> bool {
+    b == FARMLAND || b == FARMLAND_WET
+}
+pub fn is_furnace(b: BlockId) -> bool {
+    b == FURNACE || b == FURNACE_LIT
+}
 
 /// blocks you can open to store or take items
 pub fn is_container(b: BlockId) -> bool {
-    b == CHEST || b == ANCIENT_CHEST
+    b == CHEST || b == ANCIENT_CHEST || b == FURNACE || b == FURNACE_LIT
 }
 
 pub fn is_roof(b: BlockId) -> bool {
@@ -304,7 +338,21 @@ pub mod t {
     pub const WCHEST_SIDE: u8 = 129;
     pub const WCHEST_TOP: u8 = 130;
     pub const SULFUR: u8 = 131;
-    pub const NUM_TILES: usize = 132;
+    pub const FARMLAND_WET: u8 = 132;
+    pub const WHEAT_S0: u8 = 133;
+    pub const WHEAT_S1: u8 = 134;
+    pub const WHEAT_S2: u8 = 135;
+    pub const CARROT_S0: u8 = 136;
+    pub const CARROT_S1: u8 = 137;
+    pub const CARROT_S2: u8 = 138;
+    pub const CARROT_S3: u8 = 139;
+    pub const FURNACE_SIDE: u8 = 140;
+    pub const FURNACE_LIT: u8 = 141;
+    pub const FURNACE_TOP: u8 = 142;
+    pub const WHITE_WOOL: u8 = 143;
+    /// 144..: more item sprites
+    pub const ITEM1: u8 = 144;
+    pub const NUM_TILES: usize = 190;
 }
 
 use Shape::*;
@@ -433,6 +481,17 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Cracked Bricks", Cube, [t::CRACKED_BRICKS; 3], true, true, 0, 0, false),
     d("Chest", Model, [t::WCHEST_TOP, t::WCHEST_SIDE, t::WCHEST_TOP], true, false, 0, 0, false),
     d("Sulfur", Cube, [t::SULFUR; 3], true, true, 0, 0, false),
+    d("Wet Farmland", Cube, [t::FARMLAND_WET, t::DIRT, t::DIRT], true, true, 0, 0, false),
+    BlockDef { name: "Wheat Sprouts", shape: Cross, tex: [t::WHEAT_S0; 3], solid: false, opaque: false, light: 0, filter: 0, wave: true, placeable: false },
+    BlockDef { name: "Young Wheat", shape: Cross, tex: [t::WHEAT_S1; 3], solid: false, opaque: false, light: 0, filter: 0, wave: true, placeable: false },
+    BlockDef { name: "Green Wheat", shape: Cross, tex: [t::WHEAT_S2; 3], solid: false, opaque: false, light: 0, filter: 0, wave: true, placeable: false },
+    BlockDef { name: "Carrot Sprouts", shape: Cross, tex: [t::CARROT_S0; 3], solid: false, opaque: false, light: 0, filter: 0, wave: true, placeable: false },
+    BlockDef { name: "Young Carrots", shape: Cross, tex: [t::CARROT_S1; 3], solid: false, opaque: false, light: 0, filter: 0, wave: true, placeable: false },
+    BlockDef { name: "Growing Carrots", shape: Cross, tex: [t::CARROT_S2; 3], solid: false, opaque: false, light: 0, filter: 0, wave: true, placeable: false },
+    BlockDef { name: "Carrots", shape: Cross, tex: [t::CARROT_S3; 3], solid: false, opaque: false, light: 0, filter: 0, wave: true, placeable: false },
+    d("Furnace", Cube, [t::FURNACE_TOP, t::FURNACE_SIDE, t::FURNACE_TOP], true, true, 0, 0, false),
+    BlockDef { name: "Furnace", shape: Cube, tex: [t::FURNACE_TOP, t::FURNACE_LIT, t::FURNACE_TOP], solid: true, opaque: true, light: 13, filter: 0, wave: false, placeable: false },
+    d("Wool", Cube, [t::WHITE_WOOL; 3], true, true, 0, 0, false),
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -475,6 +534,7 @@ pub fn is_decor(id: BlockId) -> bool {
 pub fn light_color(id: BlockId) -> [f32; 3] {
     match id {
         LANTERN => [1.0, 0.74, 0.42],
+        FURNACE_LIT => [1.0, 0.58, 0.25],
         TORCH => [1.0, 0.66, 0.32],
         LAVA | 54 | 55 | 56 => [1.0, 0.42, 0.12],
         CRYSTAL | CRYSTAL_SHARD => [0.62, 0.55, 1.0],
@@ -515,7 +575,8 @@ pub enum Mat {
 pub fn material(id: BlockId) -> Mat {
     match id {
         GRASS | SNOW_GRASS | CRYSTAL_GRASS | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | CAVE_MOSS | GLOW_VINES | GLOW_SHROOM => Mat::Grass,
-        DIRT | GRAVEL => Mat::Dirt,
+        DIRT | GRAVEL | FARMLAND_WET => Mat::Dirt,
+        WHEAT_0..=CARROTS | WOOL_BLOCK => Mat::Grass,
         DEAD_GRASS | WITHERED_GRASS => Mat::Grass,
         ASH => Mat::Sand,
         CHARRED_LOG | DEAD_LOG | CHEST | ANCIENT_CHEST => Mat::Wood,
@@ -540,7 +601,7 @@ pub fn def(id: BlockId) -> &'static BlockDef {
 
 /// Tiles whose pixels glow by themselves (fullbright in the shader)
 pub fn tile_emissive(tile: u8) -> bool {
-    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD)
+    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT)
 }
 
 /// Default hotbar

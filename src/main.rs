@@ -26,6 +26,10 @@ mod terrain;
 mod ui;
 mod worker;
 mod world;
+mod farming;
+mod riding;
+mod trade;
+mod map;
 
 use audio::{Amb, Audio, Sfx};
 use blocks::*;
@@ -118,6 +122,8 @@ pub enum Screen {
     Inventory,
     Dead,
     Chest,
+    Trade,
+    Map,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -240,6 +246,14 @@ struct Stage {
     pub look_spin: f32,
     skins: HashMap<SkinKey, (TextureId, Arc<character::Skin>)>,
     pub ents: entities::Ents,
+    pub farm: farming::Farm,
+    /// the animal we sit on
+    pub riding: Option<(u32, character::Species)>,
+    /// villager whose stall opens shortly after talking
+    pub trade_with: Option<u32>,
+    pub trade_open_t: f32,
+    pub monster_t: f32,
+    pub map: map::MapState,
     /// per creature: (seconds until the next call, was hurt, was scared)
     pub voices: std::collections::HashMap<u32, (f32, bool, bool)>,
     ent_clean_t: f32,
@@ -313,6 +327,7 @@ impl Stage {
         let atlas_tex = ctx.new_texture_from_rgba8(atlas::ATLAS as u16, atlas::ATLAS as u16, &atlas_px);
         ctx.texture_set_filter(atlas_tex, FilterMode::Nearest, MipmapFilterMode::None);
         let avg_tex = ctx.new_texture_from_rgba8(atlas::PER_ROW as u16, atlas::PER_ROW as u16, &avg_px);
+        let map_avg = avg_px.clone();
         ctx.texture_set_filter(avg_tex, FilterMode::Nearest, MipmapFilterMode::None);
         let font_tex = ctx.new_texture_from_rgba8(ui::FONT_W as u16, ui::FONT_H as u16, &ui::font_texture());
         ctx.texture_set_filter(font_tex, FilterMode::Nearest, MipmapFilterMode::None);
@@ -479,6 +494,12 @@ impl Stage {
             look_spin: 0.0,
             skins: HashMap::new(),
             ents: entities::Ents::new(),
+            farm: Default::default(),
+            riding: None,
+            trade_with: None,
+            trade_open_t: 0.0,
+            monster_t: 2.0,
+            map: map::MapState { avg: map_avg, zoom: 1.0, ..Default::default() },
             voices: std::collections::HashMap::new(),
             ent_clean_t: 0.0,
             vill_cache: (-100.0, Vec::new()),
@@ -700,6 +721,11 @@ impl Stage {
         self.ents.clear();
         self.doors = doors::Doors::default();
         self.chests = chests::Chests::default();
+        self.map_reset();
+        self.riding = None;
+        self.trade_with = None;
+        self.player.mount = None;
+        self.player.seat = 0.0;
         self.items.clear();
         self.particles.clear();
         self.hotbar = HOTBAR_DEFAULT;
@@ -750,6 +776,9 @@ impl Stage {
                     self.chests.map.insert([f[0], f[1], f[2]], chests::from_text(c));
                 }
             }
+        }
+        if let Ok(b) = std::fs::read(w.folder.join("map.bin")) {
+            self.map.load_bytes(&b);
         }
         w.last_played = world::now_secs();
         w.write_info();
@@ -1330,6 +1359,15 @@ impl Stage {
         if self.ent_interact(place) {
             return;
         }
+        if place {
+            if let Some(hit) = self.target {
+                let held = self.held_item();
+                if self.farm_use(hit.pos, hit.normal, held) {
+                    self.swing = 1.0;
+                    return;
+                }
+            }
+        }
         if place && self.survival {
             // eat
             let held = self.held_item();
@@ -1347,6 +1385,9 @@ impl Stage {
         if place && is_container(hit.block) && !self.keys.contains(&KeyCode::LeftShift) {
             self.open_chest(hit.pos);
             self.swing = 0.6;
+            return;
+        }
+        if place && matches!(hit.block, BED_HEAD | BED_FOOT) && !self.keys.contains(&KeyCode::LeftShift) && self.try_sleep() {
             return;
         }
         if place && is_door(hit.block) && !self.keys.contains(&KeyCode::LeftShift) {
@@ -1414,7 +1455,7 @@ impl Stage {
         }
         if self.world.set(p[0], p[1], p[2], id) {
             self.mp_local_set(p, id);
-            if id == CHEST && self.mp_role() != Some(mp::Role::Client) {
+            if (id == CHEST || id == FURNACE) && self.mp_role() != Some(mp::Role::Client) {
                 self.chests.map.insert(p, chests::empty());
             }
             if is_door(id) {
@@ -1648,6 +1689,47 @@ impl Stage {
     }
 
     /// the item in the selected hotbar slot
+    /// change a block here and tell the host about it (multiplayer client)
+    pub fn set_block_net(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
+        if self.world.set(x, y, z, id) {
+            self.mp_local_set([x, y, z], id);
+            self.fluids.notify(&self.world, [x, y, z]);
+        }
+    }
+
+    /// the held tool was used once (wears it down in survival)
+    pub fn tool_used(&mut self) {
+        if !self.survival {
+            return;
+        }
+        let held = self.held_item();
+        if survival::tool(held).0 != survival::Tool::None && self.inv.wear(self.slot) {
+            self.audio.play(Sfx::Break(Mat::Wood), 1.0);
+            self.say(&format!("Your {} broke!", survival::name(held)));
+        }
+        self.sync_hotbar();
+    }
+
+    /// sleep through the night in a bed (singleplayer / host)
+    fn try_sleep(&mut self) -> bool {
+        if !entities::is_night(self.tod) {
+            self.say("You can only sleep at night");
+            return true;
+        }
+        if self.mp_role() == Some(mp::Role::Client) {
+            self.say("Only the host can sleep the night away");
+            return true;
+        }
+        if self.ents.monsters_near(self.player.pos, 10.0) > 0 {
+            self.say("You can't sleep now, there are monsters nearby");
+            return true;
+        }
+        self.tod = 0.02;
+        self.vit.health = (self.vit.health + 6.0).min(survival::MAX_HEALTH);
+        self.say("Good morning!");
+        true
+    }
+
     /// no body to show (not spawned yet, or dead)
     fn player_hidden(&self) -> bool {
         !self.spawned || self.screen == Screen::Dead
@@ -1873,6 +1955,9 @@ impl Stage {
                 t += &format!("{},{},{}|{}\n", p[0], p[1], p[2], chests::to_text(c));
             }
             let _ = std::fs::write(info.folder.join("chests.txt"), t);
+        }
+        if !self.map.cols.is_empty() {
+            let _ = std::fs::write(info.folder.join("map.bin"), self.map.to_bytes());
         }
         if world::write_save(&info.save_file(), &s).is_ok() {
             info.last_played = world::now_secs();
@@ -2141,6 +2226,35 @@ impl EventHandler for Stage {
                             }
                         }
                     }
+                    if std::env::var("AETHER_RIDE").is_ok() {
+                        // test: a saddled horse (AETHER_RIDE=camel for a camel) to ride straight away
+                        let sp = if std::env::var("AETHER_RIDE").unwrap_or_default() == "camel" { character::Species::Camel } else { character::Species::Horse };
+                        self.ents.spawn_test(entities::Kind::Animal(sp), 0, self.player.pos, self.player.yaw);
+                        if let Some(e) = self.ents.list.last_mut() {
+                            e.tame = 1.0;
+                            e.saddled = true;
+                            e.rider = Some(0);
+                            let id = e.id;
+                            self.mount(id, sp);
+                        }
+                    }
+                    if let Ok(v) = std::env::var("AETHER_GIVE") {
+                        // test: AETHER_GIVE=item,count;item,count put things in the inventory (first one in hand)
+                        let mut first = None;
+                        for part in v.split(';') {
+                            let f: Vec<u16> = part.split(',').filter_map(|x| x.parse().ok()).collect();
+                            if f.len() == 2 {
+                                self.inv.add(f[0], f[1]);
+                                first = first.or(Some(f[0]));
+                            }
+                        }
+                        if let Some(it) = first {
+                            if let Some(k) = self.inv.slots.iter().position(|s| s.map(|s| s.item) == Some(it)) {
+                                self.inv.slots.swap(k, self.slot);
+                            }
+                        }
+                        self.sync_hotbar();
+                    }
                     if let Ok(v) = std::env::var("AETHER_ZOO") {
                         // a line-up of animals in front of the camera: AETHER_ZOO=first,count
                         let f: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
@@ -2229,6 +2343,29 @@ impl EventHandler for Stage {
                                 Screen::Dead
                             }
                             "title" => Screen::Title,
+                            "furnace" => {
+                                let p = [self.player.pos.x as i32, self.player.pos.y as i32 + 40, self.player.pos.z as i32];
+                                self.world.set(p[0], p[1], p[2], FURNACE_LIT);
+                                let mut c = chests::empty();
+                                c[0] = Some(survival::Stack::new(IRON_ORE as survival::Item, 12));
+                                c[1] = Some(survival::Stack::new(survival::COAL, 5));
+                                c[2] = Some(survival::Stack::new(survival::IRON_INGOT, 3));
+                                self.chests.map.insert(p, c);
+                                self.chests.heat.insert(p, (30.0, 64.0, 5.0));
+                                self.chests.open = Some(p);
+                                Screen::Chest
+                            }
+                            "trade" => {
+                                let me = self.player.pos;
+                                if let Some(e) = self.ents.list.iter().filter(|e| e.kind == entities::Kind::Villager).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()) {
+                                    self.trade_with = Some(e.id);
+                                    self.player.pos = e.pos + Vec3::new(1.5, 0.0, 0.0);
+                                }
+                                self.inv.add(survival::AETHER_SHARD, 5);
+                                self.inv.add(survival::WHEAT_ITEM, 30);
+                                Screen::Trade
+                            }
+                            "map" => Screen::Map,
                             _ => Screen::Playing,
                         };
                     }
@@ -2365,6 +2502,12 @@ impl EventHandler for Stage {
         // flowing liquids
         self.mp_update(dt);
         self.update_entities(dt);
+        self.monster_tick(dt);
+        self.riding_tick();
+        self.trade_tick(real_dt);
+        self.map_tick();
+        self.farm_tick();
+        self.furnace_tick(dt);
         self.entity_voices(dt);
         if self.spawned {
             self.update_doors(dt);
@@ -2710,8 +2853,14 @@ impl EventHandler for Stage {
             if third {
                 // ourselves, seen from outside
                 let (tex, sk) = self.skin_for(self.look);
-                let feet = self.player.pos + Vec3::new(0.0, self.player.step_smooth, 0.0);
+                let feet = self.player.pos + Vec3::new(0.0, self.player.step_smooth + self.player.seat, 0.0);
                 let mut pose = self.gait.pose(self.player.yaw, self.player.pitch, t, 7);
+                if self.riding.is_some() {
+                    pose.sit = 1.0;
+                    pose.amount = 0.0;
+                    pose.run = 0.0;
+                    pose.idle = 0;
+                }
                 pose.swing = self.swing;
                 pose.expr = character::eye_expr(t, 7.0, 0.0, 0);
                 let base = Mat4::from_translation(feet) * Mat4::from_rotation_y(-self.gait.body);
@@ -3033,9 +3182,22 @@ impl EventHandler for Stage {
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.icon_buf.vb], index_buffer: self.icon_buf.ib, images: vec![self.atlas_tex] });
             self.ctx.draw(0, n, 1);
         }
+        // the map (its own texture)
+        if let Some((_, _, _, zoom)) = self.map_rect() {
+            if let Some(tex) = self.map_texture(zoom) {
+                let mut mb = Batch::default();
+                self.map_quad(&mut mb);
+                let n = self.icon_buf.upload(&mut *self.ctx, &mb.v, &mb.i, 8);
+                if n > 0 {
+                    self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.icon_buf.vb], index_buffer: self.icon_buf.ib, images: vec![tex] });
+                    self.ctx.draw(0, n, 1);
+                }
+            }
+        }
         // text that must be above icons (tooltips)
         let mut top = Batch::default();
         menu::draw_overlay(self, &mut top);
+        self.map_overlay(&mut top);
         let n = self.ui_buf.upload(&mut *self.ctx, &top.v, &top.i, 8);
         if n > 0 {
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.ui_buf.vb], index_buffer: self.ui_buf.ib, images: vec![self.font_tex] });
@@ -3068,6 +3230,10 @@ impl EventHandler for Stage {
     }
 
     fn mouse_wheel_event(&mut self, _x: f32, y: f32) {
+        if self.screen == Screen::Map && y != 0.0 {
+            self.map_scroll(y);
+            return;
+        }
         if self.screen == Screen::Singleplayer && y != 0.0 {
             if y < 0.0 {
                 self.world_scroll = (self.world_scroll + 1).min(self.worlds.len().saturating_sub(1));
@@ -3148,6 +3314,12 @@ impl EventHandler for Stage {
                     menu::chest_click(self, x, y, b == MouseButton::Right, shift);
                 }
             }
+            Screen::Trade => {
+                if b == MouseButton::Left {
+                    self.trade_click(x, y);
+                }
+            }
+            Screen::Map => {}
             Screen::Inventory if self.survival => {
                 let shift = self.keys.contains(&KeyCode::LeftShift) || self.keys.contains(&KeyCode::RightShift);
                 if matches!(b, MouseButton::Left | MouseButton::Right) {
@@ -3296,6 +3468,8 @@ impl EventHandler for Stage {
                 }
                 Screen::Inventory => self.close_inventory(),
                 Screen::Chest => self.close_chest(),
+                Screen::Trade => self.close_trade(),
+                Screen::Map => self.close_inventory(),
                 Screen::Paused => {
                     self.start_playing();
                 }
@@ -3319,6 +3493,7 @@ impl EventHandler for Stage {
                 }
                 Screen::Inventory => self.close_inventory(),
                 Screen::Chest => self.close_chest(),
+                Screen::Trade => self.close_trade(),
                 _ => {}
             },
             KeyCode::F3 => self.show_debug = !self.show_debug,
@@ -3328,6 +3503,9 @@ impl EventHandler for Stage {
                 }
             }
             KeyCode::F6 => self.save_now(),
+            KeyCode::LeftShift if self.riding.is_some() && self.screen == Screen::Playing => self.dismount(),
+            KeyCode::M if self.screen == Screen::Playing && !self.chat_open => self.open_map(),
+            KeyCode::M if self.screen == Screen::Map => self.close_inventory(),
             KeyCode::F11 => {
                 self.cfg.fullscreen = !self.cfg.fullscreen;
                 self.apply_settings();
@@ -3472,12 +3650,12 @@ pub fn item_geom_any(item: survival::Item, light: (f32, f32), v: &mut Vec<f32>, 
         return;
     }
     let Some(tile) = survival::sprite_tile(item) else { return };
-    if tile < t::ITEM0 {
+    let Some(si) = atlas::sprite_index(tile) else {
         // a plant-like tile (wheat): crossed quads
         item_geom(WHEAT, light, v, ix);
         return;
-    }
-    let mask = &atlas::item_masks()[(tile - t::ITEM0) as usize];
+    };
+    let mask = &atlas::item_masks()[si];
     let (tu, tv) = atlas::tile_uv(tile);
     let ts = 1.0 / atlas::PER_ROW as f32;
     let px = 1.0 / 16.0;

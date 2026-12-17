@@ -51,7 +51,8 @@ impl Stage {
         // players holding wheat (or hay) lure farm animals
         let mut lure: Vec<Vec3> = Vec::new();
         let held = self.held_item();
-        if held == crate::survival::WHEAT_ITEM || held == crate::blocks::WHEAT as u16 || held == crate::blocks::HAY as u16 {
+        let tasty = |h: u16| matches!(h, crate::survival::WHEAT_ITEM | crate::survival::CARROT | crate::survival::SEEDS | crate::survival::APPLE) || h == crate::blocks::WHEAT as u16 || h == crate::blocks::HAY as u16;
+        if tasty(held) && self.riding.is_none() {
             lure.push(self.player.pos);
         }
         if let Some(m) = &self.mp {
@@ -61,7 +62,7 @@ impl Stage {
                 }
             }
         }
-        let ctx = Ctx { lure: &lure, w: &self.world, players: &players, tod: self.tod, rain: self.rain, time: self.time };
+        let ctx = Ctx { lure: &lure, w: &self.world, players: &players, tod: self.tod, rain: self.rain, time: self.time, hostile: self.survival };
         self.ents.update(dt.min(0.05), &ctx);
         self.ent_clean_t -= dt;
         if self.ent_clean_t <= 0.0 {
@@ -118,6 +119,7 @@ impl Stage {
         let outs = std::mem::take(&mut self.ents.out);
         for o in outs {
             match o {
+                Out::Say { id, text } if id == u32::MAX => self.say(&text),
                 Out::Say { id, text } => {
                     self.ent_said(id, &text);
                     if let Some(m) = &self.mp {
@@ -130,7 +132,14 @@ impl Stage {
                 }
                 Out::Poof(p, c) => self.poof(p, c),
                 Out::OpenDoor(p) => self.villager_door(p),
-                Out::Died(p) => {
+                Out::Drop(p, item, n) => self.spawn_drop(item, n, p),
+                Out::Hearts(p) => self.hearts(p),
+                Out::Died(p, kind, baby) => {
+                    if self.survival && !baby {
+                        for (item, n) in death_drops(kind, self.rand(), self.rand()) {
+                            self.spawn_drop(item, n, p);
+                        }
+                    }
                     if self.cfg.particles {
                         for _ in 0..24 {
                             let v = Vec3::new(self.rand() - 0.5, self.rand() * 0.9, self.rand() - 0.5) * 2.5;
@@ -231,6 +240,9 @@ impl Stage {
                 S::Deer => (DEER, 45.0),
                 S::Camel => (CAMEL, 34.0),
                 S::Penguin => (PENGUIN, 16.0),
+                S::Deadwood => (BEAR, 12.0),
+                S::Crawler => (CROW, 14.0),
+                S::Cinderling => (FOX, 10.0),
                 _ => continue,
             };
             let h = |k: u32| {
@@ -241,7 +253,7 @@ impl Stage {
                 (x % 10000) as f32 / 10000.0
             };
             let st = self.voices.entry(e.id).or_insert((every * (0.3 + h(1) * 1.4), false, false));
-            let pitch = if e.scale > 1.2 { 0 } else if e.scale < 0.85 { 2 } else { 1 };
+            let pitch = if sp == S::Deadwood || e.scale > 1.2 { 0 } else if e.scale < 0.85 || e.baby > 0.0 { 2 } else { 1 };
             let hurt = e.hurt > 0.0;
             let scared = e.fear > 0.6;
             let mut go: Option<u8> = None;
@@ -303,6 +315,9 @@ impl Stage {
         let eye = self.player.eye();
         let dir = self.player.look_dir();
         let Some((id, d)) = self.ents.pick(eye, dir, 4.5) else { return false };
+        if self.riding.map(|r| r.0) == Some(id) {
+            return false;
+        }
         // a block in the way?
         if let Some(h) = self.world.raycast(eye.to_array(), dir.to_array(), d) {
             let c = Vec3::new(h.pos[0] as f32 + 0.5, h.pos[1] as f32 + 0.5, h.pos[2] as f32 + 0.5);
@@ -312,7 +327,15 @@ impl Stage {
         }
         let kind = self.ents.get(id).map(|e| e.kind);
         if talk && kind != Some(Kind::Villager) {
-            return false;
+            return self.animal_use(id);
+        }
+        if talk && kind == Some(Kind::Villager) && self.survival {
+            // talking also opens their stall
+            let ok = self.ents.get(id).map(|e| !e.sleeping && e.grudge <= 0.0 && e.dying <= 0.0).unwrap_or(false);
+            if ok {
+                self.trade_with = Some(id);
+                self.trade_open_t = 0.6;
+            }
         }
         self.swing = 1.0;
         let from = self.player.pos;
@@ -342,17 +365,191 @@ impl Stage {
         true
     }
 
+    /// right click on an animal with whatever is in the hand: feed, tame, saddle, shear, ride
+    fn animal_use(&mut self, id: u32) -> bool {
+        let item = self.held_item();
+        let creative = !self.survival;
+        let res = match self.mp_role() {
+            Some(Role::Client) => {
+                // predict what the host will do with the copy we see
+                let Some(e) = self.ents.get(id) else { return false };
+                let Kind::Animal(sp) = e.kind else { return false };
+                let r = if sp.mount() && e.saddled && e.tame >= 1.0 && e.rider.is_none() && !entities::Ents::likes(sp, item) {
+                    entities::Used::Mount
+                } else if sp.mount() && creative && e.rider.is_none() {
+                    entities::Used::Mount
+                } else if entities::Ents::likes(sp, item) || (item == crate::survival::SADDLE && sp.mount() && e.tame >= 1.0 && !e.saddled) {
+                    entities::Used::Consumed
+                } else if item == crate::survival::SHEARS && sp == crate::character::Species::Sheep && e.sheared <= 0.0 {
+                    entities::Used::Tool
+                } else {
+                    entities::Used::Nothing
+                };
+                if r != entities::Used::Nothing {
+                    if let Some(m) = &self.mp {
+                        let mut w = W::new();
+                        w.u8(net::M_ENT_ACT).u32(id).u8(if creative { 3 } else { 2 }).u16(item);
+                        m.conn.send(w.b);
+                    }
+                }
+                r
+            }
+            _ => self.ents.use_item(id, 0, item, creative),
+        };
+        match res {
+            entities::Used::Nothing => return false,
+            entities::Used::Consumed => {
+                if self.survival {
+                    self.inv.consume(self.slot);
+                    self.sync_hotbar();
+                }
+                self.audio.play(Sfx::Pop, 0.6);
+            }
+            entities::Used::Tool => {
+                self.tool_used();
+                self.audio.play(Sfx::Step(crate::blocks::Mat::Leaves), 1.0);
+            }
+            entities::Used::Mount => {
+                if let Some(Kind::Animal(sp)) = self.ents.get(id).map(|e| e.kind) {
+                    self.mount(id, sp);
+                }
+            }
+            entities::Used::Message(m) => self.say(m),
+        }
+        self.swing = 1.0;
+        true
+    }
+
+    fn hearts(&mut self, p: Vec3) {
+        if !self.cfg.particles {
+            return;
+        }
+        for _ in 0..6 {
+            let v = Vec3::new((self.rand() - 0.5) * 0.8, 1.2 + self.rand() * 0.8, (self.rand() - 0.5) * 0.8);
+            let o = Vec3::new((self.rand() - 0.5) * 0.6, self.rand() * 0.3, (self.rand() - 0.5) * 0.6);
+            self.spawn_puff(p + o, v, [1.0, 0.35, 0.5, 1.0]);
+        }
+    }
+
+    /// night and darkness bring monsters (host / singleplayer, survival only)
+    pub fn monster_tick(&mut self, dt: f32) {
+        use crate::character::Species as S;
+        if !self.survival || self.mp_role() == Some(Role::Client) || !self.spawned || dt <= 0.0 {
+            return;
+        }
+        self.monster_t -= dt;
+        if self.monster_t > 0.0 {
+            return;
+        }
+        self.monster_t = 1.5;
+        let mut players: Vec<Vec3> = vec![self.player.pos];
+        if let Some(m) = &self.mp {
+            players.extend(m.players.values().map(|r| r.pos));
+        }
+        let day = !entities::is_night(self.tod);
+        for pos in self.ents.monster_cleanup(&players, day, &self.world) {
+            self.poof(pos + Vec3::new(0.0, 1.0, 0.0), [0.45, 0.42, 0.36]);
+        }
+        let night = !day;
+        for pp in players {
+            if self.ents.monsters_near(pp, 48.0) >= 6 {
+                continue;
+            }
+            // somewhere 14..30 blocks away
+            let a = self.rand() * std::f32::consts::TAU;
+            let r = 14.0 + self.rand() * 16.0;
+            let x = (pp.x + a.cos() * r).floor() as i32;
+            let z = (pp.z + a.sin() * r).floor() as i32;
+            let col = self.tgen.column(x, z);
+            let surface = col.height;
+            let deep = pp.y < surface as f32 - 8.0;
+            // find standing room near the player's height (caves) or on the surface
+            let range: Vec<i32> = if deep { ((pp.y as i32 - 10)..(pp.y as i32 + 10)).collect() } else { ((surface - 4)..(surface + 12)).rev().collect() };
+            let mut spot = None;
+            for y in range {
+                let below = self.world.block(x, y - 1, z);
+                if crate::blocks::def(below).opaque && !crate::blocks::is_farmland(below) && below != crate::blocks::WATER && self.world.block(x, y, z) == 0 && self.world.block(x, y + 1, z) == 0 {
+                    spot = Some(y);
+                    if deep {
+                        break;
+                    }
+                    break;
+                }
+            }
+            let Some(y) = spot else { continue };
+            let (sky, blk) = self.world.light(x, y, z);
+            // light keeps them away: torches protect your home
+            if blk > 0.45 {
+                continue;
+            }
+            let dark = deep || night || col.biome == crate::terrain::Biome::Deadlands && sky < 0.75;
+            if !dark || (!deep && sky > 0.5 && day) {
+                if col.biome != crate::terrain::Biome::Deadlands {
+                    continue;
+                }
+            }
+            // never next to a village
+            let at = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+            if self.ents.list.iter().any(|e| e.kind == Kind::Villager && (e.pos - at).length() < 24.0) {
+                continue;
+            }
+            let sp = match col.biome {
+                crate::terrain::Biome::Volcanic => S::Cinderling,
+                crate::terrain::Biome::Deadlands => {
+                    if deep && self.rand() < 0.5 {
+                        S::Crawler
+                    } else {
+                        S::Deadwood
+                    }
+                }
+                _ if deep => {
+                    if self.rand() < 0.75 {
+                        S::Crawler
+                    } else {
+                        S::Deadwood
+                    }
+                }
+                _ => {
+                    if self.rand() < 0.7 {
+                        S::Deadwood
+                    } else {
+                        S::Crawler
+                    }
+                }
+            };
+            // husks from the barrens don't mind the sun
+            let variant = if sp == S::Deadwood && col.biome == crate::terrain::Biome::Deadlands { 1 } else { 0 };
+            if !deep && day && sp != S::Deadwood {
+                continue;
+            }
+            if !deep && day && variant == 0 {
+                continue;
+            }
+            self.ents.spawn_monster(sp, variant, at);
+        }
+    }
+
     /// host: a client hit or talked to a creature
     pub fn ent_remote_act(&mut self, by: u32, id: u32, act: u8, from: Vec3) {
         let dmg = if act >= 10 { (act - 10).min(8) as f32 } else { 1.0 };
         self.ents.events.push(if act == 1 { Ev::Talk { id, from } } else { Ev::Hit { id, from, by, dmg } });
     }
 
+    /// host: a client used an item on a creature (2 = survival, 3 = creative) or got off (5)
+    pub fn ent_remote_use(&mut self, by: u32, id: u32, act: u8, item: u16) {
+        match act {
+            5 => self.ents.set_rider(id, None),
+            _ => {
+                let _ = self.ents.use_item(id, by, item, act == 3);
+            }
+        }
+    }
+
     /// geometry for all visible creatures: (texture, first index, count)
     pub fn entity_geometry(&mut self, eye: Vec3, v: &mut Vec<f32>, ix: &mut Vec<u32>, draws: &mut Vec<(miniquad::TextureId, i32, i32)>) {
         let maxd = (self.cfg.render_distance as f32 * 16.0).min(128.0);
         let t = self.time as f32;
-        let ids: Vec<(u32, Kind, u8)> = self.ents.list.iter().filter(|e| (e.pos - eye).length_squared() < maxd * maxd).map(|e| (e.id, e.kind, e.variant)).collect();
+        let ids: Vec<(u32, Kind, u8)> = self.ents.list.iter().filter(|e| (e.pos - eye).length_squared() < maxd * maxd).map(|e| (e.id, e.kind, e.skin_variant())).collect();
         for (id, kind, variant) in ids {
             let key = match kind {
                 Kind::Villager => match self.ents.get(id).and_then(|e| e.look) {
@@ -566,4 +763,58 @@ fn wrap_text(s: &str, max: usize) -> Vec<String> {
         out.push(line);
     }
     out
+}
+
+/// what a creature leaves behind
+pub fn death_drops(k: Kind, r1: f32, r2: f32) -> Vec<(u16, u16)> {
+    use crate::character::Species as S;
+    use crate::survival::*;
+    let n = |lo: u16, hi: u16, r: f32| lo + (r * (hi - lo + 1) as f32) as u16;
+    let mut v = Vec::new();
+    let Kind::Animal(sp) = k else { return v };
+    match sp {
+        S::Cow => {
+            v.push((RAW_BEEF, n(1, 3, r1)));
+            v.push((LEATHER, n(0, 2, r2)));
+        }
+        S::Bear => {
+            v.push((RAW_BEEF, n(2, 4, r1)));
+            v.push((LEATHER, n(1, 2, r2)));
+        }
+        S::Deer => {
+            v.push((RAW_BEEF, n(1, 2, r1)));
+            v.push((LEATHER, n(0, 1, r2)));
+        }
+        S::Pig => v.push((RAW_PORK, n(1, 3, r1))),
+        S::Boar => {
+            v.push((RAW_PORK, n(1, 3, r1)));
+            v.push((LEATHER, n(0, 1, r2)));
+        }
+        S::Sheep => {
+            v.push((RAW_MUTTON, n(1, 2, r1)));
+            v.push((crate::blocks::WOOL_BLOCK as u16, 1));
+        }
+        S::Goat => {
+            v.push((RAW_MUTTON, n(1, 2, r1)));
+            v.push((LEATHER, n(0, 1, r2)));
+        }
+        S::Hen | S::Duck => {
+            v.push((RAW_CHICKEN, 1));
+            v.push((FEATHER, n(0, 2, r2)));
+        }
+        S::Horse | S::Camel => v.push((LEATHER, n(0, 2, r2))),
+        S::Rabbit => v.push((RAW_CHICKEN, n(0, 1, r1))),
+        S::Deadwood => {
+            v.push((STICK, n(1, 3, r1)));
+            v.push((COAL, n(0, 1, r2)));
+        }
+        S::Crawler => v.push((SILK, n(1, 2, r1))),
+        S::Cinderling => {
+            v.push((EMBER, 1));
+            v.push((crate::blocks::SULFUR as u16, n(0, 1, r2)));
+        }
+        _ => {}
+    }
+    v.retain(|x| x.1 > 0);
+    v
 }

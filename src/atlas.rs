@@ -1200,8 +1200,117 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
     tiles[t::DOOR_TOP as usize] = hi;
     tiles[t::DOOR_ICON as usize] = icon;
     for (k, tile) in item_sprites().into_iter().enumerate() {
-        tiles[t::ITEM0 as usize + k] = tile;
+        tiles[item_tile(k) as usize] = tile;
     }
+    // ---- farming
+    tiles[t::FARMLAND_WET as usize] = {
+        let mut f = noisy(0x3a2616, 0.1, 733);
+        for y in 0..TILE {
+            if y % 4 == 0 {
+                for x in 0..TILE {
+                    f[y][x] = px(rgb(0x24160c), 255);
+                }
+            }
+        }
+        f
+    };
+    // crops: a row of stalks, taller at each stage
+    let crop = |height: usize, stalk: u32, tip: u32, seed: u32, roots: Option<u32>| {
+        let mut w = [[[0u8; 4]; TILE]; TILE];
+        for k in 0..5 {
+            let x = 1 + k * 3;
+            let top = TILE - height + (hash(k as i32, 0, seed) * 3.0) as usize;
+            for y in top.min(TILE - 1)..TILE {
+                w[y][x] = px(lerp(rgb(tip), rgb(stalk), (y - top) as f32 / height.max(1) as f32), 255);
+            }
+            // leaves sticking out sideways
+            for y in (top + 1).min(TILE - 1)..TILE {
+                if (y + k) % 3 == 0 {
+                    for dx in [x.saturating_sub(1), (x + 1).min(TILE - 1)] {
+                        w[y][dx] = px(mul(rgb(stalk), 1.1), 255);
+                    }
+                }
+            }
+            if let Some(r) = roots {
+                // carrot shoulders peeking out of the soil
+                for y in TILE - 2..TILE {
+                    for dx in x..=(x + 1).min(TILE - 1) {
+                        if k % 2 == 1 && y == TILE - 2 {
+                            continue;
+                        }
+                        w[y][dx] = px(mul(rgb(r), 0.9 + hash(dx as i32, y as i32, seed) * 0.2), 255);
+                    }
+                }
+            }
+        }
+        w
+    };
+    tiles[t::WHEAT_S0 as usize] = crop(4, 0x4a8a2a, 0x7ac04a, 801, None);
+    tiles[t::WHEAT_S1 as usize] = crop(8, 0x4a8a2a, 0x8ac850, 802, None);
+    tiles[t::WHEAT_S2 as usize] = crop(12, 0x5a9a2e, 0xb8c050, 803, None);
+    tiles[t::CARROT_S0 as usize] = crop(3, 0x3a8a2a, 0x5ab83a, 811, None);
+    tiles[t::CARROT_S1 as usize] = crop(6, 0x3a8a2a, 0x5ab83a, 812, None);
+    tiles[t::CARROT_S2 as usize] = crop(9, 0x2e7a24, 0x4aa832, 813, None);
+    tiles[t::CARROT_S3 as usize] = crop(10, 0x2e7a24, 0x4aa832, 814, Some(0xe8782a));
+    tiles[t::WHITE_WOOL as usize] = {
+        let mut w = noisy(0xe8e4da, 0.05, 821);
+        speckle(&mut w, 0xd4cfc4, 0.25, 822, true);
+        speckle(&mut w, 0xf6f4ee, 0.12, 823, true);
+        w
+    };
+    // ---- furnace: a stone kiln with a fire mouth on every side
+    let kiln = |lit: bool| {
+        let mut f = bricks(0x4a4644, 0x8a8682, 8, 4, 831);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                // the mouth: an arch near the bottom
+                let cx = x as f32 - 7.5;
+                let inside = y >= 8 && y <= 13 && cx.abs() < 4.5 - if y == 8 { 1.5 } else { 0.0 };
+                let rim = y >= 7 && y <= 14 && cx.abs() < 5.5 && !inside;
+                if rim {
+                    f[y][x] = px(mul(rgb(0x5e5a56), 0.9 + hash(x as i32, y as i32, 832) * 0.2), 255);
+                }
+                if inside {
+                    let c = if lit {
+                        let h = (13 - y) as f32 / 5.0;
+                        let n = hash(x as i32, y as i32, 833);
+                        lerp(rgb(0xffd060), rgb(0xe04010), (h + n * 0.5).min(1.0))
+                    } else {
+                        mul(rgb(0x1a1614), 0.8 + hash(x as i32, y as i32, 834) * 0.4)
+                    };
+                    f[y][x] = px(c, 255);
+                }
+                // grate bars
+                if inside && x % 3 == 0 && y >= 12 {
+                    f[y][x] = px(rgb(0x2a2624), 255);
+                }
+            }
+        }
+        if lit {
+            // everything else dark so only the fire looks bright
+            for y in 0..TILE {
+                for x in 0..TILE {
+                    let cx = x as f32 - 7.5;
+                    if !(y >= 8 && y <= 13 && cx.abs() < 4.5) {
+                        let c = [f[y][x][0] as f32 * 0.45, f[y][x][1] as f32 * 0.43, f[y][x][2] as f32 * 0.42];
+                        f[y][x] = px(c, 255);
+                    }
+                }
+            }
+        }
+        f
+    };
+    tiles[t::FURNACE_SIDE as usize] = kiln(false);
+    tiles[t::FURNACE_LIT as usize] = kiln(true);
+    tiles[t::FURNACE_TOP as usize] = {
+        let mut f = noisy(0x7a7672, 0.08, 841);
+        for y in 5..11 {
+            for x in 5..11 {
+                f[y][x] = px(if (x + y) % 2 == 0 { rgb(0x1e1a18) } else { rgb(0x3a3634) }, 255);
+            }
+        }
+        f
+    };
     tiles[t::PANTS as usize] = {
         let mut p = noisy(0x2c3550, 0.1, 495);
         for y in 13..TILE {
@@ -1448,6 +1557,240 @@ fn item_sprites() -> Vec<[[[u8; 4]; TILE]; TILE]> {
         "................",
         "................",
     ];
+    const HOE: [&str; 16] = [
+        "................",
+        "....dmmmmd......",
+        "...dmeeeemhH....",
+        "...dmmmmmdhH....",
+        "..........hH....",
+        ".........hH.....",
+        ".........hH.....",
+        "........hH......",
+        "........hH......",
+        ".......hH.......",
+        ".......hH.......",
+        "......hH........",
+        "......hH........",
+        ".....hH.........",
+        ".....hH.........",
+        "................",
+    ];
+    const SEEDS: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "......e.........",
+        ".....em...e.....",
+        "......d..emd....",
+        "...e......d.....",
+        "..emd...e.......",
+        "...d...emd..e...",
+        "........d..emd..",
+        ".....e......d...",
+        "....emd..e......",
+        ".....d..emd.....",
+        ".........d......",
+        "................",
+        "................",
+    ];
+    const CARROT: [&str; 16] = [
+        "................",
+        "..........l.l...",
+        "...........ll...",
+        "..........lLl...",
+        ".........mmL....",
+        "........emmd....",
+        ".......emmmd....",
+        "......emmmd.....",
+        ".....emmmd......",
+        "....emmmd.......",
+        "....mmmd........",
+        "...emmd.........",
+        "...mmd..........",
+        "..md............",
+        "................",
+        "................",
+    ];
+    const MEAT: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        ".....ddddd......",
+        "...ddmmmmmdd....",
+        "..dmmeemmmmmd...",
+        "..dmeemmmmmmmd..",
+        ".dmmmmmmwwmmmd..",
+        ".dmmmmmwwwwmmd..",
+        ".dmmmmmmwwmmd...",
+        "..dmmmmmmmmmd...",
+        "...ddmmmmmdd....",
+        ".....ddddd......",
+        "................",
+        "................",
+        "................",
+    ];
+    const DRUMSTICK: [&str; 16] = [
+        "................",
+        "................",
+        "......ddddd.....",
+        ".....dmmmmmd....",
+        "....dmeemmmmd...",
+        "....dmemmmmmd...",
+        "....dmmmmmmmd...",
+        ".....dmmmmmd....",
+        "......dmmmd.....",
+        ".......dmw......",
+        "........ww......",
+        ".........ww.....",
+        "........wwww....",
+        "........w..w....",
+        "................",
+        "................",
+    ];
+    const EGG: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "......dddd......",
+        ".....deemmd.....",
+        "....deemmmmd....",
+        "....demmmmmd....",
+        "...dmmmmmmmmd...",
+        "...dmmmmmmmmd...",
+        "...dmmmmmmmmd...",
+        "...dmmmmmmmmd...",
+        "....dmmmmmmd....",
+        ".....dddddd.....",
+        "................",
+        "................",
+        "................",
+    ];
+    const HIDE: [&str; 16] = [
+        "................",
+        "................",
+        "..dd........dd..",
+        "..dmd......dmd..",
+        "...dmmmmmmmmd...",
+        "...dmmemmmmmd...",
+        "..dmmmmmmmmmmd..",
+        "..dmmmmmmemmmd..",
+        "..dmmmmmmmmmmd..",
+        "...dmmmmmmmmd...",
+        "...dmmmemmmmd...",
+        "..dmd......dmd..",
+        "..dd........dd..",
+        "................",
+        "................",
+        "................",
+    ];
+    const FEATHER: [&str; 16] = [
+        "................",
+        "...........ee...",
+        "..........emmd..",
+        ".........emmmd..",
+        "........emmmd...",
+        ".......emmhmd...",
+        "......emmhmd....",
+        ".....emmhmd.....",
+        "....emmhmd......",
+        "...emmhmd.......",
+        "...emhmd........",
+        "....hdd.........",
+        "...h............",
+        "..h.............",
+        "................",
+        "................",
+    ];
+    const SADDLE: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "..dd........dd..",
+        "..dmd......dmd..",
+        "..dmmd....dmmd..",
+        "...dmmmmmmmmd...",
+        "...dmeemmmmmd...",
+        "....dmmmmmmd....",
+        "....dmmmmmmd....",
+        ".....ddddd......",
+        ".....g...g......",
+        ".....g...g......",
+        ".....GG..GG.....",
+        "................",
+        "................",
+    ];
+    const MAP: [&str; 16] = [
+        "................",
+        "..dddddddddddd..",
+        "..dmmmmmmmmmmd..",
+        "..dmmllmmmmmmd..",
+        "..dmlllLmmmmmd..",
+        "..dmmlLmmwwmmd..",
+        "..dmmmmmwwwmmd..",
+        "..dmmmmmmwmmmd..",
+        "..dmmmmmmmmlmd..",
+        "..dmmmRmmmlllmd.",
+        "..dmmmmmmmmlmd..",
+        "..dmmmmmmmmmmd..",
+        "..dmmmmmmmmmmd..",
+        "..dddddddddddd..",
+        "................",
+        "................",
+    ];
+    const COMPASS: [&str; 16] = [
+        "................",
+        "................",
+        ".....dddddd.....",
+        "....deeeeeed....",
+        "...deemmmmeed...",
+        "..demmmRmmmmed..",
+        "..dmmmmRmmmmmd..",
+        "..dmmmmRmmmmmd..",
+        "..dmmmmwmmmmmd..",
+        "..dmmmmwmmmmmd..",
+        "..demmmwmmmmed..",
+        "...deemmmmeed...",
+        "....deeeeeed....",
+        ".....dddddd.....",
+        "................",
+        "................",
+    ];
+    const SHEARS: [&str; 16] = [
+        "................",
+        "...........e....",
+        "..........emd...",
+        ".........emd....",
+        "...e....emd.....",
+        "..emd..emd......",
+        "...emdemd.......",
+        "....emmd........",
+        "....dmmd........",
+        "...hH..hH.......",
+        "..hH....hH......",
+        ".hH......hH.....",
+        ".hH......hH.....",
+        "..hH....hH......",
+        "................",
+        "................",
+    ];
+    const SILK: [&str; 16] = [
+        "................",
+        "................",
+        "................",
+        "......dddd......",
+        "....ddmemmdd....",
+        "...dmemmemmmd...",
+        "...dmmemmmemd...",
+        "..dmemmemmmemd..",
+        "..dmmemmmemmmd..",
+        "...dmmemmmemd...",
+        "...dmmmemmmmd...",
+        "....ddmmmmdd.e..",
+        "......dddd..e...",
+        "...........e....",
+        "................",
+        "................",
+    ];
     let wood = (0xb8894e, 0x7a5430, 0xd8a868);
     let stone = (0x8c8c8c, 0x5a5a5e, 0xb4b4b8);
     let iron = (0xd8d8dc, 0x9a9aa2, 0xffffff);
@@ -1492,7 +1835,51 @@ fn item_sprites() -> Vec<[[[u8; 4]; TILE]; TILE]> {
         draw(&SHARD, (0x9a5ae0, 0x5a2a9a, 0xe0c0ff), &[]),
         draw(&APPLE, (0xd82e2a, 0x8a1814, 0xff8a7a), &[('l', 0x4a9a2a)]),
         draw(&BREAD, (0xc8883a, 0x8a5420, 0xe8b868), &[]),
+        // 18..
+        draw(&HOE, wood, &[]),
+        draw(&HOE, stone, &[]),
+        draw(&HOE, iron, &[]),
+        draw(&SHOVEL, iron, &[]),
+        draw(&SEEDS, (0x9a8a3a, 0x5a4a1e, 0xd8c878), &[]),
+        draw(&CARROT, (0xe8782a, 0xa84a14, 0xffb070), &[('l', 0x4aa832), ('L', 0x2e7a24)]),
+        draw(&MEAT, (0xd84a4a, 0x8a2424, 0xff9a8a), &[('w', 0xf4e8e0)]),
+        draw(&MEAT, (0x8a4a24, 0x4a2410, 0xc07a40), &[('w', 0xd8c0a0)]),
+        draw(&MEAT, (0xf08a8a, 0xa85050, 0xffc0b8), &[('w', 0xfaf0ea)]),
+        draw(&MEAT, (0xb06a3a, 0x6a3a1a, 0xd89a60), &[('w', 0xe8d0b0)]),
+        draw(&MEAT, (0xc84a5a, 0x7a2430, 0xf08a90), &[('w', 0xf4e8e0)]),
+        draw(&MEAT, (0x7a4a2a, 0x40220e, 0xa86a3a), &[('w', 0xd8c0a0)]),
+        draw(&DRUMSTICK, (0xf2c8b0, 0xb08870, 0xfff0e4), &[('w', 0xfaf6ee)]),
+        draw(&DRUMSTICK, (0xc8843a, 0x8a5420, 0xe8b070), &[('w', 0xf4ecdc)]),
+        draw(&EGG, (0xf2e4cc, 0xb8a888, 0xffffff), &[]),
+        draw(&HIDE, (0x9a5e32, 0x5e361a, 0xc0844e), &[]),
+        draw(&FEATHER, (0xf4f2ee, 0xb8b4ac, 0xffffff), &[]),
+        draw(&SADDLE, (0x8a4a22, 0x4a2410, 0xb8743e), &[]),
+        draw(&MAP, (0xe8dcb8, 0x8a7448, 0xf8f0d8), &[('l', 0x5a9a3a), ('L', 0x3a7a2a), ('w', 0x4a7ab8), ('R', 0xc83a2a)]),
+        draw(&COMPASS, (0xe8e4dc, 0x5a5a5e, 0xa8a8b0), &[('R', 0xd83a2a), ('w', 0x3a3a48)]),
+        draw(&SHEARS, iron, &[]),
+        draw(&SILK, (0xf0eef0, 0xa8a4b0, 0xffffff), &[]),
+        draw(&LUMP, (0xf07a20, 0x9a2a08, 0xffd060), &[]),
     ]
+}
+
+/// index into the item sprite list for an atlas tile, if it is one
+pub fn sprite_index(tile: u8) -> Option<usize> {
+    if (t::ITEM0..t::ITEM0 + 18).contains(&tile) {
+        Some((tile - t::ITEM0) as usize)
+    } else if tile >= t::ITEM1 {
+        Some(18 + (tile - t::ITEM1) as usize)
+    } else {
+        None
+    }
+}
+
+/// tile of the k-th item sprite: the first 18 sit at ITEM0, the rest from ITEM1
+pub fn item_tile(k: usize) -> u8 {
+    if k < 18 {
+        t::ITEM0 + k as u8
+    } else {
+        t::ITEM1 + (k - 18) as u8
+    }
 }
 
 /// opaque pixels of each item sprite (for the 3D extruded item models)

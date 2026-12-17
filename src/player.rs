@@ -26,6 +26,10 @@ pub struct Player {
     pub fall_start: f32,
     pub land_shake: f32,
     pub step_smooth: f32,
+    /// riding: (walk speed, gallop speed, jump speed) of the mount
+    pub mount: Option<(f32, f32, f32)>,
+    /// riding: how much higher the rider sits than a standing player
+    pub seat: f32,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -63,11 +67,13 @@ impl Player {
             fall_start: pos.y,
             land_shake: 0.0,
             step_smooth: 0.0,
+            mount: None,
+            seat: 0.0,
         }
     }
 
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::new(0.0, EYE, 0.0)
+        self.pos + Vec3::new(0.0, EYE + self.seat, 0.0)
     }
 
     pub fn look_dir(&self) -> Vec3 {
@@ -167,16 +173,17 @@ impl Player {
                 self.vel.y = self.vel.y.max(8.6);
             }
         } else {
-            let speed = if inp.sprint { 7.2 } else { 4.6 };
+            let (walk, run, jump) = self.mount.unwrap_or((4.6, 7.2, 9.3));
+            let speed = if inp.sprint { run } else { walk };
             let target = wish * speed;
-            let accel = if self.on_ground { 16.0 } else { 3.5 };
+            let accel = if self.on_ground { if self.mount.is_some() { 7.0 } else { 16.0 } } else { 3.5 };
             let k = 1.0 - (-accel * dt).exp();
             self.vel.x += (target.x - self.vel.x) * k;
             self.vel.z += (target.z - self.vel.z) * k;
             self.vel.y -= 30.0 * dt;
             self.vel.y = self.vel.y.max(-60.0);
             if inp.jump && self.on_ground {
-                self.vel.y = 9.3;
+                self.vel.y = jump;
                 self.on_ground = false;
             }
         }
