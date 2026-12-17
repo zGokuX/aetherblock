@@ -787,8 +787,8 @@ impl Stage {
             0 // measuring the PC's speed
         } else if self.minimized {
             10
-        } else if !matches!(self.screen, Screen::Playing) && !(self.in_game() && self.mp_role().is_some()) {
-            30
+        } else if !self.in_game() {
+            30 // title and world list only; inside a world the FPS setting always applies
         } else {
             self.cfg.max_fps
         };

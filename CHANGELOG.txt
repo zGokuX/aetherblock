@@ -1,3 +1,6 @@
+v0.11.5 - Pause fix
+- The pause menu (and inventory, options and death screen) no longer drops the game to 30 FPS: inside a world your Max FPS setting always applies; singleplayer pause still stops the world
+
 v0.11.4 - Talking mouths
 - When a villager or a player speaks, their mouth moves: it opens, half-opens and closes about ten times a second in an irregular, syllable-like rhythm with short pauses between words
 - The mouth keeps moving for about as long as it takes to say the line (longer messages, longer talking)
