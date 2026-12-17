@@ -2432,6 +2432,7 @@ impl EventHandler for Stage {
                         self.screen = match s.as_str() {
                             "pause" => Screen::Paused,
                             "ach" => Screen::Achievements,
+                            "character" => Screen::Character,
                             "video" => Screen::Settings(menu::Tab::Video),
                             "audio" => Screen::Settings(menu::Tab::Audio),
                             "inv" => Screen::Inventory,

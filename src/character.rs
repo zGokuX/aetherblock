@@ -3,7 +3,7 @@
 // laced tunics, chunky boots and gloves.
 use glam::{Mat4, Vec3};
 
-pub const LOOK_LEN: usize = 13;
+pub const LOOK_LEN: usize = 17;
 
 /// facial expressions (each has its own painted face)
 pub mod expr {
@@ -41,6 +41,10 @@ pub struct Look {
     pub acc_col: u8,
     pub ears: u8,
     pub gloves: u8,
+    pub eye_shape: u8,
+    pub brows: u8,
+    pub nose: u8,
+    pub mouth: u8,
 }
 
 pub const SKINS: [(&str, u32); 8] = [
@@ -95,15 +99,19 @@ pub const CLOTH: [(&str, u32); 14] = [
 pub const ACCESSORIES: [&str; 6] = ["None", "Scarf", "Backpack", "Glasses", "Headband", "Cape"];
 pub const EARS: [&str; 2] = ["Round", "Pointed"];
 pub const GLOVES: [&str; 2] = ["None", "Leather"];
+pub const EYE_SHAPES: [&str; 8] = ["Round", "Almond", "Big", "Sleepy", "Narrow", "Cat", "Lashes", "Fierce"];
+pub const BROWS: [&str; 8] = ["Soft", "Thick", "Thin", "Arched", "Straight", "Bushy", "Raised", "None"];
+pub const NOSES: [&str; 7] = ["Button", "Small", "Long", "Wide", "Pointed", "Freckles", "Rosy"];
+pub const MOUTHS: [&str; 8] = ["Smile", "Neutral", "Grin", "Smirk", "Full Lips", "Small", "Fangs", "Pout"];
 pub const FIELD_NAMES: [&str; LOOK_LEN] = [
-    "Skin", "Hair", "Hair Color", "Eyes", "Facial Hair", "Outfit", "Outfit Color", "Pants", "Boots", "Accessory", "Accessory Color", "Ears", "Gloves",
+    "Skin", "Hair", "Hair Color", "Eye Color", "Facial Hair", "Outfit", "Outfit Color", "Pants", "Boots", "Accessory", "Accessory Color", "Ears", "Gloves", "Eyes", "Eyebrows", "Nose", "Mouth",
 ];
 /// order of the rows in the editor (indices into the look fields)
-pub const EDITOR_ORDER: [usize; LOOK_LEN] = [0, 11, 3, 1, 2, 4, 5, 6, 7, 8, 12, 9, 10];
+pub const EDITOR_ORDER: [usize; LOOK_LEN] = [0, 11, 13, 3, 14, 15, 16, 1, 2, 4, 5, 6, 7, 8, 12, 9, 10];
 
 impl Look {
     pub fn default_look() -> Look {
-        Look { skin: 2, hair: 0, hair_col: 1, eyes: 0, facial: 0, top: 0, top_col: 5, pants_col: 11, shoes_col: 13, acc: 0, acc_col: 2, ears: 0, gloves: 0 }
+        Look { skin: 2, hair: 0, hair_col: 1, eyes: 0, facial: 0, top: 0, top_col: 5, pants_col: 11, shoes_col: 13, acc: 0, acc_col: 2, ears: 0, gloves: 0, eye_shape: 0, brows: 0, nose: 0, mouth: 0 }
     }
     fn counts() -> [u8; LOOK_LEN] {
         let c = CLOTH.len() as u8;
@@ -121,10 +129,14 @@ impl Look {
             c,
             EARS.len() as u8,
             GLOVES.len() as u8,
+            EYE_SHAPES.len() as u8,
+            BROWS.len() as u8,
+            NOSES.len() as u8,
+            MOUTHS.len() as u8,
         ]
     }
     pub fn to_bytes(&self) -> [u8; LOOK_LEN] {
-        [self.skin, self.hair, self.hair_col, self.eyes, self.facial, self.top, self.top_col, self.pants_col, self.shoes_col, self.acc, self.acc_col, self.ears, self.gloves]
+        [self.skin, self.hair, self.hair_col, self.eyes, self.facial, self.top, self.top_col, self.pants_col, self.shoes_col, self.acc, self.acc_col, self.ears, self.gloves, self.eye_shape, self.brows, self.nose, self.mouth]
     }
     pub fn from_bytes(b: &[u8]) -> Look {
         let mut a = Look::default_look().to_bytes();
@@ -132,7 +144,25 @@ impl Look {
         for i in 0..LOOK_LEN.min(b.len()) {
             a[i] = b[i] % n[i].max(1);
         }
-        Look { skin: a[0], hair: a[1], hair_col: a[2], eyes: a[3], facial: a[4], top: a[5], top_col: a[6], pants_col: a[7], shoes_col: a[8], acc: a[9], acc_col: a[10], ears: a[11], gloves: a[12] }
+        Look {
+            skin: a[0],
+            hair: a[1],
+            hair_col: a[2],
+            eyes: a[3],
+            facial: a[4],
+            top: a[5],
+            top_col: a[6],
+            pants_col: a[7],
+            shoes_col: a[8],
+            acc: a[9],
+            acc_col: a[10],
+            ears: a[11],
+            gloves: a[12],
+            eye_shape: a[13],
+            brows: a[14],
+            nose: a[15],
+            mouth: a[16],
+        }
     }
     pub fn get(&self, field: usize) -> u8 {
         self.to_bytes()[field]
@@ -184,7 +214,11 @@ impl Look {
             6 | 7 | 8 | 10 => CLOTH[v].0,
             9 => ACCESSORIES[v],
             11 => EARS[v],
-            _ => GLOVES[v],
+            12 => GLOVES[v],
+            13 => EYE_SHAPES[v],
+            14 => BROWS[v],
+            15 => NOSES[v],
+            _ => MOUTHS[v],
         }
     }
     /// rgb of the swatch shown in the editor (None for style options)
@@ -784,13 +818,25 @@ impl Builder<'_> {
             expr::LOOK_DOWN => (0.0, 0.5),
             _ => (0.0, 0.0),
         };
+        // eye shape: (width, height, iris size, outer corner lift, height offset)
+        let shape = look.eye_shape;
+        let (sa, sb, sir, tilt, oy) = match shape {
+            1 => (1.1, 0.78, 1.0, 0.22, 0.0),  // almond
+            2 => (1.12, 1.25, 1.15, 0.0, -0.25), // big
+            3 => (1.05, 1.0, 1.0, 0.0, 0.1),   // sleepy
+            4 => (1.05, 0.62, 0.82, 0.05, 0.1), // narrow
+            5 => (1.1, 0.8, 1.05, 0.3, 0.0),   // cat
+            7 => (1.0, 0.92, 1.0, 0.4, 0.0),   // upturned
+            _ => (1.0, 1.0, 1.0, 0.0, 0.0),
+        };
         for (cx, inner_right) in [(6.5f32, true), (13.5f32, false)] {
-            let cy = 11.6;
-            let a = 2.35;
-            let b = if wide { 2.3 } else { 1.9 };
+            let cy = 11.6 + oy;
+            let a = 2.35 * sa;
+            let b = if wide { 2.3 } else { 1.9 } * sb;
             let out_dir = if inner_right { -1.0 } else { 1.0 }; // towards the outer corner
             let dx = u - cx;
-            let dy = v - cy;
+            // the outer corner sits higher for almond, cat and upturned eyes
+            let dy = v - cy + tilt * (dx * out_dir / a).max(-0.5) * 1.2;
             let en = ((dx / a).powi(2) + (dy / b).powi(2)).sqrt();
             if closed {
                 // closed lids: blink is a straight lash line, sleep a soft downward curve
@@ -809,7 +855,7 @@ impl Builder<'_> {
                     c = mix([0.78, 0.76, 0.78], [0.97, 0.96, 0.95], shadow);
                     // iris
                     let pdy = if e == expr::SAD { 0.45 } else { 0.0 };
-                    let ir = if wide { 1.55 } else { 1.85 };
+                    let ir = if wide { 1.55 } else { 1.85 } * sir * if sb < 0.8 { 0.9 } else { 1.0 };
                     let (ix, iy) = (dx + out_dir * -0.1 - gx, dy - pdy - 0.1 - gy);
                     let id = (ix * ix + iy * iy).sqrt();
                     if id < ir {
@@ -820,7 +866,8 @@ impl Builder<'_> {
                             c = shade(eye, 0.45);
                         }
                         let pr = if e == expr::SCARED { 0.42 } else { 0.72 };
-                        if id < pr {
+                        let pupil = if shape == 5 { ix.abs() < 0.3 && iy.abs() < ir * 0.8 } else { id < pr };
+                        if pupil {
                             c = [0.05, 0.04, 0.06];
                         }
                     }
@@ -830,6 +877,13 @@ impl Builder<'_> {
                     let h2 = ((u - gx - (cx + out_dir * 0.55)).powi(2) + (v - gy - (cy + 0.75 - pdy)).powi(2)).sqrt();
                     if h1 < 0.48 || h2 < 0.22 {
                         c = [1.0, 1.0, 1.0];
+                    }
+                    // sleepy: a relaxed lid covers the top of the eye
+                    if shape == 3 && dy < -b * 0.2 {
+                        c = shade(skin, 0.9);
+                        if dy > -b * 0.2 - 0.35 {
+                            c = lash;
+                        }
                     }
                     // heavy lid (angry) and cheek push (happy)
                     if e == expr::ANGRY {
@@ -852,8 +906,19 @@ impl Builder<'_> {
                 if dy < 0.25 && en >= 0.92 && en < 1.0 + 0.3 + 0.15 * (dx * out_dir / a).max(0.0) {
                     c = lash;
                 }
-                if seg(u, v, (cx + out_dir * (a - 0.15), cy - 0.35), (cx + out_dir * (a + 0.75), cy - 1.05)) < 0.27 {
+                if seg(u, v, (cx + out_dir * (a - 0.15), cy - 0.35 - tilt), (cx + out_dir * (a + 0.75), cy - 1.05 - tilt * 1.3)) < 0.27 {
                     c = lash;
+                }
+                // long lashes: three little strokes over the outer half
+                if shape == 6 {
+                    for k in 0..3 {
+                        let f = 0.25 + k as f32 * 0.28;
+                        let bx = cx + out_dir * a * f;
+                        let by = cy - b * (1.0 - f * f).max(0.0).sqrt() - 0.1;
+                        if seg(u, v, (bx, by), (bx + out_dir * 0.55, by - 0.85)) < 0.2 {
+                            c = lash;
+                        }
+                    }
                 }
                 // lower lid: a soft line
                 if dy > 0.4 && en >= 0.97 && en < 1.12 && e != expr::HAPPY {
@@ -862,22 +927,91 @@ impl Builder<'_> {
             }
             // brows: tapered strokes sloped by the expression
             let (ix, ox) = (cx - out_dir * 2.5, cx + out_dir * 2.7);
-            let lift = if e == expr::LOOK_UP { 0.4 } else { 0.0 };
-            let d = seg(u, v, (ix, brow_in - lift), (ox, brow_out - lift));
+            let lift = if e == expr::LOOK_UP { 0.4 } else { 0.0 } + if look.brows == 6 { 0.7 } else { 0.0 } + oy.min(0.0);
+            let (bi, bo) = if look.brows == 4 { ((brow_in + brow_out) * 0.5, (brow_in + brow_out) * 0.5) } else { (brow_in, brow_out) };
             let along = ((u - ix) / (ox - ix)).clamp(0.0, 1.0);
-            let thick = 0.75 - 0.3 * along;
+            // arched brows bow upwards in the middle
+            let vv = if look.brows == 3 { v + 0.85 * (along * std::f32::consts::PI).sin() } else { v };
+            let d = seg(u, vv, (ix, bi - lift), (ox, bo - lift));
+            let thick = match look.brows {
+                1 => 1.1 - 0.35 * along,
+                2 => 0.38,
+                5 => 1.0 + (hash(cell.0 as i32, cell.1 as i32, 917) - 0.5) * 0.5,
+                7 => -1.0,
+                _ => 0.75 - 0.3 * along,
+            };
             if d < thick {
-                c = shade(hair, 0.72);
+                c = shade(hair, if look.brows == 5 { 0.6 + hash(cell.0 as i32, cell.1 as i32, 918) * 0.25 } else { 0.72 });
             }
         }
 
         // ---- nose: a soft shadow under a highlight
-        let nd = ((u - 10.0) / 0.95).powi(2) + ((v - 15.55) / 0.45).powi(2);
-        if nd < 1.0 {
-            c = mix(c, [0.5, 0.3, 0.24], 0.32 * (1.0 - nd));
-        }
-        if ((u - 9.7) / 0.5).powi(2) + ((v - 14.5) / 0.55).powi(2) < 1.0 {
-            c = mix(c, shade(skin, 1.15), 0.5);
+        let nshadow = [0.5, 0.3, 0.24];
+        match look.nose {
+            1 => {
+                let nd = ((u - 10.0) / 0.5).powi(2) + ((v - 15.4) / 0.3).powi(2);
+                if nd < 1.0 {
+                    c = mix(c, nshadow, 0.3 * (1.0 - nd));
+                }
+            }
+            2 => {
+                if seg(u, v, (10.55, 12.6), (10.85, 15.2)) < 0.26 {
+                    c = mix(c, nshadow, 0.22);
+                }
+                let nd = ((u - 10.0) / 0.9).powi(2) + ((v - 15.6) / 0.42).powi(2);
+                if nd < 1.0 {
+                    c = mix(c, nshadow, 0.35 * (1.0 - nd));
+                }
+            }
+            3 => {
+                let nd = ((u - 10.0) / 1.5).powi(2) + ((v - 15.5) / 0.5).powi(2);
+                if nd < 1.0 {
+                    c = mix(c, nshadow, 0.22 * (1.0 - nd));
+                }
+                for nx in [9.0f32, 11.0] {
+                    if ((u - nx) / 0.4).powi(2) + ((v - 15.65) / 0.28).powi(2) < 1.0 {
+                        c = mix(c, nshadow, 0.55);
+                    }
+                }
+            }
+            4 => {
+                if v > 13.4 && v < 15.8 && (u - 10.0).abs() < (v - 13.4) * 0.45 {
+                    c = mix(c, nshadow, 0.12 + 0.18 * ((v - 13.4) / 2.4));
+                }
+                if (u - 10.0).abs() < 0.9 && (v - 15.75).abs() < 0.2 {
+                    c = mix(c, nshadow, 0.4);
+                }
+            }
+            _ => {
+                let nd = ((u - 10.0) / 0.95).powi(2) + ((v - 15.55) / 0.45).powi(2);
+                if nd < 1.0 {
+                    c = mix(c, nshadow, 0.32 * (1.0 - nd));
+                }
+                if ((u - 9.7) / 0.5).powi(2) + ((v - 14.5) / 0.55).powi(2) < 1.0 {
+                    c = mix(c, shade(skin, 1.15), 0.5);
+                }
+                // freckles over the nose and cheeks
+                if look.nose == 5 {
+                    for (fx, fy) in [(5.0f32, 14.6f32), (6.4, 15.3), (4.2, 15.6), (7.4, 14.4), (12.6, 14.4), (13.6, 15.3), (15.8, 15.6), (15.0, 14.6), (9.2, 13.9), (10.8, 13.9)] {
+                        if ((u - fx).powi(2) + (v - fy).powi(2)).sqrt() < 0.3 {
+                            c = mix(c, [0.55, 0.32, 0.2], 0.55);
+                        }
+                    }
+                }
+                // rosy: a warm nose tip and cheeks
+                if look.nose == 6 {
+                    let rd = ((u - 10.0) / 1.0).powi(2) + ((v - 15.0) / 0.7).powi(2);
+                    if rd < 1.0 {
+                        c = mix(c, [1.0, 0.45, 0.45], 0.25 * (1.0 - rd));
+                    }
+                    for bx in [4.6f32, 15.4] {
+                        let d = ((u - bx) / 1.6).powi(2) + ((v - 15.6) / 0.9).powi(2);
+                        if d < 1.0 {
+                            c = mix(c, [1.0, 0.42, 0.45], 0.3 * (1.0 - d));
+                        }
+                    }
+                }
+            }
         }
 
         // ---- mouth
@@ -949,13 +1083,79 @@ impl Builder<'_> {
                 }
             }
             _ => {
-                // gentle closed smile
-                let y = 17.4 - 0.22 * (1.0 - k * k).max(0.0) + 0.1;
-                if (u - 10.0).abs() < 2.0 && (v - y).abs() < 0.26 {
-                    c = mix(skin, lip, 0.75 - 0.25 * ((u - 10.0).abs() / 2.0));
-                }
-                if (u - 10.0).abs() < 1.2 && v > y + 0.3 && v < y + 0.65 {
-                    c = mix(c, shade(skin, 0.85), 0.5);
+                let du = u - 10.0;
+                match look.mouth {
+                    1 => {
+                        // neutral: a straight line
+                        if du.abs() < 1.8 && (v - 17.4).abs() < 0.24 {
+                            c = mix(skin, lip, 0.7);
+                        }
+                    }
+                    2 => {
+                        // grin: an open smile with teeth
+                        let top = 16.9 - 0.25 * k * k;
+                        let bot = 17.3 + 0.8 * (1.0 - k * k).max(0.0);
+                        if du.abs() < 2.1 && v > top && v < bot {
+                            c = if v < top + 0.5 { [0.96, 0.95, 0.92] } else { dark };
+                        }
+                    }
+                    3 => {
+                        // smirk: one corner up
+                        let s = (du / 2.0).clamp(-1.0, 1.0);
+                        let y = 17.45 - 0.45 * s.max(0.0).powi(2) - 0.08 * s;
+                        if du.abs() < 2.0 && (v - y).abs() < 0.25 {
+                            c = mix(skin, lip, 0.75);
+                        }
+                    }
+                    4 => {
+                        // full lips
+                        let m = (du / 2.1).powi(2) + ((v - 17.35) / 0.75).powi(2);
+                        if m < 1.0 {
+                            c = mix(skin, [0.72, 0.28, 0.3], 0.75);
+                            if (v - (17.3 + 0.1 * (1.0 - k * k).max(0.0))).abs() < 0.15 {
+                                c = mix(skin, dark, 0.7);
+                            }
+                        }
+                    }
+                    5 => {
+                        // small mouth
+                        let y = 17.4 - 0.12 * (1.0 - (du / 1.0).powi(2)).max(0.0);
+                        if du.abs() < 1.0 && (v - y).abs() < 0.24 {
+                            c = mix(skin, lip, 0.75);
+                        }
+                    }
+                    6 => {
+                        // smile with two little fangs
+                        let y = 17.4 - 0.22 * (1.0 - k * k).max(0.0) + 0.1;
+                        if du.abs() < 2.0 && (v - y).abs() < 0.26 {
+                            c = mix(skin, lip, 0.8);
+                        }
+                        for fx in [-0.9f32, 0.9] {
+                            if v > y + 0.2 && v < y + 0.95 && (u - 10.0 - fx).abs() < 0.32 * (1.0 - (v - y - 0.2) / 0.75) {
+                                c = [0.97, 0.96, 0.94];
+                            }
+                        }
+                    }
+                    7 => {
+                        // pout: a small round mouth
+                        let m = (du / 0.9).powi(2) + ((v - 17.5) / 0.55).powi(2);
+                        if m < 1.0 {
+                            c = mix(skin, [0.7, 0.3, 0.32], 0.8);
+                            if m < 0.25 {
+                                c = mix(c, dark, 0.5);
+                            }
+                        }
+                    }
+                    _ => {
+                        // gentle closed smile
+                        let y = 17.4 - 0.22 * (1.0 - k * k).max(0.0) + 0.1;
+                        if du.abs() < 2.0 && (v - y).abs() < 0.26 {
+                            c = mix(skin, lip, 0.75 - 0.25 * (du.abs() / 2.0));
+                        }
+                        if du.abs() < 1.2 && v > y + 0.3 && v < y + 0.65 {
+                            c = mix(c, shade(skin, 0.85), 0.5);
+                        }
+                    }
                 }
             }
         }
@@ -1862,7 +2062,7 @@ mod tests {
     fn face_dump() {
         let Ok(path) = std::env::var("FACEDUMP") else { return };
         let mut tiles: Vec<(usize, usize, Vec<[u8; 3]>)> = Vec::new();
-        let mut grab = |s: &super::Skin| {
+        let grab = |tiles: &mut Vec<(usize, usize, Vec<[u8; 3]>)>, s: &super::Skin| {
             for p in &s.parts {
                 for (_, rects) in &p.expr {
                     for r in rects.iter() {
@@ -1880,11 +2080,30 @@ mod tests {
                 }
             }
         };
-        for i in 0..3u64 {
-            grab(&super::make_skin(&super::Look::random(i * 31 + 5)));
+        if std::env::var("FACEOPTS").is_ok() {
+            // one neutral face per option of each new face field
+            for i in 0..8u8 {
+                let mut l = super::Look::default_look();
+                l.eye_shape = i % super::EYE_SHAPES.len() as u8;
+                l.brows = i % super::BROWS.len() as u8;
+                l.nose = i % super::NOSES.len() as u8;
+                l.mouth = i % super::MOUTHS.len() as u8;
+                let s = super::make_skin(&l);
+                let before = tiles.len();
+                grab(&mut tiles, &s);
+                // keep only the biggest tile (the face, neutral)
+                let best = (before..tiles.len()).rev().max_by_key(|&k| tiles[k].0 * tiles[k].1).unwrap();
+                let t = tiles[best].clone();
+                tiles.truncate(before);
+                tiles.push(t);
+            }
+        } else {
+            for i in 0..3u64 {
+                grab(&mut tiles, &super::make_skin(&super::Look::random(i * 31 + 5)));
+            }
+            grab(&mut tiles, &super::make_animal(super::Species::Deer, 0));
+            grab(&mut tiles, &super::make_animal(super::Species::Fox, 0));
         }
-        grab(&super::make_animal(super::Species::Deer, 0));
-        grab(&super::make_animal(super::Species::Fox, 0));
         let cell = 84;
         let cols = 14;
         let rows = tiles.len().div_ceil(cols);

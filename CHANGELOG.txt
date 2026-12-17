@@ -1,3 +1,7 @@
+v0.19.4 - More faces
+- New face options in the character editor: Eyes (Round, Almond, Big, Sleepy, Narrow, Cat, Lashes, Fierce), Eyebrows (Soft, Thick, Thin, Arched, Straight, Bushy, Raised, None), Nose (Button, Small, Long, Wide, Pointed, Freckles, Rosy) and Mouth (Smile, Neutral, Grin, Smirk, Full Lips, Small, Fangs, Pout)
+- Faces still change with the mood (laughing, talking, surprise, blinking...) and your friends see your new face too
+
 v0.19.3 - Your character on the title screen
 - The title screen shows your character turning slowly on the right, with a "Character" button under it: click the button or the character itself to change your look
 
