@@ -1,9 +1,12 @@
-version=0.19.2
-file=AetherBlock-0.19.2.exe
-size=4786176
+version=0.19.3
+file=AetherBlock-0.19.3.exe
+size=4780544
 launcher=7
 launcher_file=AetherBlock-Launcher-7.exe
 ---
+v0.19.3 - Your character on the title screen
+- The title screen shows your character turning slowly on the right, with a "Character" button under it: click the button or the character itself to change your look
+
 v0.19.2 - Arms and legs the right way round
 - Riding: your legs now go forward around the saddle instead of sticking out behind
 - Breaking blocks and hitting: in third person (and for friends) the arm swings forward, not backwards over the shoulder

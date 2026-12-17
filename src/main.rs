@@ -251,6 +251,8 @@ struct Stage {
     pub test_built: bool,
     pub look: character::Look,
     pub look_spin: f32,
+    /// where the turning character stands on the title screen (x, y, w, h in pixels)
+    pub title_char: Option<[f32; 4]>,
     skins: HashMap<SkinKey, (TextureId, Arc<character::Skin>)>,
     pub ents: entities::Ents,
     pub farm: farming::Farm,
@@ -429,6 +431,7 @@ impl Stage {
             player,
             keys: HashSet::new(),
             screen: Screen::Title,
+            title_char: None,
             settings_back: Screen::Title,
             grabbed: false,
             tod,
@@ -2943,11 +2946,17 @@ impl EventHandler for Stage {
 
         // other players (and the character preview in the editor), one texture per character
         let preview = self.screen == Screen::Character;
+        let title = self.screen == Screen::Title;
+        if !title {
+            self.title_char = None;
+        }
         let third = self.cam_mode > 0 && !preview && !self.player_hidden();
-        if third || preview || !self.ents.list.is_empty() || !self.gear.shots.is_empty() || self.bobber.is_some() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
+        if third || preview || title || !self.ents.list.is_empty() || !self.gear.shots.is_empty() || self.bobber.is_some() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
             let mut v: Vec<f32> = Vec::new();
             let mut ix: Vec<u32> = Vec::new();
             let mut draws: Vec<(TextureId, i32, i32)> = Vec::new();
+            // the title character is drawn in front of everything (its depth squeezed near the camera)
+            let mut front_draw: Option<usize> = None;
             let t = self.time as f32;
             if preview {
                 let (tex, sk) = self.skin_for(self.look);
@@ -2960,6 +2969,33 @@ impl EventHandler for Stage {
                 let start = ix.len() as i32;
                 character::build(&sk, &pose, Mat4::from_translation(feet) * Mat4::from_rotation_y(-ang), (1.0, 0.0), &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
+            }
+            if title {
+                // your character turning slowly on the right of the title screen; click it to edit
+                let (tex, sk) = self.skin_for(self.look);
+                let dh = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::NEG_Z);
+                let rh = Vec3::new(-dh.z, 0.0, dh.x);
+                let depth = 3.6;
+                let half_h = depth * (fov.to_radians() * 0.5).tan();
+                let side = half_h * aspect * 0.52;
+                let feet = eye + dh * depth + rh * side - Vec3::Y * half_h * 0.62;
+                let face = (-dh.x).atan2(dh.z);
+                let ang = face + t * 0.7;
+                let pose = character::Pose { time: t, expr: character::eye_expr(t, 3.0, 0.5, 0), ..Default::default() };
+                let start = ix.len() as i32;
+                character::build(&sk, &pose, Mat4::from_translation(feet) * Mat4::from_rotation_y(-ang), (1.0, 0.0), &mut v, &mut ix);
+                front_draw = Some(draws.len());
+                draws.push((tex, start, ix.len() as i32 - start));
+                // its box on screen, for the click and the button under it
+                let (sw, sh) = self.screen_size;
+                let px = |p: Vec3| {
+                    let c = vp * p.extend(1.0);
+                    ((c.x / c.w * 0.5 + 0.5) * sw, (1.0 - (c.y / c.w * 0.5 + 0.5)) * sh)
+                };
+                let (bx, by) = px(feet);
+                let (_, ty) = px(feet + Vec3::Y * 2.05);
+                let hh = by - ty;
+                self.title_char = Some([bx - hh * 0.28, ty, hh * 0.56, hh]);
             }
             if third {
                 // ourselves, seen from outside
@@ -3031,14 +3067,23 @@ impl EventHandler for Stage {
             if n > 0 {
                 self.ctx.apply_pipeline(&self.pipes.block);
                 self.ctx.apply_uniforms(UniformsSource::table(&bu));
-                for (tex, start, count) in draws {
+                for (k, (tex, start, count)) in draws.into_iter().enumerate() {
                     let count = count.min(n - start);
                     if count <= 0 {
                         continue;
                     }
+                    if front_draw == Some(k) {
+                        let squeeze = Mat4::from_cols(Vec4::new(1.0, 0.0, 0.0, 0.0), Vec4::new(0.0, 1.0, 0.0, 0.0), Vec4::new(0.0, 0.0, 0.05, 0.0), Vec4::new(0.0, 0.0, -0.95, 1.0));
+                        let mut fu = bu;
+                        fu.mvp = mat(squeeze * vp);
+                        self.ctx.apply_uniforms(UniformsSource::table(&fu));
+                    }
                     let second = if tex == self.atlas_tex { self.avg_tex } else { tex };
                     self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.avatar_buf.vb], index_buffer: self.avatar_buf.ib, images: vec![tex, second, self.shadow.tex] });
                     self.ctx.draw(start, count, 1);
+                    if front_draw == Some(k) {
+                        self.ctx.apply_uniforms(UniformsSource::table(&bu));
+                    }
                 }
             }
         }

@@ -229,10 +229,17 @@ pub fn items(st: &Stage) -> Vec<Item> {
             y += bh + gap;
             btn(&mut v, y, &friends_label(st), Act::OpenFriends, st.session.is_some());
             y += bh + gap;
-            btn(&mut v, y, "Character", Act::Character, true);
-            y += bh + gap;
+            if st.title_char.is_none() {
+                btn(&mut v, y, "Character", Act::Character, true);
+                y += bh + gap;
+            }
             btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
+            // the button under the turning character on the right
+            if let Some([x, ty, cw, ch]) = st.title_char {
+                let w2 = bw * 0.6;
+                v.push(Item { x: x + cw * 0.5 - w2 * 0.5, y: ty + ch + 8.0 * u, w: w2, h: bh, kind: Kind::Button("Character".into(), Act::Character, true) });
+            }
             btn(&mut v, y, "Quit Game", Act::Quit, true);
         }
         Screen::Singleplayer => {
@@ -705,6 +712,16 @@ fn inside(it: &Item, x: f32, y: f32) -> bool {
 }
 
 pub fn click(st: &mut Stage, x: f32, y: f32) {
+    // clicking the character on the title screen opens the editor
+    if st.screen == Screen::Title {
+        if let Some([cx, cy, cw, ch]) = st.title_char {
+            if x >= cx && x < cx + cw && y >= cy && y < cy + ch {
+                st.click_sound();
+                do_act(st, Act::Character);
+                return;
+            }
+        }
+    }
     let its = items(st);
     for it in &its {
         if !inside(it, x, y) {

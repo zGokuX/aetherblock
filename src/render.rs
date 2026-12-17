@@ -3,6 +3,7 @@ use crate::shaders;
 use miniquad::*;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct BlockU {
     pub mvp: [f32; 16],
     pub light_vp: [f32; 16],
