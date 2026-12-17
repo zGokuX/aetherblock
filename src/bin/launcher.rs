@@ -209,14 +209,34 @@ fn download(url: &str, dest: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// the newest latest.txt. GitHub's raw file server caches files for ~5 minutes (query strings
+/// don't help), so ask the GitHub API first - it is fresh within a minute - and fall back to raw
+fn fetch_latest_txt(dest: &std::path::Path, timeout: &str) -> bool {
+    let _ = std::fs::remove_file(dest);
+    let api = "https://api.github.com/repos/zGokuX/aetherblock/contents/release/latest.txt";
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-sSfL", "--max-time", timeout, "-H", "Accept: application/vnd.github.raw", "-H", "User-Agent: AetherBlock-Launcher", "-o"]).arg(dest).arg(api);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let ok = cmd.status().map(|s| s.success()).unwrap_or(false) && std::fs::read_to_string(dest).map(|t| t.starts_with("version=")).unwrap_or(false);
+    if ok {
+        return true;
+    }
+    let url = format!("{}latest.txt?t={}", REMOTE_BASE, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+    download(&url, dest).is_ok()
+}
+
 fn fetch_remote() -> Option<Latest> {
     let dir = base_dir().join("updates");
     let _ = std::fs::create_dir_all(&dir);
     let tmp = dir.join("remote_latest.txt");
     let _ = std::fs::remove_file(&tmp);
-    // cache-buster so a fresh copy is fetched
-    let url = format!("{}latest.txt?t={}", REMOTE_BASE, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
-    download(&url, &tmp).ok()?;
+    if !fetch_latest_txt(&tmp, "20") {
+        return None;
+    }
     let txt = std::fs::read_to_string(&tmp).ok()?;
     parse_latest(&txt, true)
 }
@@ -1272,7 +1292,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 4;
+const LAUNCHER_BUILD: u32 = 5;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.
@@ -1288,19 +1308,14 @@ fn self_update() -> bool {
     let _ = std::fs::create_dir_all(&dir);
     let tmp = dir.join("launcher_check.txt");
     let _ = std::fs::remove_file(&tmp);
-    let url = format!("{}latest.txt?t={}", REMOTE_BASE, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args(["-sSfL", "--max-time", "6", "-o"]).arg(&tmp).arg(&url);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    if !cmd.status().map(|s| s.success()).unwrap_or(false) {
+    if !fetch_latest_txt(&tmp, "6") {
         return false; // offline: just carry on
     }
     let txt = std::fs::read_to_string(&tmp).unwrap_or_default();
-    let remote: u32 = txt.lines().take_while(|l| l.trim() != "---").find_map(|l| l.strip_prefix("launcher=")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let head: Vec<&str> = txt.lines().take_while(|l| l.trim() != "---").collect();
+    let remote: u32 = head.iter().find_map(|l| l.strip_prefix("launcher=")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    // each launcher build also has its own file name, which no cache can mix up
+    let file = head.iter().find_map(|l| l.strip_prefix("launcher_file=")).map(|v| v.trim().to_string()).filter(|f| !f.contains('/') && !f.contains('\\') && !f.contains("..") && f.ends_with(".exe"));
     if remote <= LAUNCHER_BUILD {
         return false;
     }
@@ -1308,7 +1323,11 @@ fn self_update() -> bool {
     let _ = std::fs::remove_file(&new);
     // cache-buster: GitHub's CDN may otherwise hand out the previous launcher for a few minutes
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if download(&format!("{}AetherBlock%20Launcher.exe?t={}", REMOTE_BASE, stamp), &new).is_err() {
+    let url = match &file {
+        Some(f) => format!("{}{}", REMOTE_BASE, f),
+        None => format!("{}AetherBlock%20Launcher.exe?t={}", REMOTE_BASE, stamp),
+    };
+    if download(&url, &new).is_err() {
         return false;
     }
     // the very same file as ours (stale copy): nothing to do, try again next time
