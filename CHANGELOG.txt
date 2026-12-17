@@ -1,3 +1,6 @@
+v0.18.6 - One button in the launcher
+- The launcher has a single main button: INSTALL when the game is not installed yet, UPDATE when a new version is out, and PLAY once everything is up to date (during a download it shows DOWNLOADING)
+
 v0.18.5 - Tidier launcher
 - The download bar sits in the bottom strip, under the update notes, so it no longer covers them; the details under it always fit
 - "Installed" and "Latest" no longer run into each other when the game is not installed yet

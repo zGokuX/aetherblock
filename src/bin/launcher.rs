@@ -789,6 +789,8 @@ impl Launcher {
                 if self.update_available() && !self.busy {
                     self.set_status("Updating...", [1.0, 1.0, 1.0, 1.0]);
                     self.start_update();
+                } else if !self.busy && self.latest.is_none() {
+                    self.set_status("Can't reach the update server - check your connection", [1.0, 0.7, 0.4, 1.0]);
                 }
             }
             Act::Folder => {
@@ -1179,10 +1181,16 @@ impl EventHandler for Launcher {
         let newer = self.update_available();
         let li = self.logged_in();
         let inst = self.installed.is_some();
-        self.button(&mut fg, bx, by, bw, bh, "PLAY", li && inst, [0.25, 0.75, 0.5, 0.95], u * 2.0, Act::Play);
-        let ul = if self.busy { "DOWNLOADING" } else if !inst { "INSTALL" } else if newer { "UPDATE" } else { "UP TO DATE" };
-        let pulse = if newer { 0.12 * (t * 3.0).sin() } else { 0.0 };
-        self.button(&mut fg, bx - bw - 8.0 * u, by, bw, bh, ul, newer && !self.busy, [0.3 + pulse, 0.55 + pulse, 0.95, 0.95], u * 1.6, Act::Update);
+        // one main button: INSTALL until the game is there, UPDATE when a new version is out,
+        // PLAY once everything is up to date
+        if self.busy {
+            self.button(&mut fg, bx, by, bw, bh, "DOWNLOADING", false, [0.3, 0.55, 0.95, 0.95], u * 1.6, Act::Update);
+        } else if !inst || newer {
+            let pulse = 0.12 * (t * 3.0).sin();
+            self.button(&mut fg, bx, by, bw, bh, if inst { "UPDATE" } else { "INSTALL" }, true, [0.3 + pulse, 0.55 + pulse, 0.95, 0.95], u * 2.0, Act::Update);
+        } else {
+            self.button(&mut fg, bx, by, bw, bh, "PLAY", li, [0.25, 0.75, 0.5, 0.95], u * 2.0, Act::Play);
+        }
         self.button(&mut fg, 16.0 * u, by + bh - 14.0 * u, 90.0 * u, 14.0 * u, "Open game folder", true, [0.3, 0.3, 0.45, 0.95], u, Act::Folder);
         let mb = |b: u64| b as f64 / 1_048_576.0;
         if let Some((part, total, t0)) = &self.dl {
@@ -1191,7 +1199,7 @@ impl EventHandler for Launcher {
             // in the strip at the bottom, between "Open game folder" and the buttons,
             // so it never covers the update notes above
             let x0 = 16.0 * u + 100.0 * u;
-            let bw2 = ((bx - bw - 8.0 * u) - 12.0 * u - x0).max(40.0 * u);
+            let bw2 = (bx - 16.0 * u - x0).max(40.0 * u);
             let y0 = by + 1.0 * u;
             let bh2 = 9.0 * u;
             let f = if *total > 0 { (got as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
@@ -1221,7 +1229,7 @@ impl EventHandler for Launcher {
                 let here = base_dir().join("updates").join(&l.file);
                 let have = std::fs::metadata(&here).map(|m| m.len() == l.size).unwrap_or(false);
                 let txt = if have { "Already downloaded".to_string() } else { format!("Download: {:.1} MB", mb(l.size)) };
-                fg.text_s(&txt, bx - bw - 8.0 * u, by - 10.0 * u, u, [0.7, 0.85, 1.0, 0.95]);
+                fg.text_s(&txt, bx, by - 8.5 * u, (u * 0.85).max(1.0), [0.7, 0.85, 1.0, 0.95]);
             }
         }
         if !self.status.0.is_empty() {
@@ -1303,7 +1311,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 6;
+const LAUNCHER_BUILD: u32 = 7;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.
