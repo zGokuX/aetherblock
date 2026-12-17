@@ -591,7 +591,7 @@ uniform sampler2D bloom;
 uniform sampler2D rays;
 uniform vec4 params;  // x bloom, y rays, z exposure, w time
 uniform vec4 params2; // x underwater, y in lava, zw texel
-uniform vec4 tint;    // rgb rays colour
+uniform vec4 tint;    // rgb rays colour, a gloom (dead lands)
 out vec4 frag;
 
 vec3 aces(vec3 x) {
@@ -636,9 +636,16 @@ void main() {
     col = col * mix(vec3(0.96, 0.99, 1.05), vec3(1.04, 1.0, 0.94), smoothstep(0.2, 0.8, l));
     col = pow(col, vec3(1.0 / 2.2));
     col = mix(col, col * col * (3.0 - 2.0 * col), 0.18);
+    // gloom: drained colours, a cold grey-green cast, lifted blacks and a darker frame
+    float g = tint.a;
+    if (g > 0.001) {
+        float lg = luma(col);
+        col = mix(col, vec3(lg) * vec3(0.93, 0.97, 0.93), 0.72 * g);
+        col = mix(col, col * 0.84 + 0.035, g);
+    }
     // vignette
     vec2 q = v_uv - 0.5;
-    col *= 1.0 - dot(q, q) * 0.55;
+    col *= 1.0 - dot(q, q) * (0.55 + 0.75 * g);
     if (params2.x > 0.5) col = mix(col, col * vec3(0.55, 0.85, 1.0), 0.5);
     // dither to avoid banding
     float n = fract(sin(dot(v_uv * 1000.0 + params.w, vec2(12.9898, 78.233))) * 43758.5453);

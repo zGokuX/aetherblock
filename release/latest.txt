@@ -1,7 +1,12 @@
-version=0.13.1
-file=AetherBlock-0.13.1.exe
-size=3487232
+version=0.13.2
+file=AetherBlock-0.13.2.exe
+size=3484160
 ---
+v0.13.2 - Gloomy barrens, fewer chasms
+- Entering the Withered Barrens slowly turns the world gloomy: colours drain to a cold grey, the sun gets weak, a grey haze closes in and the edges of the view darken; it fades back when you leave
+- Far fewer holes in the ground: tunnels only break through to the surface at some cave entrances, and ravines are rarer and a bit narrower (about a third of the openings there were before), so finding one is special again
+- Only newly explored land changes
+
 v0.13.1 - Fix
 - Fixed a crash when opening some loot chests
 

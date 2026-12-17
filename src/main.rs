@@ -191,6 +191,8 @@ struct Stage {
     biome: Biome,
     biome_t: f32,
     fog_tint: Vec3,
+    /// 0..1 how gloomy the view is (Withered Barrens)
+    gloom: f32,
     banner: (String, f64),
     ambient_acc: f32,
     pub audio: Audio,
@@ -419,6 +421,7 @@ impl Stage {
             biome: Biome::Plains,
             biome_t: 0.0,
             fog_tint: Vec3::ONE,
+            gloom: 0.0,
             banner: (String::new(), -100.0),
             ambient_acc: 0.0,
             audio,
@@ -1874,6 +1877,11 @@ impl Stage {
         zen = mix3(zen, Vec3::new(0.35, 0.3, 0.55), sunset * 0.3);
         hor *= self.fog_tint;
         zen *= mix3(Vec3::ONE, self.fog_tint, 0.5);
+        // dead lands: a flat, overcast, colourless sky
+        let gl = self.gloom;
+        let pale = Vec3::new(0.5, 0.51, 0.5) * (0.15 + 0.85 * day);
+        hor = mix3(hor, pale, gl * 0.8);
+        zen = mix3(zen, pale * 0.8, gl * 0.85);
         let rn = self.rain_local;
         let grey = Vec3::new(0.46, 0.49, 0.53) * (0.12 + 0.88 * day);
         hor = mix3(hor, grey, rn * 0.85);
@@ -2365,6 +2373,8 @@ impl EventHandler for Stage {
             _ => Vec3::ONE,
         };
         self.fog_tint = mix3(self.fog_tint, tint, 1.0 - (-1.5 * dt).exp());
+        let want_gloom = if self.biome == Biome::Deadlands && self.cave < 0.5 { 1.0 } else { 0.0 };
+        self.gloom += (want_gloom - self.gloom) * (1.0 - (-0.6 * dt).exp());
 
         let day = self.sky_colors().3;
         if self.spawned {
@@ -2389,6 +2399,7 @@ impl EventHandler for Stage {
         let aspect = w / h.max(1.0);
         let (sun, hor, zen, day) = self.sky_colors();
         let (ldir, lcolor) = self.main_light(sun);
+        let lcolor = lcolor * (1.0 - 0.3 * self.gloom); // weak, washed-out sun over the dead lands
         let t = self.time as f32;
 
         let mut eye = self.player.eye();
@@ -2418,8 +2429,10 @@ impl EventHandler for Stage {
         } else {
             let cf = Vec3::new(0.004, 0.004, 0.007);
             let rk = self.rain_local * (1.0 - cave);
-            let fs = rd_blocks * 0.5 * (1.0 - 0.8 * rk);
-            let fe = (rd_blocks - 6.0) * (1.0 - 0.5 * rk);
+            let gl = self.gloom;
+            // the dead lands are wrapped in a grey haze: the fog starts close
+            let fs = rd_blocks * 0.5 * (1.0 - 0.8 * rk) * (1.0 - 0.8 * gl);
+            let fe = (rd_blocks - 6.0) * (1.0 - 0.5 * rk) * (1.0 - 0.45 * gl);
             (mix3(hor, cf, cave), mix3(Vec3::splat(fs), Vec3::splat(12.0), cave).x, mix3(Vec3::splat(fe), Vec3::splat(80.0), cave).x)
         };
 
@@ -2872,7 +2885,7 @@ impl EventHandler for Stage {
         self.ctx.apply_uniforms(UniformsSource::table(&CompU {
             params: [if bloom_on { 0.22 } else { 0.0 }, rays_strength, exposure, t],
             params2: [underwater as i32 as f32, in_lava as i32 as f32, 1.0 / w, 1.0 / h],
-            tint: [rays_tint.x, rays_tint.y, rays_tint.z, 1.0],
+            tint: [rays_tint.x, rays_tint.y, rays_tint.z, self.gloom],
         }));
         self.ctx.draw(0, 3, 1);
 

@@ -418,6 +418,21 @@ impl Generator {
         Column { height, biome, lava, lava_flow, volcano: vol_k }
     }
 
+    /// is this inside one of the (rare) open ravines?
+    fn ravine_at(&self, x: i32, y: i32, z: i32, surface: i32) -> bool {
+        let (xf, zf) = (x as f32, z as f32);
+        let rv = self.detail.n2(xf / 190.0 + 500.0, zf / 190.0);
+        let rmask = self.weird.n2(xf / 400.0, zf / 400.0 - 300.0);
+        if rmask > 0.24 && rv.abs() < 0.025 {
+            let floor = 14 + (self.detail.n2(xf / 40.0, zf / 40.0) * 6.0) as i32;
+            if y >= floor && y <= surface {
+                let k = (y - floor) as f32 / ((surface - floor).max(1)) as f32;
+                return rv.abs() < 0.025 * (0.25 + 0.75 * k);
+            }
+        }
+        false
+    }
+
     /// lowest-level cave test (no water checks)
     fn cave_kind(&self, x: i32, y: i32, z: i32, surface: i32) -> bool {
         if y <= 3 {
@@ -458,11 +473,11 @@ impl Generator {
         // ravines: deep narrow canyons following a noise line
         let rv = self.detail.n2(xf / 190.0 + 500.0, zf / 190.0);
         let rmask = self.weird.n2(xf / 400.0, zf / 400.0 - 300.0);
-        if rmask > 0.18 && rv.abs() < 0.03 {
+        if rmask > 0.24 && rv.abs() < 0.025 {
             let floor = 14 + (self.detail.n2(xf / 40.0, zf / 40.0) * 6.0) as i32;
             if y >= floor && y <= surface {
                 let k = (y - floor) as f32 / ((surface - floor).max(1)) as f32;
-                if rv.abs() < 0.03 * (0.25 + 0.75 * k) {
+                if rv.abs() < 0.025 * (0.25 + 0.75 * k) {
                     return true;
                 }
             }
@@ -622,6 +637,7 @@ impl Generator {
                 }
                 // carve caves
                 let max_y = h.min(CH as i32 - 2);
+                let cave_mouth = self.detail.n2(wx as f32 / 48.0 - 210.0, wz as f32 / 48.0 + 37.0) > 0.05;
                 for y in 4..=max_y {
                     // keep a solid roof under oceans / next to water
                     if wet_floor != i32::MAX && y >= wet_floor - 3 {
@@ -632,6 +648,10 @@ impl Generator {
                     }
                     if (lava_top > 0 || flow) && y >= h - 6 {
                         break;
+                    }
+                    // near the surface the tunnels only break through at a few cave entrances
+                    if y > h - 6 && !cave_mouth && !self.ravine_at(wx, y, wz, h) {
+                        continue;
                     }
                     if self.cave_kind(wx, y, wz, h) {
                         let i = idx(lx, y as usize, lz);
@@ -2263,5 +2283,33 @@ mod gen_speed {
             }
             println!("{:?} at {},{}: 9 chunks in {:?}", want, x, z, t.elapsed());
         }
+    }
+}
+
+#[cfg(test)]
+mod holes {
+    #[test]
+    fn surface_holes() {
+        let g = super::Generator::new(424242);
+        let (mut open, mut total) = (0, 0);
+        for cz in -12..12 {
+            for cx in -12..12 {
+                let b = g.generate(cx, cz);
+                for lz in 0..16 {
+                    for lx in 0..16 {
+                        let h = g.column(cx * 16 + lx as i32, cz * 16 + lz as i32).height;
+                        if h <= super::SEA + 2 {
+                            continue;
+                        }
+                        total += 1;
+                        // the surface (and 2 below) carved away = a hole into the ground
+                        if (0..3).all(|d| b[super::idx(lx, (h - d) as usize, lz)] == super::AIR) {
+                            open += 1;
+                        }
+                    }
+                }
+            }
+        }
+        println!("open surface columns: {} of {} ({:.2}%)", open, total, open as f32 * 100.0 / total as f32);
     }
 }
