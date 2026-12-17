@@ -1,7 +1,13 @@
-version=0.11.0
-file=AetherBlock-0.11.0.exe
-size=3363328
+version=0.11.1
+file=AetherBlock-0.11.1.exe
+size=3387392
 ---
+v0.11.1 - Smoother faces
+- Faces are painted four times finer with smooth edges: eyes with a big iris, pupil, two catch lights and a lash line with a small wing; curved brows; a softer nose; real mouth shapes
+- Every expression redone: happy eyes squint above smiling cheeks, surprised round eyes and an "o" mouth, angry low brows, sad and scared looks, talking mouth with teeth and tongue, sleepy closed lids
+- Animal eyes are round and glossy too, with an angry frown when a boar or a fox gets mad
+- Beards and moustaches follow the new face
+
 v0.11.0 - New character proportions
 - Players and villagers have a new, taller build: about four and a half heads tall instead of three, with a smaller head, a longer torso, long slim legs and arms that reach down to the thighs
 - Faces, hair, outfits and everything you set in the character editor stay the same

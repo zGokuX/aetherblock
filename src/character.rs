@@ -305,8 +305,10 @@ pub struct Skin {
     pub used: usize,
 }
 
-const TW: usize = 256;
-const TH: usize = 256;
+const TW: usize = 512;
+const TH: usize = 512;
+/// faces (eyes, mouths, animal eyes) are painted this many times finer, with smooth edges
+const SS: usize = 4;
 const D: f32 = 2.0; // texels per model pixel
 
 struct Builder<'a> {
@@ -357,18 +359,58 @@ impl Builder<'_> {
                 _ => false,
             };
             let n = if varies { NEXPR } else { 1 };
+            let ss = if varies { SS } else { 1 };
             let mut rects = [[0.0f32; 4]; NEXPR];
             for e in 0..n {
                 self.expr = e as u8;
-                let (x0, y0) = self.alloc(w, h);
-                for y in 0..h {
-                    for x in 0..w {
-                        let c = self.paint(kind, col, deco, f, x, y, w, h);
-                        self.img[(y0 + y) * TW + x0 + x] = c;
+                let (x0, y0) = self.alloc(w * ss, h * ss);
+                if ss == 1 {
+                    for y in 0..h {
+                        for x in 0..w {
+                            let c = self.paint(kind, col, deco, f, x, y, w, h);
+                            self.img[(y0 + y) * TW + x0 + x] = c;
+                        }
+                    }
+                } else {
+                    // the material stays blocky like the rest of the body; the features on top
+                    // are drawn with 4x4 supersampling so their edges are smooth
+                    for y in 0..h * ss {
+                        for x in 0..w * ss {
+                            let (lx, ly) = (x / ss, y / ss);
+                            let base = self.paint(kind, col, Deco::None, f, lx, ly, w, h);
+                            let n = hash(lx as i32, ly as i32, self.seed + f as u32 * 13);
+                            let sample = |sx: f32, sy: f32| -> Rgb {
+                                let u = (x as f32 + sx) / ss as f32;
+                                let v = (y as f32 + sy) / ss as f32;
+                                match deco {
+                                    Deco::Face => self.face_hd(base, u, v, n, (x / 2, y / 2)),
+                                    Deco::AnimalEye { u: eu, v: ev, size, front } => self.animal_eye_hd(base, u, v, w, h, f, eu, ev, size, front),
+                                    _ => base,
+                                }
+                            };
+                            // quick check: flat texels need just a few samples
+                            let probe = [sample(0.125, 0.125), sample(0.875, 0.125), sample(0.125, 0.875), sample(0.875, 0.875), sample(0.5, 0.5)];
+                            let flat = probe.iter().all(|p| (p[0] - probe[0][0]).abs() + (p[1] - probe[0][1]).abs() + (p[2] - probe[0][2]).abs() < 0.002);
+                            let mut acc = [0.0f32; 3];
+                            if flat {
+                                acc = [probe[0][0] * 16.0, probe[0][1] * 16.0, probe[0][2] * 16.0];
+                            } else {
+                                for sy in 0..4 {
+                                    for sx in 0..4 {
+                                        let c = sample((sx as f32 + 0.5) / 4.0, (sy as f32 + 0.5) / 4.0);
+                                        for k in 0..3 {
+                                            acc[k] += c[k];
+                                        }
+                                    }
+                                }
+                            }
+                            self.img[(y0 + y) * TW + x0 + x] = [acc[0] / 16.0, acc[1] / 16.0, acc[2] / 16.0];
+                        }
                     }
                 }
                 let eps = 0.02;
-                rects[e] = [(x0 as f32 + eps) / TW as f32, (y0 as f32 + eps) / TH as f32, ((x0 + w) as f32 - eps) / TW as f32, ((y0 + h) as f32 - eps) / TH as f32];
+                let (pw, ph) = (w * ss, h * ss);
+                rects[e] = [(x0 as f32 + eps) / TW as f32, (y0 as f32 + eps) / TH as f32, ((x0 + pw) as f32 - eps) / TW as f32, ((y0 + ph) as f32 - eps) / TH as f32];
             }
             self.expr = 0;
             uv[f] = rects[0];
@@ -598,6 +640,290 @@ impl Builder<'_> {
                 }
             }
             _ => {}
+        }
+        c
+    }
+
+    /// smooth animal eye at face coordinates (u, v in texels of the low-res face)
+    #[allow(clippy::too_many_arguments)]
+    fn animal_eye_hd(&self, c: Rgb, u: f32, v: f32, w: usize, h: usize, f: usize, eu: f32, ev: f32, size: u8, front: bool) -> Rgb {
+        let e = self.expr;
+        let sz = size as f32;
+        let ey = (ev * h as f32).floor() + sz * 0.5;
+        let centres: Vec<f32> = if front {
+            if f == 5 {
+                let g = (eu * w as f32).floor();
+                vec![w as f32 / 2.0 - g - sz * 0.5, w as f32 / 2.0 + g + sz * 0.5]
+            } else {
+                vec![]
+            }
+        } else if f == 0 {
+            vec![w as f32 - (eu * w as f32).floor() - sz * 0.5]
+        } else if f == 1 {
+            vec![(eu * w as f32).floor() + sz * 0.5]
+        } else {
+            vec![]
+        };
+        let black = [0.06, 0.045, 0.05];
+        let mut out = c;
+        for ex in centres {
+            let r = sz * 0.5 + 0.05;
+            let (dx, dy) = (u - ex, v - ey);
+            let d = (dx * dx + dy * dy).sqrt();
+            if e == expr::BLINK || e == expr::SLEEP {
+                // closed: a little curved line
+                let arc = ey + 0.15 + if e == expr::SLEEP { -0.35 * (1.0 - (dx / r).powi(2)) } else { 0.0 };
+                if dx.abs() < r && (v - arc).abs() < 0.22 {
+                    out = mix(out, black, 0.85);
+                }
+                continue;
+            }
+            let wide = e == expr::SCARED || e == expr::SURPRISED;
+            if wide && d < r + 0.45 && d >= r {
+                out = [0.95, 0.93, 0.9];
+            }
+            if d < r {
+                out = mix(black, [0.22, 0.15, 0.12], ((dy / r) * 0.5 + 0.5).clamp(0.0, 1.0) * 0.5);
+                // catch lights: a big one high up, a small one low on the other side
+                let side = if front { -1.0 } else if f == 0 { 1.0 } else { -1.0 };
+                let h1 = ((dx - side * r * 0.35).powi(2) + (dy + r * 0.38).powi(2)).sqrt();
+                let h2 = ((dx + side * r * 0.35).powi(2) + (dy - r * 0.42).powi(2)).sqrt();
+                if h1 < r * 0.3 || (h2 < r * 0.14 && sz >= 2.0) {
+                    out = [0.97, 0.97, 0.98];
+                }
+            }
+            if e == expr::ANGRY {
+                // a frowning brow over the eye, lower on the inner side
+                let inner = if front { if ex < w as f32 / 2.0 { 1.0 } else { -1.0 } } else { 0.4 };
+                let by = ey - r - 0.15 + dx * inner * 0.35;
+                if dx.abs() < r + 0.35 && (v - by).abs() < 0.28 {
+                    out = mix(c, black, 0.8);
+                }
+                if d < r && v < by + 0.2 {
+                    out = mix(c, black, 0.35);
+                }
+            }
+        }
+        out
+    }
+
+    /// smooth human face. (u, v) in units of the old 20 x 20 face, (0,0) top-left
+    fn face_hd(&self, base: Rgb, u: f32, v: f32, n: f32, cell: (usize, usize)) -> Rgb {
+        let look = self.look;
+        let e = self.expr;
+        let skin = rgb(SKINS[look.skin as usize].1);
+        let hair = rgb(HAIR_COLORS[look.hair_col as usize].1);
+        let eye = rgb(EYE_COLORS[look.eyes as usize].1);
+        let lash = mix(hair, [0.07, 0.05, 0.06], 0.8);
+        let mut c = base;
+        let closed = e == expr::BLINK || e == expr::SLEEP;
+        let wide = e == expr::SURPRISED || e == expr::SCARED;
+        let seg = |u: f32, v: f32, a: (f32, f32), b: (f32, f32)| -> f32 {
+            let (px, py, dx, dy) = (u - a.0, v - a.1, b.0 - a.0, b.1 - a.1);
+            let t = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            ((px - dx * t).powi(2) + (py - dy * t).powi(2)).sqrt()
+        };
+
+        // blush first so everything else draws over it
+        let blush = match e {
+            expr::HAPPY => 0.3,
+            expr::SCARED | expr::ANGRY => 0.0,
+            expr::SLEEP => 0.18,
+            _ => 0.13,
+        };
+        for bx in [4.4f32, 15.6] {
+            let d = ((u - bx) / 1.9).powi(2) + ((v - 16.0) / 1.0).powi(2);
+            if d < 1.0 {
+                c = mix(c, [1.0, 0.5, 0.52], blush * (1.0 - d).sqrt());
+            }
+        }
+
+        // ---- facial hair
+        let in_mouth = ((u - 10.0) / 2.6).powi(2) + ((v - 17.5) / 1.25).powi(2) < 1.0;
+        match look.facial {
+            1 if v > 15.2 && !in_mouth && hash(cell.0 as i32, cell.1 as i32, 913) < 0.33 => c = mix(c, shade(hair, 0.7), 0.5),
+            2 => {
+                let m = ((u - 10.0) / 3.4).powi(2) + ((v - 16.2) / 0.85).powi(2);
+                if m < 1.0 && !(u > 9.6 && u < 10.4 && v > 16.4) {
+                    c = shade(hair, 0.9);
+                }
+            }
+            3 if v > 15.0 && !in_mouth => c = shade(hair, 0.84 + n * 0.14 + if v < 15.6 { 0.1 } else { 0.0 }),
+            _ => {}
+        }
+
+        // ---- eyes
+        let (brow_in, brow_out) = match e {
+            expr::SURPRISED => (4.0, 4.0),
+            expr::SCARED => (4.2, 5.8),
+            expr::ANGRY => (7.6, 5.0),
+            expr::SAD => (4.4, 6.8),
+            expr::HAPPY => (5.6, 5.0),
+            expr::SLEEP => (6.6, 6.6),
+            _ => (6.4, 5.9),
+        };
+        for (cx, inner_right) in [(6.5f32, true), (13.5f32, false)] {
+            let cy = 11.6;
+            let a = 2.35;
+            let b = if wide { 2.3 } else { 1.9 };
+            let out_dir = if inner_right { -1.0 } else { 1.0 }; // towards the outer corner
+            let dx = u - cx;
+            let dy = v - cy;
+            let en = ((dx / a).powi(2) + (dy / b).powi(2)).sqrt();
+            if closed {
+                // closed lids: blink is a straight lash line, sleep a soft downward curve
+                let k = (dx / a).clamp(-1.0, 1.0);
+                let arc = cy + 0.4 + if e == expr::SLEEP { 0.75 * (1.0 - k * k) } else { 0.15 * (1.0 - k * k) };
+                if dx.abs() < a + 0.1 && (v - arc).abs() < 0.32 {
+                    c = lash;
+                }
+                if dx * out_dir > a - 0.3 && dx * out_dir < a + 0.6 && (v - (arc - (dx * out_dir - a + 0.3) * 0.5)).abs() < 0.25 {
+                    c = lash;
+                }
+            } else {
+                if en < 1.0 {
+                    // white with a soft shadow under the upper lid
+                    let shadow = ((dy + b) / (b * 0.9)).clamp(0.0, 1.0);
+                    c = mix([0.78, 0.76, 0.78], [0.97, 0.96, 0.95], shadow);
+                    // iris
+                    let pdy = if e == expr::SAD { 0.45 } else { 0.0 };
+                    let ir = if wide { 1.55 } else { 1.85 };
+                    let (ix, iy) = (dx + out_dir * -0.1, dy - pdy - 0.1);
+                    let id = (ix * ix + iy * iy).sqrt();
+                    if id < ir {
+                        let t = ((iy / ir) * 0.5 + 0.5).clamp(0.0, 1.0);
+                        c = mix(shade(eye, 0.55), shade(eye, 1.3), t);
+                        // ring and pupil
+                        if id > ir - 0.22 {
+                            c = shade(eye, 0.45);
+                        }
+                        let pr = if e == expr::SCARED { 0.42 } else { 0.72 };
+                        if id < pr {
+                            c = [0.05, 0.04, 0.06];
+                        }
+                    }
+                    // catch lights
+                    let hx = cx + out_dir * -0.55 - out_dir * 0.0;
+                    let h1 = ((u - (hx + 0.45 * -out_dir)).powi(2) + (v - (cy - 0.75 - pdy)).powi(2)).sqrt();
+                    let h2 = ((u - (cx + out_dir * 0.55)).powi(2) + (v - (cy + 0.75 - pdy)).powi(2)).sqrt();
+                    if h1 < 0.48 || h2 < 0.22 {
+                        c = [1.0, 1.0, 1.0];
+                    }
+                    // heavy lid (angry) and cheek push (happy)
+                    if e == expr::ANGRY {
+                        let lid = cy - b + 1.3 + (dx * -out_dir) * 0.35;
+                        if v < lid {
+                            c = shade(skin, 0.86);
+                        }
+                    }
+                    if e == expr::HAPPY {
+                        // cheeks push up: the lower part of the eye is hidden behind a curved lid
+                        let cheek = cy + b * 0.35 - (dx / a).powi(2) * 0.6;
+                        if v > cheek + 0.22 {
+                            c = base;
+                        } else if v > cheek - 0.05 {
+                            c = mix(base, shade(skin, 0.7), 0.7);
+                        }
+                    }
+                }
+                // upper lash line, thicker at the outer corner, with a little wing
+                if dy < 0.25 && en >= 0.92 && en < 1.0 + 0.3 + 0.15 * (dx * out_dir / a).max(0.0) {
+                    c = lash;
+                }
+                if seg(u, v, (cx + out_dir * (a - 0.15), cy - 0.35), (cx + out_dir * (a + 0.75), cy - 1.05)) < 0.27 {
+                    c = lash;
+                }
+                // lower lid: a soft line
+                if dy > 0.4 && en >= 0.97 && en < 1.12 && e != expr::HAPPY {
+                    c = mix(c, shade(skin, 0.75), 0.6);
+                }
+            }
+            // brows: tapered strokes sloped by the expression
+            let (ix, ox) = (cx - out_dir * 2.5, cx + out_dir * 2.7);
+            let d = seg(u, v, (ix, brow_in), (ox, brow_out));
+            let along = ((u - ix) / (ox - ix)).clamp(0.0, 1.0);
+            let thick = 0.75 - 0.3 * along;
+            if d < thick {
+                c = shade(hair, 0.72);
+            }
+        }
+
+        // ---- nose: a soft shadow under a highlight
+        let nd = ((u - 10.0) / 0.95).powi(2) + ((v - 15.55) / 0.45).powi(2);
+        if nd < 1.0 {
+            c = mix(c, [0.5, 0.3, 0.24], 0.32 * (1.0 - nd));
+        }
+        if ((u - 9.7) / 0.5).powi(2) + ((v - 14.5) / 0.55).powi(2) < 1.0 {
+            c = mix(c, shade(skin, 1.15), 0.5);
+        }
+
+        // ---- mouth
+        let lip = [0.55, 0.2, 0.19];
+        let dark = [0.3, 0.07, 0.09];
+        let k = ((u - 10.0) / 2.0).clamp(-1.6, 1.6);
+        match e {
+            expr::HAPPY => {
+                // smile: open crescent
+                let top = 16.9 - 0.25 * k * k;
+                let bot = 17.4 + 1.0 * (1.0 - k * k).max(0.0);
+                if (u - 10.0).abs() < 2.2 && v > top && v < bot {
+                    c = dark;
+                    if v < top + 0.45 {
+                        c = [0.96, 0.95, 0.92];
+                    }
+                    if v > bot - 0.5 && (u - 10.0).abs() < 1.0 {
+                        c = [0.85, 0.42, 0.45];
+                    }
+                }
+            }
+            expr::TALK => {
+                let m = ((u - 10.0) / 1.7).powi(2) + ((v - 17.6) / 1.1).powi(2);
+                if m < 1.0 {
+                    c = dark;
+                    if v < 16.95 {
+                        c = [0.95, 0.93, 0.9];
+                    }
+                    if v > 18.1 {
+                        c = [0.85, 0.42, 0.45];
+                    }
+                }
+            }
+            expr::SURPRISED => {
+                let m = ((u - 10.0) / 0.95).powi(2) + ((v - 17.6) / 1.15).powi(2);
+                if m < 1.0 {
+                    c = dark;
+                } else if m < 1.45 {
+                    c = mix(c, lip, 0.45);
+                }
+            }
+            expr::ANGRY | expr::SAD => {
+                // frown
+                let y = 17.0 + 0.45 * k * k;
+                if (u - 10.0).abs() < 2.0 && (v - y).abs() < 0.3 {
+                    c = mix(skin, lip, 0.8);
+                }
+            }
+            expr::SCARED => {
+                let y = 17.4 + 0.3 * ((u - 10.0) * 2.6).sin();
+                if (u - 10.0).abs() < 2.1 && (v - y).abs() < 0.28 {
+                    c = mix(skin, dark, 0.75);
+                }
+            }
+            expr::SLEEP => {
+                if (u - 10.0).abs() < 1.0 && (v - 17.5).abs() < 0.25 {
+                    c = mix(skin, lip, 0.5);
+                }
+            }
+            _ => {
+                // gentle closed smile
+                let y = 17.4 - 0.22 * (1.0 - k * k).max(0.0) + 0.1;
+                if (u - 10.0).abs() < 2.0 && (v - y).abs() < 0.26 {
+                    c = mix(skin, lip, 0.75 - 0.25 * ((u - 10.0).abs() / 2.0));
+                }
+                if (u - 10.0).abs() < 1.2 && v > y + 0.3 && v < y + 0.65 {
+                    c = mix(c, shade(skin, 0.85), 0.5);
+                }
+            }
         }
         c
     }
@@ -1160,6 +1486,54 @@ pub fn fp_arm(skin: &Skin, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32
 
 #[cfg(test)]
 mod tests {
+    /// FACEDUMP=path writes every expression of a few faces (and animals) as one PPM picture
+    #[test]
+    fn face_dump() {
+        let Ok(path) = std::env::var("FACEDUMP") else { return };
+        let mut tiles: Vec<(usize, usize, Vec<[u8; 3]>)> = Vec::new();
+        let mut grab = |s: &super::Skin| {
+            for p in &s.parts {
+                for (_, rects) in &p.expr {
+                    for r in rects.iter() {
+                        let (x0, y0) = ((r[0] * s.w as f32) as usize, (r[1] * s.h as f32) as usize);
+                        let (x1, y1) = ((r[2] * s.w as f32).ceil() as usize, (r[3] * s.h as f32).ceil() as usize);
+                        let mut px = Vec::new();
+                        for y in y0..y1 {
+                            for x in x0..x1 {
+                                let i = (y * s.w + x) * 4;
+                                px.push([s.rgba[i], s.rgba[i + 1], s.rgba[i + 2]]);
+                            }
+                        }
+                        tiles.push((x1 - x0, y1 - y0, px));
+                    }
+                }
+            }
+        };
+        for i in 0..3u64 {
+            grab(&super::make_skin(&super::Look::random(i * 31 + 5)));
+        }
+        grab(&super::make_animal(super::Species::Deer, 0));
+        grab(&super::make_animal(super::Species::Fox, 0));
+        let cell = 84;
+        let cols = 9;
+        let rows = tiles.len().div_ceil(cols);
+        let (w, h) = (cols * cell, rows * cell);
+        let mut img = vec![[40u8, 40, 48]; w * h];
+        for (k, (tw, th, px)) in tiles.iter().enumerate() {
+            let (ox, oy) = ((k % cols) * cell, (k / cols) * cell);
+            for y in 0..*th.min(&cell) {
+                for x in 0..*tw.min(&cell) {
+                    img[(oy + y) * w + ox + x] = px[y * tw + x];
+                }
+            }
+        }
+        let mut out = format!("P6 {} {} 255\n", w, h).into_bytes();
+        for p in img {
+            out.extend_from_slice(&p);
+        }
+        std::fs::write(path, out).unwrap();
+    }
+
     #[test]
     fn skins_fit() {
         for i in 0..400u64 {
