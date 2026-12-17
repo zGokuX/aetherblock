@@ -233,14 +233,7 @@ impl Stage {
             let ry = py + 34.0 * sc + list.len() as f32 * row;
             let hover = self.mouse.0 >= px && self.mouse.0 < px + pw && self.mouse.1 >= ry && self.mouse.1 < ry + row;
             ui.rect(px + 6.0 * sc, ry + 1.0 * sc, pw - 12.0 * sc, row - 2.0 * sc, if hover && ok { [0.45, 0.35, 0.15, 0.95] } else { [0.22, 0.17, 0.1, 0.85] });
-            let fit = |s: &str| -> String {
-                let mut s = s.to_string();
-                while Batch::text_width(&s, ts) > pw - 24.0 * sc && s.len() > 4 {
-                    s.pop();
-                }
-                s
-            };
-            ui.text_s(&fit(&txt), px + 12.0 * sc, ry + row * 0.5 - 4.0 * ts, ts, if ok { [1.0, 0.9, 0.55, 1.0] } else { [0.8, 0.75, 0.65, 0.9] });
+            crate::menu::text_in(ui, &txt, px + 12.0 * sc, ry + row * 0.5 - 4.0 * ts, ts, pw - 24.0 * sc, if ok { [1.0, 0.9, 0.55, 1.0] } else { [0.8, 0.75, 0.65, 0.9] });
         }
         centered(ui, "Click an offer to trade   E / Esc: close", w * 0.5, py + ph + 6.0 * sc, ts, [0.9, 0.9, 1.0, 0.75]);
         if let Some(cur) = self.inv.cursor {

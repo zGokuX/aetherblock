@@ -1,9 +1,16 @@
-version=0.19.0
-file=AetherBlock-0.19.0.exe
-size=4782592
+version=0.19.1
+file=AetherBlock-0.19.1.exe
+size=4785664
 launcher=7
 launcher_file=AetherBlock-Launcher-7.exe
 ---
+v0.19.1 - Text that fits
+- Menus pick a size that fits the window: on screens like 1600x900 everything used to be too big and ran off the panels
+- Every button, slider, switch and line of text now shrinks to fit inside its box or the window instead of spilling out
+- Achievements are in the pause menu (they were on the title screen by mistake), and their panel holds the whole list
+- The map's help sits inside the map instead of running under the hotbar; panel titles never stick out of their panel
+- The villager favour line always shows the whole reward
+
 v0.19.0 - The Aether, the Magma Warden and much more
 - The Aether Isles: craft a Portal (Heart of Magma + 8 Aether Shards + 4 obsidian), stand in it and you travel to floating islands of skystone and turquoise grass, with cloud banks, aether trees, ruined shrines with treasure, Sky Ore (smelts into Zephyrite) and new creatures (puffkins and skyrays). A portal back appears where you land; fall off an island and you drop back home
 - The Magma Warden: every great volcano hides a chamber in its heart, reached by a tunnel in its side, where a giant of lava waits. It slams, throws fire, pounds the ground and calls cinderlings (with a boss bar). It drops the Heart of Magma, Aether Shards and obsidian

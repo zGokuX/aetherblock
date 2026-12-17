@@ -65,6 +65,8 @@ fn glyph_index(c: char) -> usize {
     CHARS.find(c).or_else(|| CHARS.find(c.to_ascii_uppercase())).unwrap_or(0)
 }
 
+static SCREEN_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4520_0000); // 2560.0
+
 #[derive(Default)]
 pub struct Batch {
     pub v: Vec<f32>, // x y u v r g b a
@@ -113,6 +115,25 @@ impl Batch {
     pub fn text_s(&mut self, s: &str, x: f32, y: f32, scale: f32, c: [f32; 4]) {
         self.text(s, x + scale, y + scale, scale, [0.0, 0.0, 0.0, c[3] * 0.6]);
         self.text(s, x, y, scale, c);
+    }
+
+    /// the scale that makes `s` fit in `max_w` (never bigger than `scale`)
+    pub fn fit(s: &str, scale: f32, max_w: f32) -> f32 {
+        let w = Self::text_width(s, scale);
+        if w > max_w && w > 0.0 {
+            (scale * max_w / w).max(scale * 0.35)
+        } else {
+            scale
+        }
+    }
+
+    /// width of the window, for keeping text on screen
+    pub fn screen_w() -> f32 {
+        f32::from_bits(SCREEN_W.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub fn set_screen_w(w: f32) {
+        SCREEN_W.store(w.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn text_width(s: &str, scale: f32) -> f32 {

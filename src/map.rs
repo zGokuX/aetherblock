@@ -326,8 +326,14 @@ impl Stage {
             let ts = (sc * 0.8).max(1.0);
             centered(b, "MAP", x + s * 0.5, y - 14.0 * sc, sc, [1.0, 0.85, 0.5, 1.0]);
             centered(b, "N", x + s * 0.5, y + 4.0 * t, ts, [1.0, 1.0, 1.0, 0.9]);
-            let info = format!("X {}  Z {}   Scroll: zoom ({} blocks)   N: mark a waypoint here   Right click a waypoint: remove   M / Esc: close", me.x.floor(), me.z.floor(), (span as i32));
-            centered(b, &info, x + s * 0.5, y + s + 6.0 * sc, ts, [0.9, 0.9, 1.0, 0.85]);
+            // position and help, kept inside the map
+            let pos = format!("X {}  Z {}  ({} blocks)", me.x.floor(), me.z.floor(), span as i32);
+            b.rect(x, y, Batch::text_width(&pos, ts) + 8.0 * sc, 9.0 * ts + 2.0 * sc, [0.0, 0.0, 0.0, 0.45]);
+            b.text_s(&pos, x + 4.0 * sc, y + 3.0 * sc, ts, [0.9, 0.9, 1.0, 0.9]);
+            let lh = 9.0 * ts;
+            b.rect(x, y + s - lh * 2.0 - 4.0 * sc, s, lh * 2.0 + 4.0 * sc, [0.0, 0.0, 0.0, 0.45]);
+            crate::menu::centered_in(b, "Scroll: zoom   N: mark a waypoint here", x + s * 0.5, y + s - lh * 2.0 - 1.0 * sc, ts, s - 8.0 * sc, [0.9, 0.9, 1.0, 0.9]);
+            crate::menu::centered_in(b, "Right click a waypoint: remove   M / Esc: close", x + s * 0.5, y + s - lh - 1.0 * sc, ts, s - 8.0 * sc, [0.9, 0.9, 1.0, 0.9]);
         }
     }
 

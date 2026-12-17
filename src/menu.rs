@@ -133,7 +133,8 @@ fn now_ms() -> u64 {
 }
 
 pub fn ui_scale(st: &Stage) -> f32 {
-    (st.screen_size.1 / 360.0).clamp(1.5, 4.0).round()
+    // whole steps (crisp pixel font), rounded down so every screen keeps at least 360 units of height
+    (st.screen_size.1 / 360.0).min(st.screen_size.0 / 600.0).floor().clamp(1.5, 4.0)
 }
 
 fn slider_value(st: &Stage, id: SliderId) -> (f32, String) {
@@ -232,8 +233,6 @@ pub fn items(st: &Stage) -> Vec<Item> {
             y += bh + gap;
             btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
-            btn(&mut v, y, &format!("Achievements ({}/{})", st.goals.got.len(), crate::quests::ACHIEVEMENTS.len()), Act::OpenAchievements, true);
-            y += bh + gap;
             btn(&mut v, y, "Quit Game", Act::Quit, true);
         }
         Screen::Singleplayer => {
@@ -317,6 +316,8 @@ pub fn items(st: &Stage) -> Vec<Item> {
             y += bh + gap;
             btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
+            btn(&mut v, y, &format!("Achievements ({}/{})", st.goals.got.len(), crate::quests::ACHIEVEMENTS.len()), Act::OpenAchievements, true);
+            y += bh + gap;
             if st.session.is_some() {
                 btn(&mut v, y, &friends_label(st), Act::OpenFriends, true);
                 y += bh + gap;
@@ -331,7 +332,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
                     } else if st.session.is_some() {
                         btn(&mut v, y, "Open to Friends", Act::OpenToFriends, true);
                     } else {
-                        btn(&mut v, y, "Open to Friends  (Sign in first)", Act::OpenToFriends, false);
+                        btn(&mut v, y, "Sign in to play online", Act::OpenToFriends, false);
                     }
                     y += bh + gap;
                     btn(&mut v, y, "Save World", Act::SaveWorld, true);
@@ -923,7 +924,24 @@ pub fn panel(b: &mut Batch, x: f32, y: f32, w: f32, h: f32, u: f32, alpha: f32) 
 }
 
 pub fn centered(b: &mut Batch, s: &str, cx: f32, y: f32, scale: f32, c: [f32; 4]) {
-    b.text_s(s, cx - Batch::text_width(s, scale) * 0.5, y, scale, c);
+    // never wider than the window (or than twice the distance to its nearest edge)
+    let sw = Batch::screen_w();
+    let room = (cx.min(sw - cx) * 2.0 - 8.0).max(40.0);
+    centered_in(b, s, cx, y, scale, room, c);
+}
+
+/// centred text shrunk to fit in `max_w`
+pub fn centered_in(b: &mut Batch, s: &str, cx: f32, y: f32, scale: f32, max_w: f32, c: [f32; 4]) {
+    let sc = Batch::fit(s, scale, max_w);
+    // keep the line on the same middle when it shrinks
+    let dy = (scale - sc) * 3.5;
+    b.text_s(s, cx - Batch::text_width(s, sc) * 0.5, y + dy, sc, c);
+}
+
+/// left-aligned text shrunk to fit in `max_w`
+pub fn text_in(b: &mut Batch, s: &str, x: f32, y: f32, scale: f32, max_w: f32, c: [f32; 4]) {
+    let sc = Batch::fit(s, scale, max_w);
+    b.text_s(s, x, y + (scale - sc) * 3.5, sc, c);
 }
 
 fn draw_items(st: &Stage, b: &mut Batch) {
@@ -942,14 +960,14 @@ fn draw_items(st: &Stage, b: &mut Batch) {
                 b.rect(it.x, it.y, t, it.h, bc);
                 b.rect(it.x + it.w - t, it.y, t, it.h, bc);
                 let tc = if *enabled { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 0.9] };
-                centered(b, label, it.x + it.w * 0.5, it.y + (it.h - 7.0 * u) * 0.5, u, tc);
+                centered_in(b, label, it.x + it.w * 0.5, it.y + (it.h - 7.0 * u) * 0.5, u, it.w - 12.0 * u, tc);
             }
             Kind::Slider(_, label, f) => {
                 b.rect(it.x, it.y, it.w, it.h, if hover { [0.14, 0.14, 0.26, 0.95] } else { [0.08, 0.08, 0.16, 0.9] });
                 b.rect(it.x, it.y, it.w * f, it.h, [0.2, 0.45, 0.6, 0.8]);
                 let kx = it.x + it.w * f - 2.0 * u;
                 b.rect(kx, it.y - u, 4.0 * u, it.h + 2.0 * u, [0.6, 0.95, 1.0, 1.0]);
-                centered(b, label, it.x + it.w * 0.5, it.y + (it.h - 7.0 * u) * 0.5, u, [1.0, 1.0, 1.0, 1.0]);
+                centered_in(b, label, it.x + it.w * 0.5, it.y + (it.h - 7.0 * u) * 0.5, u, it.w - 12.0 * u, [1.0, 1.0, 1.0, 1.0]);
             }
             Kind::Toggle(_, label, on) => {
                 b.rect(it.x, it.y, it.w, it.h, if hover { [0.14, 0.14, 0.26, 0.95] } else { [0.08, 0.08, 0.16, 0.9] });
@@ -960,7 +978,8 @@ fn draw_items(st: &Stage, b: &mut Batch) {
                 b.rect(sx, sy, sw, sh, if *on { [0.2, 0.7, 0.55, 1.0] } else { [0.3, 0.2, 0.25, 1.0] });
                 let kx = if *on { sx + sw - sh } else { sx };
                 b.rect(kx, sy, sh, sh, [0.95, 0.95, 1.0, 1.0]);
-                b.text_s(label, it.x + 6.0 * u, it.y + (it.h - 7.0 * u) * 0.5, u, [1.0, 1.0, 1.0, 1.0]);
+                let room = sx - Batch::text_width("OFF", u) - 12.0 * u - it.x;
+                text_in(b, label, it.x + 6.0 * u, it.y + (it.h - 7.0 * u) * 0.5, u, room, [1.0, 1.0, 1.0, 1.0]);
                 let st_txt = if *on { "ON" } else { "OFF" };
                 b.text_s(st_txt, sx - Batch::text_width(st_txt, u) - 5.0 * u, it.y + (it.h - 7.0 * u) * 0.5, u, if *on { [0.5, 1.0, 0.8, 1.0] } else { [1.0, 0.6, 0.6, 1.0] });
             }
@@ -994,8 +1013,8 @@ fn draw_items(st: &Stage, b: &mut Batch) {
                     b.rect(it.x, it.y, t, it.h, c);
                     b.rect(it.x + it.w - t, it.y, t, it.h, c);
                 }
-                b.text_s(name, it.x + 8.0 * u, it.y + 4.0 * u, u * 1.4, [1.0, 1.0, 1.0, 1.0]);
-                b.text_s(line2, it.x + 8.0 * u, it.y + 17.0 * u, (u * 0.75).max(1.0), [0.75, 0.75, 0.9, 0.9]);
+                text_in(b, name, it.x + 8.0 * u, it.y + 4.0 * u, u * 1.4, it.w - 16.0 * u, [1.0, 1.0, 1.0, 1.0]);
+                text_in(b, line2, it.x + 8.0 * u, it.y + 17.0 * u, (u * 0.75).max(1.0), it.w - 16.0 * u, [0.75, 0.75, 0.9, 0.9]);
             }
             Kind::Swatch(c) => {
                 let t = u.max(1.0);
@@ -1007,7 +1026,8 @@ fn draw_items(st: &Stage, b: &mut Batch) {
 
                     b.text_s(s, it.x - Batch::text_width(s, *scale), it.y, *scale, *c);
                 } else if it.w > 0.0 {
-                    b.text_s(s, it.x, it.y, *scale, *c);
+                    let room = if st.screen == Screen::Achievements { 186.0 * u } else { Batch::screen_w() - it.x - 6.0 };
+                    text_in(b, s, it.x, it.y, *scale, room, *c);
                 } else {
                     centered(b, s, it.x, it.y, *scale, *c);
                 }
@@ -1181,7 +1201,12 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             ) {
                 let top = its.iter().map(|i| i.y).fold(f32::MAX, f32::min);
                 let p = 14.0 * sc;
-                let (l, r) = if st.screen == Screen::Achievements { (w * 0.5 - 205.0 * sc, w * 0.5 + 205.0 * sc) } else { (mn.0, mx.0) };
+                // wide enough for the centred titles too
+                let lw = its.iter().filter_map(|i| match &i.kind {
+                    Kind::Label(s, scale, _) if i.w == 0.0 => Some(Batch::text_width(s, *scale) * 0.5 + 4.0 * sc),
+                    _ => None,
+                }).fold(0.0f32, f32::max);
+                let (l, r) = if st.screen == Screen::Achievements { (w * 0.5 - 205.0 * sc, w * 0.5 + 205.0 * sc) } else { (mn.0.min(w * 0.5 - lw), mx.0.max(w * 0.5 + lw)) };
                 panel(ui, l - p, top - p, r - l + p * 2.0, mx.1 - top + p * 2.0, sc, 1.0);
             }
             draw_items(st, ui);

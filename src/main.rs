@@ -3343,6 +3343,7 @@ impl EventHandler for Stage {
 
     fn resize_event(&mut self, w: f32, h: f32) {
         self.screen_size = (w, h);
+        crate::ui::Batch::set_screen_w(w);
     }
 
     fn raw_mouse_motion(&mut self, dx: f32, dy: f32) {
