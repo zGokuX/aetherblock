@@ -30,6 +30,7 @@ mod farming;
 mod riding;
 mod trade;
 mod map;
+mod friends;
 
 use audio::{Amb, Audio, Sfx};
 use blocks::*;
@@ -124,6 +125,7 @@ pub enum Screen {
     Chest,
     Trade,
     Map,
+    Friends,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -247,6 +249,13 @@ struct Stage {
     skins: HashMap<SkinKey, (TextureId, Arc<character::Skin>)>,
     pub ents: entities::Ents,
     pub farm: farming::Farm,
+    pub social_loaded: bool,
+    pub friends_back: Screen,
+    pub friend_sel: Option<String>,
+    pub chat_msgs: Vec<(bool, String)>,
+    pub friend_input: String,
+    pub msg_input: String,
+    pub friend_note: (String, f64),
     /// the animal we sit on
     pub riding: Option<(u32, character::Species)>,
     /// villager whose stall opens shortly after talking
@@ -495,6 +504,13 @@ impl Stage {
             skins: HashMap::new(),
             ents: entities::Ents::new(),
             farm: Default::default(),
+            social_loaded: false,
+            friends_back: Screen::Title,
+            friend_sel: None,
+            chat_msgs: Vec::new(),
+            friend_input: String::new(),
+            msg_input: String::new(),
+            friend_note: (String::new(), 0.0),
             riding: None,
             trade_with: None,
             trade_open_t: 0.0,
@@ -900,7 +916,7 @@ impl Stage {
 
     /// paused in singleplayer: nothing moves
     pub fn world_frozen(&self) -> bool {
-        self.mp_role().is_none() && self.current_world.is_some() && matches!(self.screen, Screen::Paused | Screen::Settings(_))
+        self.mp_role().is_none() && self.current_world.is_some() && matches!(self.screen, Screen::Paused | Screen::Settings(_) | Screen::Friends)
     }
 
     pub fn close_inventory(&mut self) {
@@ -2505,6 +2521,7 @@ impl EventHandler for Stage {
         self.monster_tick(dt);
         self.riding_tick();
         self.trade_tick(real_dt);
+        self.friends_test_hook();
         self.map_tick();
         self.farm_tick();
         self.furnace_tick(dt);
@@ -3370,6 +3387,10 @@ impl EventHandler for Stage {
             }
             return;
         }
+        if self.screen == Screen::Friends {
+            self.friends_char(c);
+            return;
+        }
         if self.screen == Screen::Multiplayer && self.focus == 3 {
             if self.join_code.len() < 6 && c.is_ascii_alphanumeric() {
                 self.join_code.push(c.to_ascii_uppercase());
@@ -3413,6 +3434,9 @@ impl EventHandler for Stage {
             self.keys.clear();
             self.lmb = false;
             self.rmb = false;
+            return;
+        }
+        if self.screen == Screen::Friends && k != KeyCode::Escape && self.friends_key(k) {
             return;
         }
         if self.screen == Screen::Multiplayer && self.focus == 3 {
@@ -3470,6 +3494,7 @@ impl EventHandler for Stage {
                 Screen::Chest => self.close_chest(),
                 Screen::Trade => self.close_trade(),
                 Screen::Map => self.close_inventory(),
+                Screen::Friends => self.close_friends(),
                 Screen::Paused => {
                     self.start_playing();
                 }
@@ -3591,6 +3616,7 @@ impl Stage {
         matches!(self.screen, Screen::Title | Screen::Singleplayer | Screen::CreateWorld | Screen::Loading)
             || matches!(self.screen, Screen::Multiplayer | Screen::Character)
             || (matches!(self.screen, Screen::Settings(_)) && self.settings_back == Screen::Title)
+            || (self.screen == Screen::Friends && self.friends_back == Screen::Title)
     }
     pub fn quit(&mut self) {
         self.save_now();

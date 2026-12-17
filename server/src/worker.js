@@ -88,6 +88,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS presence (user TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, status TEXT, room TEXT, world TEXT)",
   "CREATE TABLE IF NOT EXISTS invites (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL, room TEXT NOT NULL, created INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, host TEXT NOT NULL, world TEXT, created INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)",
+  "CREATE INDEX IF NOT EXISTS messages_to ON messages (to_user, seen)",
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
@@ -131,7 +133,7 @@ const PAGES = {
 <p>Download the game and its source code on <a href="https://github.com/zGokuX/aetherblock">GitHub</a>.</p>
 <p><a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a></p>`],
   "/privacy": ["Privacy Policy", `<p>When you sign in with Google, AetherBlock receives only a unique account identifier from Google. We do not store your email address, name, photo or any other Google data.</p>
-<p>We store: the player name you choose, your friends list, pending invites, and your online status (last seen time and the world you are playing). This data is used only to run multiplayer and friends features.</p>
+<p>We store: the player name you choose, your friends list, pending invites, your online status (last seen time and the world you are playing) and the private messages you send to friends (deleted after 30 days). This data is used only to run multiplayer and friends features.</p>
 <p>Game traffic between players is relayed through this server and is not stored. Data is not sold or shared with anyone.</p>
 <p>To delete your account and data, open an issue on <a href="https://github.com/zGokuX/aetherblock/issues">GitHub</a> or write to gbuono814@gmail.com.</p>`],
   "/terms": ["Terms of Service", `<p>AetherBlock is provided free of charge and "as is", without warranty of any kind.</p>
@@ -245,11 +247,14 @@ export default {
            WHERE f.a = ? OR f.b = ?`
         ).bind(me.id, me.id, me.id).all();
         const friends = [], incoming = [], outgoing = [];
+        const unreadRows = await env.DB.prepare("SELECT u.name AS name, COUNT(*) AS n FROM messages m JOIN users u ON u.id = m.from_user WHERE m.to_user = ? AND m.seen = 0 GROUP BY m.from_user").bind(me.id).all();
+        const unread = {};
+        for (const u of unreadRows.results) unread[u.name] = u.n;
         for (const r of rows.results) {
           const other = r.a === me.id ? r.bn : r.an;
           if (r.status === "accepted") {
             const online = r.last_seen && r.last_seen > now() - ONLINE_SECS;
-            friends.push({ name: other, online: !!online, status: online ? r.pst : "offline", room: online ? r.room : null, world: online ? r.world : null });
+            friends.push({ name: other, online: !!online, status: online ? r.pst : "offline", room: online ? r.room : null, world: online ? r.world : null, unread: unread[other] || 0 });
           } else if (r.b === me.id) incoming.push(other);
           else outgoing.push(other);
         }
@@ -276,6 +281,40 @@ export default {
         await env.DB.prepare("UPDATE friends SET status = 'accepted' WHERE a = ? AND b = ?").bind(u.id, me.id).run();
         return json({ ok: true });
       }
+      if (p === "/friends/decline" && req.method === "POST") {
+        const { name } = await req.json();
+        const u = await userByName(env, name || "");
+        if (!u) return err("No player called " + name);
+        await env.DB.prepare("DELETE FROM friends WHERE a = ? AND b = ? AND status = 'pending'").bind(u.id, me.id).run();
+        return json({ ok: true });
+      }
+
+      // ---- private messages between friends (kept 30 days)
+      if (p === "/messages" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const text = String(b.text || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 240);
+        if (!text) return err("Empty message");
+        const u = await userByName(env, b.name || "");
+        if (!u) return err("No player called " + b.name);
+        if (!(await areFriends(env, me.id, u.id))) return err("You can only write to friends");
+        const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE from_user = ? AND created > ?").bind(me.id, now() - 60).first();
+        if (recent && recent.n >= 20) return err("Slow down a little", 429);
+        await env.DB.prepare("INSERT INTO messages (from_user, to_user, text, created) VALUES (?, ?, ?, ?)").bind(me.id, u.id, text, now()).run();
+        await env.DB.prepare("DELETE FROM messages WHERE created < ?").bind(now() - 30 * 86400).run();
+        return json({ ok: true });
+      }
+      if (p === "/messages" && req.method === "GET") {
+        const u = await userByName(env, url.searchParams.get("with") || "");
+        if (!u) return err("No such player");
+        if (!(await areFriends(env, me.id, u.id))) return err("You can only write to friends");
+        const rows = await env.DB.prepare(
+          "SELECT id, from_user, text, created FROM messages WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?) ORDER BY id DESC LIMIT 60"
+        ).bind(me.id, u.id, u.id, me.id).all();
+        await env.DB.prepare("UPDATE messages SET seen = 1 WHERE from_user = ? AND to_user = ? AND seen = 0").bind(u.id, me.id).run();
+        const messages = rows.results.reverse().map((m) => ({ mine: m.from_user === me.id, text: m.text, at: m.created }));
+        return json({ messages });
+      }
+
       if (p === "/friends/remove" && req.method === "POST") {
         const { name } = await req.json();
         const u = await userByName(env, name || "");

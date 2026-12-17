@@ -59,18 +59,67 @@ pub struct FriendInfo {
     pub status: String,
     pub room: Option<String>,
     pub world: Option<String>,
+    /// messages from them not read yet
+    pub unread: u32,
 }
 
 #[derive(Clone, Default)]
 pub struct SocialData {
     pub friends: Vec<FriendInfo>,
     pub invites: Vec<(i64, String, String, String)>,
+    /// friend requests waiting for an answer
+    pub incoming: Vec<String>,
+}
+
+impl SocialData {
+    /// things waiting for you: requests, invites, unread messages
+    pub fn pending(&self) -> u32 {
+        self.incoming.len() as u32 + self.invites.len() as u32 + self.friends.iter().map(|f| f.unread).sum::<u32>()
+    }
 }
 
 pub enum MpMsg {
     Room(Result<String, String>),
     Social(SocialData),
+    /// a friends action finished: fresh friends list and a message to show
+    SocialInfo(SocialData, String),
+    /// conversation with a friend: (name, [(mine, text)]) or an error
+    Chat(String, Result<Vec<(bool, String)>, String>),
     Info(String),
+}
+
+/// friends, requests and invites from the server
+pub fn fetch_social(s: &net::Session) -> SocialData {
+    let mut d = SocialData::default();
+    if let Ok(r) = crate::http::api(&s.api, &s.token, "GET", "/friends", None) {
+        let j = r.json();
+        for f in j["friends"].as_array().cloned().unwrap_or_default() {
+            d.friends.push(FriendInfo {
+                name: f["name"].as_str().unwrap_or("").into(),
+                online: f["online"].as_bool().unwrap_or(false),
+                status: f["status"].as_str().unwrap_or("").into(),
+                room: f["room"].as_str().map(|x| x.to_string()),
+                world: f["world"].as_str().map(|x| x.to_string()),
+                unread: f["unread"].as_u64().unwrap_or(0) as u32,
+            });
+        }
+        d.incoming = j["incoming"].as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
+    }
+    if let Ok(r) = crate::http::api(&s.api, &s.token, "GET", "/invites", None) {
+        for i in r.json()["invites"].as_array().cloned().unwrap_or_default() {
+            d.invites.push((i["id"].as_i64().unwrap_or(0), i["from_name"].as_str().unwrap_or("").into(), i["room"].as_str().unwrap_or("").into(), i["world"].as_str().unwrap_or("").into()));
+        }
+    }
+    d
+}
+
+/// a conversation with a friend
+pub fn fetch_chat(s: &net::Session, name: &str) -> Result<Vec<(bool, String)>, String> {
+    let r = crate::http::api(&s.api, &s.token, "GET", &format!("/messages?with={}", crate::http::urlencode(name)), None)?;
+    if !r.ok() {
+        return Err(r.error());
+    }
+    Ok(r.json()["messages"].as_array().cloned().unwrap_or_default().iter().map(|m| (m["mine"].as_bool().unwrap_or(false), m["text"].as_str().unwrap_or("").to_string())).collect())
 }
 
 pub struct ChatLine {
@@ -91,7 +140,7 @@ impl Stage {
         }
     }
 
-    fn spawn_http<F: FnOnce(&net::Session) -> MpMsg + Send + 'static>(&self, f: F) {
+    pub fn spawn_http<F: FnOnce(&net::Session) -> MpMsg + Send + 'static>(&self, f: F) {
         let Some(s) = self.session.clone() else { return };
         let tx = self.mp_tx.clone();
         std::thread::spawn(move || {
@@ -171,26 +220,7 @@ impl Stage {
 
     pub fn mp_refresh_social(&mut self) {
         self.social_t = miniquad::date::now();
-        self.spawn_http(|s| {
-            let mut d = SocialData::default();
-            if let Ok(r) = crate::http::api(&s.api, &s.token, "GET", "/friends", None) {
-                for f in r.json()["friends"].as_array().cloned().unwrap_or_default() {
-                    d.friends.push(FriendInfo {
-                        name: f["name"].as_str().unwrap_or("").into(),
-                        online: f["online"].as_bool().unwrap_or(false),
-                        status: f["status"].as_str().unwrap_or("").into(),
-                        room: f["room"].as_str().map(|x| x.to_string()),
-                        world: f["world"].as_str().map(|x| x.to_string()),
-                    });
-                }
-            }
-            if let Ok(r) = crate::http::api(&s.api, &s.token, "GET", "/invites", None) {
-                for i in r.json()["invites"].as_array().cloned().unwrap_or_default() {
-                    d.invites.push((i["id"].as_i64().unwrap_or(0), i["from_name"].as_str().unwrap_or("").into(), i["room"].as_str().unwrap_or("").into(), i["world"].as_str().unwrap_or("").into()));
-                }
-            }
-            MpMsg::Social(d)
-        });
+        self.spawn_http(|s| MpMsg::Social(fetch_social(s)));
     }
 
     fn presence(&mut self) {
@@ -311,7 +341,26 @@ impl Stage {
                     self.presence();
                 }
                 MpMsg::Room(Err(e)) => self.say(&e),
-                MpMsg::Social(d) => self.social = d,
+                MpMsg::Social(d) => self.set_social(d),
+                MpMsg::SocialInfo(d, msg) => {
+                    self.set_social(d);
+                    if !msg.is_empty() {
+                        self.friend_note = (msg, miniquad::date::now());
+                    }
+                }
+                MpMsg::Chat(name, res) => {
+                    if self.friend_sel.as_deref() == Some(name.as_str()) {
+                        match res {
+                            Ok(m) => {
+                                self.chat_msgs = m;
+                                if let Some(f) = self.social.friends.iter_mut().find(|f| f.name == name) {
+                                    f.unread = 0;
+                                }
+                            }
+                            Err(e) => self.friend_note = (e, miniquad::date::now()),
+                        }
+                    }
+                }
                 MpMsg::Info(s) => {
                     if !s.is_empty() {
                         self.say(&s);
@@ -323,8 +372,13 @@ impl Stage {
         if self.session.is_some() && wall - self.presence_t > 30.0 {
             self.presence();
         }
-        if self.session.is_some() && matches!(self.screen, Screen::Multiplayer | Screen::Invite) && wall - self.social_t > 8.0 {
+        // friends: quick updates while their screen is open, slower in the background
+        let every = if matches!(self.screen, Screen::Friends | Screen::Multiplayer | Screen::Invite) { 4.0 } else { 20.0 };
+        if self.session.is_some() && wall - self.social_t > every {
             self.mp_refresh_social();
+            if self.screen == Screen::Friends {
+                self.friend_chat_refresh();
+            }
         }
 
         let Some(mut m) = self.mp.take() else { return };

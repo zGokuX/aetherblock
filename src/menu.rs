@@ -74,6 +74,37 @@ pub enum Act {
     LookDone,
     ToggleMode,
     Respawn,
+    OpenFriends,
+    FriendsBack,
+    FriendAdd,
+    FriendAccept(usize),
+    FriendDecline(usize),
+    FriendChat(usize),
+    FriendRemove,
+    ChatSend,
+}
+
+/// "Friends" with how many things are waiting
+fn friends_label(st: &Stage) -> String {
+    let n = st.social.pending();
+    if n > 0 {
+        format!("Friends  (+{})", n)
+    } else {
+        "Friends".to_string()
+    }
+}
+
+/// (left panel x, right panel x, top, left width, right width, height)
+pub fn friends_layout(st: &Stage) -> (f32, f32, f32, f32, f32, f32) {
+    let u = ui_scale(st);
+    let (w, h) = st.screen_size;
+    let lw = (210.0 * u).min(w * 0.4);
+    let rw = (300.0 * u).min(w * 0.55);
+    let gap = 12.0 * u;
+    let x0 = w * 0.5 - (lw + gap + rw) * 0.5;
+    let top = h * 0.1 + 24.0 * u;
+    let ph = h - top - 60.0 * u;
+    (x0, x0 + lw + gap, top, lw, rw, ph)
 }
 
 pub enum Kind {
@@ -194,6 +225,8 @@ pub fn items(st: &Stage) -> Vec<Item> {
             y += bh + gap;
             btn(&mut v, y, "Multiplayer", Act::Multiplayer, true);
             y += bh + gap;
+            btn(&mut v, y, &friends_label(st), Act::OpenFriends, st.session.is_some());
+            y += bh + gap;
             btn(&mut v, y, "Character", Act::Character, true);
             y += bh + gap;
             btn(&mut v, y, "Options", Act::OpenSettings, true);
@@ -281,6 +314,10 @@ pub fn items(st: &Stage) -> Vec<Item> {
             y += bh + gap;
             btn(&mut v, y, "Options", Act::OpenSettings, true);
             y += bh + gap;
+            if st.session.is_some() {
+                btn(&mut v, y, &friends_label(st), Act::OpenFriends, true);
+                y += bh + gap;
+            }
             match st.mp_role() {
                 Some(crate::mp::Role::Client) => {
                     btn(&mut v, y, "Disconnect", Act::QuitToTitle, true);
@@ -340,6 +377,113 @@ pub fn items(st: &Stage) -> Vec<Item> {
             let half = (pw - gap) * 0.5;
             v.push(Item { x: x0, y, w: half, h: bh, kind: Kind::Button("Randomize".into(), Act::LookRandom, true) });
             v.push(Item { x: x0 + half + gap, y, w: half, h: bh, kind: Kind::Button("Done".into(), Act::LookDone, true) });
+        }
+        Screen::Friends => {
+            let (lx, rx, top, lw, rw, ph) = friends_layout(st);
+            let rh = 18.0 * u;
+            let small = (u * 0.75).max(1.0);
+            v.push(Item { x: cx, y: top - 22.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("Friends".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
+            let pad = 8.0 * u;
+            let x = lx + pad;
+            let iw = lw - pad * 2.0;
+            let mut y = top + pad;
+            // add a friend
+            v.push(Item { x, y, w: 1.0, h: 0.0, kind: Kind::Label("Add a friend".into(), small, [0.85, 0.85, 1.0, 1.0]) });
+            y += 10.0 * u;
+            v.push(Item { x, y, w: iw - 46.0 * u, h: rh, kind: Kind::TextField(4, "Player name".into(), st.friend_input.clone(), st.focus == 4) });
+            v.push(Item { x: x + iw - 42.0 * u, y, w: 42.0 * u, h: rh, kind: Kind::Button("Add".into(), Act::FriendAdd, !st.friend_input.is_empty()) });
+            y += rh + 8.0 * u;
+            let bottom = top + ph - pad;
+            // requests
+            for (i, n) in st.social.incoming.iter().enumerate().take(3) {
+                v.push(Item { x, y, w: 1.0, h: 0.0, kind: Kind::Label(n.clone(), u, [1.0, 0.9, 0.5, 1.0]) });
+                v.push(Item { x, y: y + 9.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("Friend request".into(), small, [1.0, 0.9, 0.6, 0.9]) });
+                v.push(Item { x: x + iw - 72.0 * u, y, w: 50.0 * u, h: rh, kind: Kind::Button("Accept".into(), Act::FriendAccept(i), true) });
+                v.push(Item { x: x + iw - 20.0 * u, y, w: 20.0 * u, h: rh, kind: Kind::Button("X".into(), Act::FriendDecline(i), true) });
+                y += rh + 4.0 * u;
+            }
+            // world invites
+            for (i, inv) in st.social.invites.iter().enumerate().take(3) {
+                let txt = format!("Invite to {}", if inv.3.is_empty() { "their world" } else { &inv.3 });
+                v.push(Item { x, y, w: 1.0, h: 0.0, kind: Kind::Label(inv.1.clone(), u, [0.6, 1.0, 0.7, 1.0]) });
+                v.push(Item { x, y: y + 9.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(txt, small, [0.6, 1.0, 0.75, 0.9]) });
+                v.push(Item { x: x + iw - 72.0 * u, y, w: 50.0 * u, h: rh, kind: Kind::Button("Join".into(), Act::AcceptInvite(i), true) });
+                v.push(Item { x: x + iw - 20.0 * u, y, w: 20.0 * u, h: rh, kind: Kind::Button("X".into(), Act::DismissInvite(i), true) });
+                y += rh + 4.0 * u;
+            }
+            y += 4.0 * u;
+            v.push(Item { x, y, w: 1.0, h: 0.0, kind: Kind::Label(format!("Your friends ({})", st.social.friends.len()), small, [0.6, 0.95, 1.0, 1.0]) });
+            y += 11.0 * u;
+            if st.social.friends.is_empty() {
+                v.push(Item { x, y: y + 2.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("No friends yet".into(), small, [0.8, 0.8, 0.9, 0.9]) });
+            }
+            let mut fr: Vec<(usize, &crate::mp::FriendInfo)> = st.social.friends.iter().enumerate().collect();
+            fr.sort_by_key(|(_, f)| (f.unread == 0, !f.online, f.name.to_lowercase()));
+            for (i, f) in fr {
+                if y + rh > bottom {
+                    break;
+                }
+                let sel = st.friend_sel.as_deref() == Some(f.name.as_str());
+                let status = if !f.online { "Offline".to_string() } else if let Some(w) = &f.world { if f.room.is_some() { format!("In {} - open", w) } else { f.status.clone() } } else { f.status.clone() };
+                let dot = if f.online { [0.35, 1.0, 0.45, 1.0] } else { [0.45, 0.45, 0.5, 1.0] };
+                v.push(Item { x, y: y + 2.0 * u, w: 5.0 * u, h: 5.0 * u, kind: Kind::Swatch(dot) });
+                v.push(Item { x: x + 8.0 * u, y, w: 1.0, h: 0.0, kind: Kind::Label(f.name.clone(), u, if sel { [0.5, 0.95, 1.0, 1.0] } else if f.online { [1.0, 1.0, 1.0, 1.0] } else { [0.65, 0.65, 0.75, 0.95] }) });
+                v.push(Item { x: x + 8.0 * u, y: y + 9.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(status, small, [0.7, 0.75, 0.9, 0.9]) });
+                let label = if f.unread > 0 { format!("Chat +{}", f.unread) } else { "Chat".to_string() };
+                v.push(Item { x: x + iw - 52.0 * u, y, w: 52.0 * u, h: rh, kind: Kind::Button(label, Act::FriendChat(i), !sel) });
+                if f.online && f.room.is_some() && st.mp.is_none() {
+                    v.push(Item { x: x + iw - 92.0 * u, y, w: 38.0 * u, h: rh, kind: Kind::Button("Join".into(), Act::JoinFriend(i), true) });
+                }
+                y += rh + 4.0 * u;
+            }
+            // conversation
+            let x = rx + pad;
+            let iw = rw - pad * 2.0;
+            let mut y = top + pad;
+            match &st.friend_sel {
+                None => {
+                    v.push(Item { x: rx + rw * 0.5, y: top + ph * 0.45, w: 0.0, h: 0.0, kind: Kind::Label("Pick a friend to chat with".into(), u, [0.8, 0.8, 0.95, 0.9]) });
+                }
+                Some(name) => {
+                    v.push(Item { x, y, w: 1.0, h: 0.0, kind: Kind::Label(format!("Chat with {}", name), u * 1.2, [1.0, 0.85, 0.5, 1.0]) });
+                    v.push(Item { x: x + iw - 52.0 * u, y: y - 2.0 * u, w: 52.0 * u, h: 14.0 * u, kind: Kind::Button("Remove".into(), Act::FriendRemove, true) });
+                    y += 16.0 * u;
+                    let input_y = top + ph - pad - rh;
+                    let line_h = 9.5 * small;
+                    let max_lines = (((input_y - 6.0 * u) - y) / line_h).floor().max(1.0) as usize;
+                    let chars = ((iw / (6.0 * small)) as usize).max(10);
+                    let mut lines: Vec<(bool, String)> = Vec::new();
+                    for (mine, text) in &st.chat_msgs {
+                        for (k, l) in crate::friends::wrap(text, chars - 2).into_iter().enumerate() {
+                            let _ = k;
+                            lines.push((*mine, l));
+                        }
+                    }
+                    if lines.is_empty() {
+                        v.push(Item { x: rx + rw * 0.5, y: y + 20.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("No messages yet - say hi!".into(), small, [0.8, 0.8, 0.95, 0.85]) });
+                    }
+                    let start = lines.len().saturating_sub(max_lines);
+                    for (mine, l) in &lines[start..] {
+                        if *mine {
+                            v.push(Item { x: x + iw, y, w: -1.0, h: 0.0, kind: Kind::Label(l.clone(), small, [0.6, 0.95, 1.0, 1.0]) });
+                        } else {
+                            v.push(Item { x, y, w: 1.0, h: 0.0, kind: Kind::Label(l.clone(), small, [1.0, 1.0, 1.0, 1.0]) });
+                        }
+                        y += line_h;
+                    }
+                    let shown: String = {
+                        let n = st.msg_input.chars().count();
+                        let room = ((iw - 56.0 * u) / (6.0 * u)) as usize;
+                        st.msg_input.chars().skip(n.saturating_sub(room.max(4))).collect()
+                    };
+                    v.push(Item { x, y: input_y, w: iw - 52.0 * u, h: rh, kind: Kind::TextField(5, "Write a message".into(), shown, st.focus == 5) });
+                    v.push(Item { x: x + iw - 48.0 * u, y: input_y, w: 48.0 * u, h: rh, kind: Kind::Button("Send".into(), Act::ChatSend, !st.msg_input.trim().is_empty()) });
+                }
+            }
+            if !st.friend_note.0.is_empty() && miniquad::date::now() - st.friend_note.1 < 5.0 {
+                v.push(Item { x: cx, y: top + ph + 6.0 * u, w: 0.0, h: 0.0, kind: Kind::Label(st.friend_note.0.clone(), u, [1.0, 0.9, 0.55, 1.0]) });
+            }
+            btn(&mut v, top + ph + 20.0 * u, "Back", Act::FriendsBack, true);
         }
         Screen::Invite => {
             let top = h * 0.12;
@@ -630,6 +774,34 @@ fn do_act(st: &mut Stage, a: Act) {
                 st.mp_refresh_social();
             }
         }
+        Act::OpenFriends => st.open_friends(),
+        Act::FriendsBack => st.close_friends(),
+        Act::FriendAdd => {
+            let n = std::mem::take(&mut st.friend_input);
+            st.friend_op("/friends/add", n);
+        }
+        Act::FriendAccept(i) => {
+            if let Some(n) = st.social.incoming.get(i).cloned() {
+                st.friend_op("/friends/accept", n);
+            }
+        }
+        Act::FriendDecline(i) => {
+            if let Some(n) = st.social.incoming.get(i).cloned() {
+                st.friend_op("/friends/decline", n);
+            }
+        }
+        Act::FriendChat(i) => {
+            if let Some(n) = st.social.friends.get(i).map(|f| f.name.clone()) {
+                st.friend_select(n);
+            }
+        }
+        Act::FriendRemove => {
+            if let Some(n) = st.friend_sel.take() {
+                st.chat_msgs.clear();
+                st.friend_op("/friends/remove", n);
+            }
+        }
+        Act::ChatSend => st.friend_send(),
         Act::JoinFriend(i) => {
             if let Some(code) = st.social.friends.get(i).and_then(|f| f.room.clone()) {
                 st.mp_join(&code);
@@ -847,6 +1019,10 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             }
             let ver = concat!("AetherBlock v", env!("CARGO_PKG_VERSION"));
             ui.text_s(ver, 10.0, h - 10.0 * sc - 10.0, sc, [0.7, 0.7, 0.8, 0.8]);
+        } else if st.screen == Screen::Friends {
+            let (lx, rx, top, lw, rw, ph) = friends_layout(st);
+            panel(ui, lx, top, lw, ph, sc, 1.0);
+            panel(ui, rx, top, rw, ph, sc, 1.0);
         } else if st.screen != Screen::Loading {
             let its = items(st);
             let boxes: Vec<&Item> = its.iter().filter(|i| i.w > 1.0).collect();
@@ -953,6 +1129,13 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
         Screen::Chest => {
             ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.5]);
             draw_chest(st, ui, icons);
+        }
+        Screen::Friends => {
+            ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.55]);
+            let (lx, rx, top, lw, rw, ph) = friends_layout(st);
+            panel(ui, lx, top, lw, ph, sc, 1.0);
+            panel(ui, rx, top, rw, ph, sc, 1.0);
+            draw_items(st, ui);
         }
         Screen::Trade => {
             ui.rect(0.0, 0.0, w, h, [0.02, 0.02, 0.06, 0.5]);

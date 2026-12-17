@@ -1,3 +1,13 @@
+v0.18.0 - Friends inside the game
+- New Friends screen, right in the game: from the main menu, or from the pause menu while you play
+  - see all your friends, who is online and what they are doing, and join an open world with one click
+  - friend requests: accept or decline them here, and add new friends by typing their name
+  - world invites: join or dismiss them
+  - private messages: pick a friend and chat with them without being in a world; messages wait for them if they are offline
+- The Friends button shows how many things are waiting for you, for example "Friends (+3)": new messages, friend requests and invites. Each friend shows "Chat +2" when they wrote to you
+- While you play, a line in the chat tells you when a friend writes to you or wants to be your friend
+- Messages are kept for 30 days and only friends can write to each other
+
 v0.17.0 - Riders, monsters and farmers (big update)
 - Riding: tame a wild horse or camel by feeding it (wheat, apples or carrots) until hearts appear, put a saddle on it and right-click to climb on. Steer with the movement keys, Ctrl to gallop, Space to jump (horses clear two blocks), Shift to get off. Works in third person too, and in multiplayer everyone sees you ride. In creative every horse is ready to ride
 - Monsters come out at night and in dark caves (survival):
