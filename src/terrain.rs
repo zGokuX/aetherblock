@@ -155,6 +155,8 @@ pub enum Biome {
     Taiga,
     River,
     SnowyPeaks,
+    Volcanic,
+    Deadlands,
 }
 
 impl Biome {
@@ -171,6 +173,8 @@ impl Biome {
             Biome::Taiga => "Pinewood Taiga",
             Biome::River => "River",
             Biome::SnowyPeaks => "Frozen Summits",
+            Biome::Volcanic => "Cinderpeak Wastes",
+            Biome::Deadlands => "Withered Barrens",
         }
     }
 }
@@ -188,6 +192,7 @@ pub struct Generator {
     detail: Perlin,
     ero: Perlin,
     river: Perlin,
+    special: Perlin,
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -214,7 +219,26 @@ fn spline(x: f32, pts: &[(f32, f32)]) -> f32 {
 pub struct Column {
     pub height: i32,
     pub biome: Biome,
+    /// volcanic lava: surface of a crater lake / lava pool above `height` (0 = none)
+    pub lava: i32,
+    /// a lava stream runs over this column's surface
+    pub lava_flow: bool,
+    /// 0..1 how close to a volcano's crater (for rock colours, vents, smoke)
+    pub volcano: f32,
 }
+
+/// one volcano: centre, base radius, height above the land, crater radius
+#[derive(Clone, Copy, Debug)]
+pub struct Volcano {
+    pub x: i32,
+    pub z: i32,
+    pub r: f32,
+    pub h: f32,
+    pub crater: f32,
+    pub seed: u32,
+}
+
+pub const VOLCANO_CELL: i32 = 300;
 
 impl Generator {
     pub fn new(seed: u64) -> Self {
@@ -231,7 +255,38 @@ impl Generator {
             detail: Perlin::new(seed.wrapping_add(8)),
             ero: Perlin::new(seed.wrapping_add(9)),
             river: Perlin::new(seed.wrapping_add(10)),
+            special: Perlin::new(seed.wrapping_add(11)),
         }
+    }
+
+    /// -1..1 noise that decides where the volcanic (high) and dead (low) lands are
+    pub fn special_at(&self, x: f32, z: f32) -> f32 {
+        self.special.fbm2(x / 1300.0 + 17.0, z / 1300.0 - 41.0, 3) * 2.2
+    }
+
+    /// the volcano of a grid cell, if it has one
+    pub fn volcano_in(&self, gx: i32, gz: i32) -> Option<Volcano> {
+        let s = self.seed as u32;
+        let hh = hash2(gx, gz, s + 4100);
+        let x = gx * VOLCANO_CELL + 60 + (hh % (VOLCANO_CELL as u32 - 120)) as i32;
+        let z = gz * VOLCANO_CELL + 60 + ((hh >> 12) % (VOLCANO_CELL as u32 - 120)) as i32;
+        if self.special_at(x as f32, z as f32) < 0.5 {
+            return None;
+        }
+        let r = |k: i32| rnd(hash2(gx * 31 + k, gz * 17 - k, s + 4101));
+        Some(Volcano { x, z, r: 62.0 + r(1) * 34.0, h: 72.0 + r(2) * 50.0, crater: 8.0 + r(3) * 5.0, seed: hh })
+    }
+
+    pub fn volcanoes_near(&self, x: i32, z: i32, pad: i32) -> Vec<Volcano> {
+        let mut v = Vec::new();
+        for gz in (z - pad).div_euclid(VOLCANO_CELL)..=(z + pad).div_euclid(VOLCANO_CELL) {
+            for gx in (x - pad).div_euclid(VOLCANO_CELL)..=(x + pad).div_euclid(VOLCANO_CELL) {
+                if let Some(vo) = self.volcano_in(gx, gz) {
+                    v.push(vo);
+                }
+            }
+        }
+        v
     }
 
     pub fn column(&self, x: i32, z: i32) -> Column {
@@ -260,17 +315,76 @@ impl Generator {
         let small = self.detail.n2(xf / 28.0, zf / 28.0) * (0.6 + rough * 0.12);
         let mut h = base + hills + peaks + small;
 
+        // ---- volcanic and dead lands (only inland, away from big mountain ranges)
+        let sp = self.special_at(xf, zf) * inland * (1.0 - smoothstep(0.3, 0.7, mamt));
+        let mut lava = 0;
+        let mut lava_flow = false;
+        let mut vol_k = 0.0f32;
+        if sp > 0.3 {
+            // rough, broken ground
+            let k = smoothstep(0.3, 0.55, sp);
+            h += (1.0 - (self.detail.fbm2(wx / 60.0, wz / 60.0, 3) * 2.0).abs()) * 7.0 * k - 2.0 * k;
+            // lava pools in the lowlands
+            let pool = self.detail.n2(wx / 55.0 + 400.0, wz / 55.0 - 90.0);
+            if pool > 0.45 && k > 0.5 {
+                let depth = ((pool - 0.45) * 30.0).min(4.0);
+                let surf = h.round();
+                h -= depth + 1.0;
+                lava = surf as i32 - 1;
+            }
+        }
+        for vo in self.volcanoes_near(x, z, 130) {
+            let (dx, dz) = (xf - vo.x as f32, zf - vo.z as f32);
+            let d = (dx * dx + dz * dz).sqrt();
+            // wobbly outline and ridges running down the sides
+            let ang = dz.atan2(dx);
+            let wob = 1.0 + 0.12 * self.detail.n2(ang * 2.0 + vo.seed as f32 * 0.001, 3.3);
+            let rr = vo.r * wob;
+            if d >= rr {
+                continue;
+            }
+            let f = 1.0 - d / rr;
+            let ridge = 1.0 + 0.08 * (ang * 9.0 + self.detail.n2(xf / 30.0, zf / 30.0) * 2.0).sin() * f;
+            let cone = vo.h * f.powf(1.55) * ridge;
+            let rim_f = 1.0 - vo.crater / rr;
+            let rim = vo.h * rim_f.powf(1.55);
+            let land = h;
+            let top = if d < vo.crater {
+                // the crater: a bowl with a lake of lava
+                let bowl = rim - (vo.crater - d) * 1.6;
+                lava = (land + rim - 5.0) as i32;
+                bowl.max(rim - 14.0)
+            } else {
+                cone
+            };
+            h = land + top * smoothstep(0.0, 0.12, f).max(if d < vo.crater { 1.0 } else { 0.0 });
+            vol_k = vol_k.max(f);
+            // lava streams pouring down from the rim
+            let streams = 5.0 + (vo.seed % 3) as f32;
+            let a = (ang / std::f32::consts::TAU * streams + self.detail.n2(d / 25.0, vo.seed as f32 * 0.01) * 0.6 + (vo.seed % 97) as f32 * 0.1).fract();
+            if d > vo.crater + 1.0 && d < rr * 0.8 && (a - 0.5).abs() < 0.022 + 0.02 * (1.0 - d / rr) {
+                lava_flow = true;
+            }
+        }
+
         // rivers: winding channels cut down to sea level (not through big mountains)
         let rv = self.river.fbm2(wx / 900.0, wz / 900.0, 3).abs();
         let rw = 0.011;
         let mut river = 0.0;
-        if cont > -0.12 && rv < rw * 2.5 {
+        if cont > -0.12 && rv < rw * 2.5 && vol_k <= 0.0 {
             river = smoothstep(rw * 2.5, rw * 0.6, rv) * (1.0 - smoothstep(0.15, 0.55, mamt));
             let bed = SEA as f32 - 3.0 - smoothstep(rw, 0.0, rv) * 3.0;
             h = h + (bed - h).min(0.0) * river;
         }
         let h = if h > 300.0 { 300.0 + (h - 300.0) * 0.45 } else { h };
         let height = (h as i32).clamp(6, CH as i32 - 24);
+        // lava never stands in a tall column (e.g. where a river cut the ground away)
+        if lava > 0 && (lava - height > 12 || river > 0.2) {
+            lava = 0;
+        }
+        if river > 0.2 {
+            lava_flow = false;
+        }
 
         let temp = self.temp.fbm2(xf / 1100.0, zf / 1100.0, 3) * 2.0 - (height - 90).max(0) as f32 * 0.008;
         let hum = self.hum.fbm2(xf / 900.0, zf / 900.0, 3) * 2.0;
@@ -282,6 +396,10 @@ impl Generator {
             Biome::River
         } else if height <= SEA + 1 && cont < -0.02 && temp > -0.35 {
             Biome::Beach
+        } else if vol_k > 0.02 || sp > 0.38 {
+            Biome::Volcanic
+        } else if sp < -0.38 {
+            Biome::Deadlands
         } else if height > 175 {
             Biome::SnowyPeaks
         } else if mamt > 0.35 && height > 105 {
@@ -297,7 +415,7 @@ impl Generator {
         } else {
             Biome::Plains
         };
-        Column { height, biome }
+        Column { height, biome, lava, lava_flow, volcano: vol_k }
     }
 
     /// lowest-level cave test (no water checks)
@@ -358,6 +476,7 @@ impl Generator {
         const RW: usize = CW + 2 * M as usize;
         let mut hgt = vec![0i32; RW * RW];
         let mut bio = vec![Biome::Plains; RW * RW];
+        let mut lav = vec![(0i32, false, 0.0f32); RW * RW];
         let s = self.seed as u32;
         let bx = cx * CW as i32;
         let bz = cz * CW as i32;
@@ -366,10 +485,12 @@ impl Generator {
                 let c = self.column(bx + x as i32 - M, bz + z as i32 - M);
                 hgt[z * RW + x] = c.height;
                 bio[z * RW + x] = c.biome;
+                lav[z * RW + x] = (c.lava, c.lava_flow, c.volcano);
             }
         }
         let rh = |lx: i32, lz: i32| hgt[((lz + M) as usize) * RW + (lx + M) as usize];
         let rb = |lx: i32, lz: i32| bio[((lz + M) as usize) * RW + (lx + M) as usize];
+        let rl = |lx: i32, lz: i32| lav[((lz + M) as usize) * RW + (lx + M) as usize];
 
         let lake_level = 11;
         for lz in 0..CW {
@@ -407,15 +528,44 @@ impl Generator {
                     Biome::Mountains => {
                         if rnd(hash2(wx / 3, wz / 3, s + 8)) < 0.12 { (GRAVEL, STONE, 2) } else { (GRASS, DIRT, 2) }
                     }
+                    Biome::Volcanic => {
+                        // ash plains, dark basalt and porous scoria; near the crater it gets hotter
+                        let vk = rl(lx as i32, lz as i32).2;
+                        let n = self.detail.n2(wx as f32 / 22.0, wz as f32 / 22.0);
+                        let r = rnd(hash2(wx, wz, s + 41));
+                        if vk > 0.82 {
+                            if r < 0.12 { (MAGMA, BASALT, 3) } else if r < 0.3 { (OBSIDIAN, BASALT, 3) } else { (SCORIA, BASALT, 3) }
+                        } else if vk > 0.35 {
+                            if n > 0.25 { (BASALT, BASALT, 4) } else if r < 0.04 { (MAGMA, SCORIA, 3) } else { (SCORIA, BASALT, 3) }
+                        } else if n > 0.3 {
+                            (BASALT, BASALT, 3)
+                        } else if n < -0.35 {
+                            (SCORIA, BASALT, 3)
+                        } else {
+                            (ASH, ASH, 3)
+                        }
+                    }
+                    Biome::Deadlands => {
+                        let r = rnd(hash2(wx / 2, wz / 2, s + 42));
+                        if r < 0.08 { (GRAVEL, DIRT, 3) } else if r < 0.14 { (DIRT, DIRT, 3) } else { (DEAD_GRASS, DIRT, 4) }
+                    }
                     _ => (GRASS, DIRT, 4),
                 };
                 // steep slopes become bare rock cliffs
                 let cliff = slope >= 4 || (slope >= 3 && h > 100);
                 if cliff && top != SAND && top != GRAVEL {
-                    let rock = if biome == Biome::Desert { SANDSTONE } else { STONE };
+                    let rock = match biome {
+                        Biome::Desert => SANDSTONE,
+                        Biome::Volcanic => {
+                            if rnd(hash2(wx, wz / 2, s + 43)) < 0.5 { BASALT } else { SCORIA }
+                        }
+                        _ => STONE,
+                    };
                     top = rock;
                     filler = rock;
                     fill_depth = 1;
+                } else if biome == Biome::Volcanic {
+                    // no snow on hot ground
                 } else if h > snow_line && top != SAND {
                     top = SNOW;
                     filler = STONE;
@@ -446,6 +596,30 @@ impl Generator {
                     };
                     b[i] = blk;
                 }
+                // volcanic lava: crater lakes, pools and streams running down the slopes
+                let (lava_top, flow, vk) = rl(lx as i32, lz as i32);
+                if biome == Biome::Volcanic || lava_top > 0 {
+                    if lava_top > h {
+                        for y in (h + 1)..=lava_top.min(CH as i32 - 2) {
+                            b[idx(lx, y as usize, lz)] = LAVA;
+                        }
+                        b[idx(lx, h as usize, lz)] = if vk > 0.5 { MAGMA } else { BASALT };
+                    } else if flow && h > SEA {
+                        b[idx(lx, h as usize, lz)] = LAVA;
+                        b[idx(lx, (h - 1).max(1) as usize, lz)] = MAGMA;
+                    }
+                    // sulfur crusts and steaming vents around hot spots
+                    if vk > 0.25 && vk < 0.8 && rnd(hash2(wx / 3, wz / 3, s + 44)) < 0.02 && b[idx(lx, h as usize, lz)] != LAVA {
+                        b[idx(lx, h as usize, lz)] = SULFUR;
+                    }
+                    // deep down the volcano is hot: magma veins
+                    for y in (h - 18).max(4)..(h - 3).max(4) {
+                        let i = idx(lx, y as usize, lz);
+                        if b[i] == STONE {
+                            b[i] = if self.detail.n3(wx as f32 / 9.0, y as f32 / 9.0, wz as f32 / 9.0) > 0.55 { MAGMA } else { BASALT };
+                        }
+                    }
+                }
                 // carve caves
                 let max_y = h.min(CH as i32 - 2);
                 for y in 4..=max_y {
@@ -454,6 +628,9 @@ impl Generator {
                         break;
                     }
                     if h <= SEA + 1 && y >= h - 4 {
+                        break;
+                    }
+                    if (lava_top > 0 || flow) && y >= h - 6 {
                         break;
                     }
                     if self.cave_kind(wx, y, wz, h) {
@@ -691,6 +868,15 @@ impl Generator {
                     (Biome::Tundra, SNOW_GRASS) => {
                         if r < 0.03 { DEAD_BUSH } else { AIR }
                     }
+                    (Biome::Deadlands, DEAD_GRASS) => {
+                        if r < 0.22 { WITHERED_GRASS } else if r < 0.26 { DEAD_BUSH } else { AIR }
+                    }
+                    (Biome::Deadlands, GRAVEL) | (Biome::Deadlands, DIRT) => {
+                        if r < 0.04 { DEAD_BUSH } else { AIR }
+                    }
+                    (Biome::Volcanic, ASH) => {
+                        if r < 0.015 { DEAD_BUSH } else { AIR }
+                    }
                     _ => AIR,
                 };
                 if plant != AIR {
@@ -716,6 +902,8 @@ impl Generator {
                     Biome::CrystalGlade => 0.6,
                     Biome::Desert => 0.12,
                     Biome::Mountains => 0.35,
+                    Biome::Deadlands => 0.22,
+                    Biome::Volcanic => 0.1,
                     _ => 0.0,
                 };
                 if rnd(hash2(gx, gz, s + 301)) >= chance || col.height <= SEA || col.height > 148 {
@@ -741,10 +929,318 @@ impl Generator {
                 self.place_tree(&mut b, cx, cz, tx, col.height + 1, tz, col.biome, r2);
             }
         }
+        self.dead_structures(&mut b, cx, cz);
+        self.volcanic_structures(&mut b, cx, cz);
         for v in &villages {
             self.stamp_village(&mut b, cx, cz, v);
         }
         b
+    }
+
+    /// ground height used by structures (inside the chunk the real surface is read back)
+    fn ground(&self, b: &[u8], cx: i32, cz: i32, x: i32, z: i32) -> i32 {
+        let lx = x - cx * CW as i32;
+        let lz = z - cz * CW as i32;
+        if lx >= 0 && lz >= 0 && lx < CW as i32 && lz < CW as i32 {
+            let mut y = CH as i32 - 2;
+            while y > 1 {
+                let v = b[idx(lx as usize, y as usize, lz as usize)];
+                if def(v).solid && !matches!(v, DEAD_LOG | DEAD_LEAVES | CHARRED_LOG) {
+                    return y;
+                }
+                y -= 1;
+            }
+        }
+        self.column(x, z).height
+    }
+
+    /// a ruined town needs fairly flat dead land all around
+    fn town_ok(&self, x: i32, z: i32, half: i32) -> bool {
+        let c = self.column(x, z);
+        if c.biome != Biome::Deadlands || c.height <= SEA + 1 {
+            return false;
+        }
+        for (dx, dz) in [(-1, -1), (1, -1), (-1, 1), (1, 1), (0, 1), (1, 0), (0, -1), (-1, 0)] {
+            let o = self.column(x + dx * half, z + dz * half);
+            if (o.height - c.height).abs() > 7 || o.height <= SEA {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// debug: nearest ruined tower (town = false) or ruined town centre (town = true)
+    pub fn find_ruin(&self, town: bool) -> Option<(i32, i32, i32)> {
+        let s = self.seed as u32;
+        let (cell, salt, salt2, off, span) = if town { (300, 5200, 5201, 60.0, 180.0) } else { (112, 5000, 5001, 20.0, 72.0) };
+        let chance = if town { 0.7 } else { 0.6 };
+        for ring in 0i32..40 {
+            for gz in -ring..=ring {
+                for gx in -ring..=ring {
+                    if gx.abs().max(gz.abs()) != ring || rnd(hash2(gx, gz, s + salt)) > chance {
+                        continue;
+                    }
+                    let r = |k: i32| if town { rnd(hash2(gx * 13 + k, gz * 7 - k, s + salt2)) } else { rnd(hash2(gx * 11 + k, gz * 5 - k, s + salt2)) };
+                    let x = gx * cell + off as i32 + (r(1) * span) as i32;
+                    let z = gz * cell + off as i32 + (r(2) * span) as i32;
+                    let c = self.column(x, z);
+                    if c.biome == Biome::Deadlands && c.height > SEA + 1 && (!town || self.town_ok(x, z, 22)) {
+                        return Some((x, c.height, z));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Withered Barrens: crumbling watchtowers and the ruins of fallen towns
+    fn dead_structures(&self, b: &mut [u8], cx: i32, cz: i32) {
+        let s = self.seed as u32;
+        let bx = cx * CW as i32;
+        let bz = cz * CW as i32;
+        let wall_block = |x: i32, y: i32, z: i32| -> u8 {
+            let q = rnd(hash3(x, y, z, s + 5100));
+            if q < 0.45 {
+                CRACKED_BRICKS
+            } else if q < 0.75 {
+                ANCIENT_BRICKS
+            } else if q < 0.9 {
+                MOSSY_BRICKS
+            } else {
+                COBBLE
+            }
+        };
+        // ---- ruined towers
+        let cell = 112;
+        for gz in (bz - 20).div_euclid(cell)..=(bz + CW as i32 + 20).div_euclid(cell) {
+            for gx in (bx - 20).div_euclid(cell)..=(bx + CW as i32 + 20).div_euclid(cell) {
+                let hh = hash2(gx, gz, s + 5000);
+                if rnd(hh) > 0.6 {
+                    continue;
+                }
+                let r = |k: i32| rnd(hash2(gx * 11 + k, gz * 5 - k, s + 5001));
+                let tx = gx * cell + 20 + (r(1) * 72.0) as i32;
+                let tz = gz * cell + 20 + (r(2) * 72.0) as i32;
+                if (tx - bx).abs() > 40 || (tz - bz).abs() > 40 {
+                    continue;
+                }
+                let col = self.column(tx, tz);
+                if col.biome != Biome::Deadlands || col.height <= SEA + 1 {
+                    continue;
+                }
+                let base = col.height;
+                let rad = 3.0 + r(3).round();
+                let hgt = 15 + (r(4) * 12.0) as i32;
+                let ri = rad as i32 + 1;
+                let door_dir = (r(5) * 4.0) as i32 % 4;
+                let chest_floor = (r(6) * 3.0) as i32; // which floor keeps the treasure
+                for z in tz - ri - 4..=tz + ri + 4 {
+                    for x in tx - ri - 4..=tx + ri + 4 {
+                        let lx = x - bx;
+                        let lz = z - bz;
+                        if lx < 0 || lz < 0 || lx >= CW as i32 || lz >= CW as i32 {
+                            continue;
+                        }
+                        let (dx, dz) = ((x - tx) as f32, (z - tz) as f32);
+                        let d = (dx * dx + dz * dz).sqrt();
+                        if d > rad + 0.5 {
+                            // fallen stones around the base
+                            if d < rad + 4.5 && rnd(hash2(x, z, s + 5002)) < 0.16 {
+                                let g = self.ground(b, cx, cz, x, z);
+                                Self::put(b, cx, cz, x, g + 1, z, wall_block(x, g, z));
+                            }
+                            continue;
+                        }
+                        // foundation down to the ground
+                        for y in base - 6..=base {
+                            Self::put(b, cx, cz, x, y, z, if d > rad - 0.5 { wall_block(x, y, z) } else { COBBLE });
+                        }
+                        // the broken top: lower on one side, jagged
+                        let ang = dz.atan2(dx);
+                        let top = base + hgt - (((ang + r(7) * 6.0).sin() * 0.5 + 0.5).powf(1.5) * 7.0) as i32 - (rnd(hash2(x, z, s + 5003)) * 3.0) as i32;
+                        let wall = d > rad - 0.5;
+                        for y in base + 1..=base + hgt + 1 {
+                            let mut id = AIR;
+                            if wall && y <= top {
+                                id = wall_block(x, y, z);
+                                // arrow slits
+                                let k = (y - base) % 6;
+                                let slit = (k == 3 || k == 4) && ((ang * 2.0 / std::f32::consts::PI).round() as i32).rem_euclid(4) != door_dir && (dx.abs() < 0.6 || dz.abs() < 0.6);
+                                if slit {
+                                    id = AIR;
+                                }
+                                // the doorway
+                                let (ddx, ddz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][door_dir as usize];
+                                if y <= base + 2 && (x - tx) * ddx + (z - tz) * ddz > 0 && ((x - tx) * ddz + (z - tz) * ddx) == 0 {
+                                    id = AIR;
+                                }
+                            } else if !wall && (y - base) % 6 == 0 && y < top - 1 {
+                                // rotten floors with holes
+                                id = if rnd(hash3(x, y, z, s + 5004)) < 0.28 { AIR } else { DARK_PLANKS };
+                            }
+                            Self::put(b, cx, cz, x, y, z, id);
+                        }
+                    }
+                }
+                // treasure: on a floor that still holds, else on the ground
+                let fy = base + 1 + chest_floor * 6;
+                let (kx, kz) = (tx + 1, tz);
+                if r(8) < 0.85 && fy < base + hgt - 6 {
+                    Self::put(b, cx, cz, kx, fy - 1, kz, DARK_PLANKS);
+                    Self::put(b, cx, cz, kx, fy, kz, CHEST);
+                } else if r(8) < 0.85 {
+                    Self::put(b, cx, cz, kx, base + 1, kz, CHEST);
+                }
+                Self::put(b, cx, cz, tx - 1, base + 1, tz + 1, ANCIENT_URN);
+            }
+        }
+        // ---- ruined towns
+        let cell = 300;
+        let block = 11; // street grid
+        for gz in (bz - 40).div_euclid(cell)..=(bz + CW as i32 + 40).div_euclid(cell) {
+            for gx in (bx - 40).div_euclid(cell)..=(bx + CW as i32 + 40).div_euclid(cell) {
+                let hh = hash2(gx, gz, s + 5200);
+                if rnd(hh) > 0.7 {
+                    continue;
+                }
+                let r = |k: i32| rnd(hash2(gx * 13 + k, gz * 7 - k, s + 5201));
+                let ccx = gx * cell + 60 + (r(1) * 180.0) as i32;
+                let ccz = gz * cell + 60 + (r(2) * 180.0) as i32;
+                let half = 22 + (r(3) * 2.0) as i32 * block / 2;
+                if ccx + half < bx || ccx - half > bx + CW as i32 || ccz + half < bz || ccz - half > bz + CW as i32 {
+                    continue;
+                }
+                if !self.town_ok(ccx, ccz, half) {
+                    continue;
+                }
+                for lz in 0..CW as i32 {
+                    for lx in 0..CW as i32 {
+                        let (x, z) = (bx + lx, bz + lz);
+                        let (ox, oz) = (x - ccx + half, z - ccz + half);
+                        if ox < 0 || oz < 0 || ox > 2 * half || oz > 2 * half {
+                            continue;
+                        }
+                        let g = self.ground(b, cx, cz, x, z);
+                        if g <= SEA || self.column(x, z).biome != Biome::Deadlands {
+                            continue;
+                        }
+                        let (sx, sz) = (ox.rem_euclid(block), oz.rem_euclid(block));
+                        let (bi, bj) = (ox / block, oz / block);
+                        let street = sx < 3 || sz < 3;
+                        let plaza = bi == half / block && bj == half / block;
+                        // clear plants and trees standing here
+                        for y in g + 1..g + 12 {
+                            Self::put(b, cx, cz, x, y, z, AIR);
+                        }
+                        if street || plaza {
+                            // old paving, broken up
+                            let q = rnd(hash2(x, z, s + 5202));
+                            let p = if q < 0.45 { COBBLE } else if q < 0.7 { GRAVEL } else if q < 0.85 { MOSSY_STONE } else { DEAD_GRASS };
+                            Self::put(b, cx, cz, x, g, z, p);
+                            if plaza {
+                                // a dry fountain and fallen pillars
+                                let (px, pz) = (sx - 7, sz - 7);
+                                let pd = px * px + pz * pz;
+                                if (4..=6).contains(&pd) {
+                                    Self::put(b, cx, cz, x, g + 1, z, ANCIENT_BRICKS);
+                                }
+                                if pd == 0 {
+                                    for y in g + 1..g + 3 + (r(9) * 3.0) as i32 {
+                                        Self::put(b, cx, cz, x, y, z, ANCIENT_PILLAR);
+                                    }
+                                }
+                                if pd == 1 && r(10) < 0.8 {
+                                    Self::put(b, cx, cz, x, g + 1, z, CHEST);
+                                }
+                            }
+                            continue;
+                        }
+                        // a house plot: walls of varying broken height
+                        let bh = hash2(bi + gx * 50, bj + gz * 50, s + 5203);
+                        let collapsed = rnd(bh) < 0.25;
+                        let (ix, iz) = (sx - 3, sz - 3); // 0..7 inside the plot
+                        let edge = ix == 0 || ix == 7 || iz == 0 || iz == 7;
+                        Self::put(b, cx, cz, x, g, z, if edge { COBBLE } else if rnd(hash2(x, z, s + 5204)) < 0.6 { COBBLE } else { DIRT });
+                        if edge {
+                            let wh = if collapsed { (rnd(hash2(x, z, s + 5205)) * 2.0) as i32 } else { (2.0 + (rnd(bh >> 3) * 4.0) + self.detail.n2(x as f32 / 4.0, z as f32 / 4.0) * 3.0).max(0.0) as i32 };
+                            let door = (ix == 3 || ix == 4) && iz == 0;
+                            for y in g + 1..=g + wh {
+                                if door && y <= g + 2 {
+                                    continue;
+                                }
+                                let window = (y == g + 3) && (ix == 2 || ix == 5 || iz == 2 || iz == 5);
+                                if !window {
+                                    Self::put(b, cx, cz, x, y, z, wall_block(x, y, z));
+                                }
+                            }
+                        } else if collapsed && rnd(hash2(x, z, s + 5206)) < 0.3 {
+                            Self::put(b, cx, cz, x, g + 1, z, wall_block(x, g, z)); // rubble
+                        } else if !collapsed && ix == 6 && iz == 6 && rnd(bh >> 7) < 0.35 {
+                            Self::put(b, cx, cz, x, g + 1, z, CHEST);
+                        } else if ix == 1 && iz == 6 && rnd(bh >> 9) < 0.4 {
+                            Self::put(b, cx, cz, x, g + 1, z, ANCIENT_URN);
+                        } else if rnd(hash2(x, z, s + 5207)) < 0.06 {
+                            Self::put(b, cx, cz, x, g + 1, z, WITHERED_GRASS);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cinderpeak Wastes: old obsidian shrines on the ash plains
+    fn volcanic_structures(&self, b: &mut [u8], cx: i32, cz: i32) {
+        let s = self.seed as u32;
+        let bx = cx * CW as i32;
+        let bz = cz * CW as i32;
+        let cell = 96;
+        for gz in (bz - 12).div_euclid(cell)..=(bz + CW as i32 + 12).div_euclid(cell) {
+            for gx in (bx - 12).div_euclid(cell)..=(bx + CW as i32 + 12).div_euclid(cell) {
+                let hh = hash2(gx, gz, s + 5300);
+                if rnd(hh) > 0.55 {
+                    continue;
+                }
+                let r = |k: i32| rnd(hash2(gx * 19 + k, gz * 3 - k, s + 5301));
+                let tx = gx * cell + 16 + (r(1) * 64.0) as i32;
+                let tz = gz * cell + 16 + (r(2) * 64.0) as i32;
+                if (tx - bx).abs() > 30 || (tz - bz).abs() > 30 {
+                    continue;
+                }
+                let col = self.column(tx, tz);
+                if col.biome != Biome::Volcanic || col.volcano > 0.3 || col.lava > 0 || col.height <= SEA + 1 {
+                    continue;
+                }
+                let base = col.height;
+                for z in tz - 4..=tz + 4 {
+                    for x in tx - 4..=tx + 4 {
+                        let (dx, dz) = ((x - tx).abs(), (z - tz).abs());
+                        // stepped platform
+                        for y in base - 4..=base {
+                            Self::put(b, cx, cz, x, y, z, if dx == 4 || dz == 4 { BASALT } else { OBSIDIAN });
+                        }
+                        for y in base + 1..=base + 7 {
+                            Self::put(b, cx, cz, x, y, z, AIR);
+                        }
+                        if dx <= 3 && dz <= 3 && (dx == 3 || dz == 3) {
+                            Self::put(b, cx, cz, x, base + 1, z, BASALT);
+                        }
+                        // four pillars crowned with glowing magma
+                        if dx == 3 && dz == 3 {
+                            let ph = 3 + (rnd(hash2(x, z, s + 5302)) * 3.0) as i32;
+                            for y in base + 1..base + 1 + ph {
+                                Self::put(b, cx, cz, x, y, z, OBSIDIAN);
+                            }
+                            Self::put(b, cx, cz, x, base + 1 + ph, z, MAGMA);
+                        }
+                    }
+                }
+                // the altar with its chest
+                Self::put(b, cx, cz, tx, base + 1, tz, GILDED);
+                Self::put(b, cx, cz, tx, base + 2, tz, CHEST);
+                Self::put(b, cx, cz, tx + 1, base + 1, tz, SULFUR);
+                Self::put(b, cx, cz, tx - 1, base + 1, tz, SULFUR);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -802,6 +1298,56 @@ impl Generator {
                     for i in 0..h {
                         set(b, x, y + i, z, CACTUS, false);
                     }
+                }
+            }
+            Biome::Volcanic => {
+                // a burnt-out trunk, sometimes with a couple of stubby branches
+                let h = 3 + (r % 4) as i32;
+                for i in 0..h {
+                    set(b, x, y + i, z, CHARRED_LOG, true);
+                }
+                if r % 3 != 0 {
+                    let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][(r / 7 % 4) as usize];
+                    set(b, x + dx, y + h - 2, z + dz, CHARRED_LOG, true);
+                    set(b, x + dx * 2, y + h - 1, z + dz * 2, CHARRED_LOG, true);
+                }
+            }
+            Biome::Deadlands => {
+                // twisted grey trees: a leaning trunk, crooked bare branches, a few dry leaves
+                let h = 5 + (r % 5) as i32;
+                let (lx, lz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][(r % 4) as usize];
+                let mut px = x;
+                let mut pz = z;
+                for i in 0..h {
+                    if i > 2 && rf(i) < 0.3 {
+                        px += lx;
+                        pz += lz;
+                    }
+                    set(b, px, y + i, pz, DEAD_LOG, true);
+                }
+                let top = y + h - 1;
+                let branches = 2 + (r % 3) as i32;
+                for k in 0..branches {
+                    let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][((r as i64 + k as i64 * 3).rem_euclid(4)) as usize];
+                    let len = 2 + (rf(20 + k) * 3.0) as i32;
+                    let by = top - (rf(30 + k) * 3.0) as i32;
+                    let mut bx2 = px;
+                    let mut bz2 = pz;
+                    let mut yy = by;
+                    for j in 1..=len {
+                        bx2 += dx;
+                        bz2 += dz;
+                        if j % 2 == 0 {
+                            yy += 1;
+                        }
+                        set(b, bx2, yy, bz2, DEAD_LOG, true);
+                        if rf(40 + k * 5 + j) < 0.35 {
+                            set(b, bx2, yy + 1, bz2, DEAD_LEAVES, false);
+                        }
+                    }
+                }
+                if rf(60) < 0.5 {
+                    set(b, px, top + 1, pz, DEAD_LEAVES, false);
                 }
             }
             Biome::Tundra | Biome::Mountains | Biome::Taiga | Biome::SnowyPeaks => {
@@ -1205,6 +1751,8 @@ mod tests {
                     CrystalGlade => shade(0.7, 0.4, 0.95),
                     Mountains => shade(0.55, 0.55, 0.55),
                     SnowyPeaks => [250, 250, 255],
+                    Volcanic => if c.lava > 0 || c.lava_flow { [255, 90, 20] } else { shade(0.35, 0.22, 0.2) },
+                    Deadlands => shade(0.6, 0.58, 0.5),
                 };
                 out.extend_from_slice(&px);
             }
@@ -1674,12 +2222,46 @@ impl Generator {
         if r(6) < 0.6 {
             put(b, x0 + w - 2, y + 1, z0 + 1, BARREL);
         }
+        // a chest with the family's things
+        let (chx, chz) = (x0 + w - 3, z0 + d - 2);
+        if r(8) < 0.45 && (chx, chz) != (tx, tz) && (chx, chz) != (din[0], din[2]) && chx > x0 {
+            put(b, chx, y + 1, chz, CHEST);
+        }
         // light inside
         put(b, x0 + w / 2, y + 4, z0 + d / 2, LANTERN);
         // a barrel or hay bale outside, by the door
         let side = if dout[0] != din[0] { [dout[0], 0, dout[2] + 2] } else { [dout[0] + 2, 0, dout[2]] };
         if r(7) < 0.5 {
             put(b, side[0], y + 1, side[2], if v.biome == Biome::Desert { BARREL } else { HAY });
+        }
+    }
+}
+
+#[cfg(test)]
+mod gen_speed {
+    #[test]
+    fn new_biomes_generate() {
+        let g = super::Generator::new(424242);
+        for want in [super::Biome::Deadlands, super::Biome::Volcanic] {
+            let mut found = None;
+            'o: for r in 1..2000 {
+                for k in 0..16 {
+                    let a = k as f32 / 16.0 * std::f32::consts::TAU;
+                    let (x, z) = ((a.cos() * r as f32 * 6.0) as i32, (a.sin() * r as f32 * 6.0) as i32);
+                    if g.column(x, z).biome == want {
+                        found = Some((x, z));
+                        break 'o;
+                    }
+                }
+            }
+            let (x, z) = found.expect("biome exists");
+            let t = std::time::Instant::now();
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let _ = g.generate(x.div_euclid(16) + dx, z.div_euclid(16) + dz);
+                }
+            }
+            println!("{:?} at {},{}: 9 chunks in {:?}", want, x, z, t.elapsed());
         }
     }
 }

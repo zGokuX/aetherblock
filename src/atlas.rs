@@ -1082,6 +1082,119 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         speckle(&mut p, 0xb8a080, 0.08, 743, false);
         p
     };
+    // ---- volcanic lands
+    tiles[t::ASH as usize] = {
+        let mut a = noisy(0x8a8682, 0.1, 701);
+        speckle(&mut a, 0x6f6b68, 0.18, 702, false);
+        speckle(&mut a, 0xa8a39d, 0.1, 703, false);
+        speckle(&mut a, 0x3a3634, 0.03, 704, false); // cinders
+        a
+    };
+    tiles[t::SCORIA as usize] = {
+        // porous reddish-black volcanic rock
+        let mut r = noisy(0x4a2f2a, 0.16, 711);
+        speckle(&mut r, 0x6b3a2c, 0.16, 712, true);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if hash(x as i32, y as i32, 713) < 0.12 {
+                    r[y][x] = px(rgb(0x1e1514), 255); // pores
+                }
+            }
+        }
+        r
+    };
+    tiles[t::CHARRED as usize] = {
+        let mut c = log_side(0x2a2420, 0x141110, 721);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                // glowing cracks in the burnt bark here and there
+                if hash(x as i32, y as i32 / 2, 722) > 0.965 {
+                    c[y][x] = px(rgb(0xc8501e), 255);
+                }
+            }
+        }
+        c
+    };
+    tiles[t::CHARRED_TOP as usize] = log_top(0x1a1614, 0x3a2e26, 723);
+    tiles[t::SULFUR as usize] = {
+        let mut s2 = noisy(0xd8c23a, 0.14, 731);
+        speckle(&mut s2, 0xf0e070, 0.14, 732, true);
+        speckle(&mut s2, 0x9a8a26, 0.1, 733, false);
+        s2
+    };
+    // ---- dead lands
+    let dead_dirt = {
+        let mut d = noisy(0x6e5a48, 0.16, 741);
+        speckle(&mut d, 0x55463a, 0.14, 742, false);
+        d
+    };
+    tiles[t::DEAD_GRASS_TOP as usize] = {
+        let mut g = noisy(0x6e6956, 0.16, 751);
+        speckle(&mut g, 0x57523f, 0.16, 752, false);
+        speckle(&mut g, 0x8a8468, 0.1, 753, false);
+        for k in 0..18 {
+            let x = (hash(k, 0, 754) * 16.0) as usize % TILE;
+            let y = (hash(k, 1, 754) * 15.0) as usize % (TILE - 1);
+            g[y][x] = px(rgb(0xb0a888), 255);
+            g[y + 1][x] = px(rgb(0x5e5848), 255);
+        }
+        // cracks in the dry earth
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if (x + y * 3) % 11 == 0 && hash(x as i32, y as i32, 755) < 0.5 {
+                    g[y][x] = px(rgb(0x4a4236), 255);
+                }
+            }
+        }
+        g
+    };
+    tiles[t::DEAD_GRASS_SIDE as usize] = side_with_top(&dead_dirt, 0x6e6956, 756, 0.12);
+    tiles[t::DEAD_LOG as usize] = log_side(0x8c8680, 0x5e5a56, 761);
+    tiles[t::DEAD_LOG_TOP as usize] = log_top(0x6a6560, 0xa8a196, 762);
+    tiles[t::DEAD_LEAVES as usize] = leaves(0x7a6e58, 771, 0.42);
+    tiles[t::WITHERED as usize] = plant(0x9a9070, None, 781);
+    tiles[t::CRACKED_BRICKS as usize] = {
+        let mut c = bricks(0x5a5852, 0x86837a, 8, 4, 791);
+        // jagged cracks running across the bricks
+        let mut x = 3i32;
+        for y in 0..TILE {
+            x = (x + if hash(y as i32, 0, 792) < 0.5 { -1 } else { 1 }).clamp(1, 14);
+            c[y][x as usize] = px(rgb(0x2e2c28), 255);
+        }
+        let mut y = 9i32;
+        for x in 6..TILE {
+            y = (y + if hash(x as i32, 1, 793) < 0.5 { -1 } else { 1 }).clamp(1, 14);
+            c[y as usize][x] = px(rgb(0x2e2c28), 255);
+        }
+        speckle(&mut c, 0x5f7a4a, 0.04, 794, true); // a bit of old moss
+        c
+    };
+    // ---- wooden chest
+    tiles[t::WCHEST_SIDE as usize] = {
+        let mut c = bricks(0x6a4628, 0xa87644, 16, 5, 801);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if x == 0 || x == 15 || y == 0 || y == 15 || y == 6 {
+                    c[y][x] = px(rgb(0x4a3018), 255); // iron bands / frame
+                }
+                if (7..=8).contains(&x) && (5..=8).contains(&y) {
+                    c[y][x] = px(rgb(0xd8b048), 255); // latch
+                }
+            }
+        }
+        c
+    };
+    tiles[t::WCHEST_TOP as usize] = {
+        let mut c = bricks(0x6a4628, 0xb07e4a, 16, 4, 802);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if x == 0 || x == 15 || y == 0 || y == 15 {
+                    c[y][x] = px(rgb(0x4a3018), 255);
+                }
+            }
+        }
+        c
+    };
     let (lo, hi, icon) = door_tiles();
     tiles[t::DOOR_LOW as usize] = lo;
     tiles[t::DOOR_TOP as usize] = hi;

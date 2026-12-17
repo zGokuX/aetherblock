@@ -568,7 +568,7 @@ impl Stage {
                     if budget != Some(true) {
                         continue;
                     }
-                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable);
+                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_door(id) || is_roof(id));
                     let near = m.players.get(&from).map(|p| (Vec3::from(p.st.pos) - Vec3::new(x as f32, y as f32, z as f32)).length() < 12.0).unwrap_or(false);
                     if ok_id && near && self.world.block(x, y, z) != BEDROCK {
                         let old = self.world.block(x, y, z);
@@ -595,6 +595,25 @@ impl Stage {
                     let near = self.ents.get(id).map(|e| (e.pos - ppos).length() < 7.0).unwrap_or(false);
                     if p.act_budget >= 0.0 && near && (act <= 1 || (10..=18).contains(&act)) {
                         self.ent_remote_act(from, id, act, ppos);
+                    }
+                }
+                net::M_CHEST_REQ | net::M_CHEST_SET => {
+                    let (Some(x), Some(y), Some(z)) = (r.i32(), r.i32(), r.i32()) else { return };
+                    let text = if t == net::M_CHEST_SET { r.str() } else { Some(String::new()) };
+                    let Some(text) = text else { return };
+                    let Some(p) = m.players.get_mut(&from) else { continue };
+                    p.act_budget -= 1.0;
+                    let ok = p.act_budget >= 0.0 && (Vec3::from(p.st.pos) - Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5)).length() < 8.0 && is_container(self.world.block(x, y, z));
+                    if !ok {
+                        continue;
+                    }
+                    if t == net::M_CHEST_SET {
+                        self.chests.map.insert([x, y, z], crate::chests::from_text(&text));
+                    } else {
+                        let c = crate::chests::to_text(self.chest_contents([x, y, z]));
+                        let mut w = W::new();
+                        w.u32(from).u8(net::M_CHEST).i32(x).i32(y).i32(z).str(&c);
+                        m.conn.send(w.b);
                     }
                 }
                 net::M_MYLOOK => {
@@ -734,6 +753,17 @@ impl Stage {
                 net::M_LEAVE => {
                     let Some(id) = r.u32() else { return };
                     m.players.remove(&id);
+                }
+                net::M_CHEST => {
+                    let (Some(x), Some(y), Some(z), Some(text)) = (r.i32(), r.i32(), r.i32(), r.str()) else { return };
+                    let p = [x, y, z];
+                    self.chests.map.insert(p, crate::chests::from_text(&text));
+                    if self.chests.waiting == Some(p) && matches!(self.screen, crate::Screen::Playing) {
+                        self.chests.waiting = None;
+                        self.chests.open = Some(p);
+                        self.screen = crate::Screen::Chest;
+                        self.grab(false);
+                    }
                 }
                 net::M_ENTS => {
                     let now = self.time;

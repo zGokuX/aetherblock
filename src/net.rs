@@ -188,6 +188,10 @@ pub const M_MYLOOK: u8 = 23;
 pub const M_MOVE: u8 = 20;
 pub const M_SET: u8 = 21;
 pub const M_SAY: u8 = 22;
+/// client -> host: open a chest; host -> client: its contents; client -> host: new contents
+pub const M_CHEST_REQ: u8 = 26;
+pub const M_CHEST: u8 = 27;
+pub const M_CHEST_SET: u8 = 28;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PState {

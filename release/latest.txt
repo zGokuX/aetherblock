@@ -1,7 +1,28 @@
-version=0.12.0
-file=AetherBlock-0.12.0.exe
-size=3384832
+version=0.13.0
+file=AetherBlock-0.13.0.exe
+size=3486720
 ---
+v0.13.0 - Fire and ruin (big update)
+- New biome: Cinderpeak Wastes (volcanic)
+  - huge volcanoes with a crater full of lava, rivers of lava pouring down their sides and a column of dark smoke you can see from far away; lava spatters and glowing embers fly out of the crater
+  - ash plains, black basalt, porous scoria, obsidian and magma near the craters, yellow sulfur crusts, lava pools in the lowlands and magma veins deep inside the mountains
+  - burnt-out charred trees, grey ash falling from the sky, a warm red haze in the air
+  - old obsidian shrines with magma-crowned pillars and a chest on the altar
+- New biome: Withered Barrens (dead lands)
+  - grey-brown dead grass, withered tufts, twisted grey trees with a few dry leaves, dust blowing over the ground, a pale washed-out light
+  - crumbling watchtowers: broken tops, arrow slits, rotten floors with holes and a chest waiting inside
+  - ruined towns: broken streets, collapsed houses with half-standing walls, a dry fountain in the square, urns and chests in the rubble
+- Loot chests: chests in structures are filled with treasure the first time anyone opens them, and each kind of place has its own loot
+  - village houses: bread, apples, wheat, torches, wood, tools
+  - ruins: iron and gold ingots, aether shards, old (worn) stone and iron tools, lanterns
+  - volcanic shrines: obsidian, gold, coal, magma, sulfur, aether shards, iron tools
+  - ancient halls: gold, aether shards, gilded blocks, crystals, iron tools
+- Right-click a chest to open it: take things with a click, Shift-click to move whole stacks, put your own items in; breaking a chest spills its contents
+- You can build your own chests (8 planks); what is inside is saved with the world, and works in multiplayer (the host keeps the contents)
+- New blocks: Ash, Scoria, Sulfur, Charred Log, Dead Grass, Dead Log, Dead Leaves, Withered Grass, Cracked Bricks, Chest
+- New recipes: dead log to planks, charred logs to coal, torches from sulfur
+- Fix: in multiplayer, doors opened and roofs placed by friends now show up for everyone
+
 v0.12.0 - Real roofs and chimneys
 - Village houses get real sloped roofs: rows of overlapping shingles that climb one block per block, with eaves hanging over the walls and a ridge cap on top
 - Three roof materials: red clay tiles, golden thatch and blue-grey slate

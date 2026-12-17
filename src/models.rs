@@ -25,6 +25,15 @@ pub fn model(id: BlockId) -> Vec<MBox> {
     if is_roof(id) {
         return roof_boxes(id);
     }
+    if id == CHEST {
+        let side = crate::blocks::t::WCHEST_SIDE;
+        let top = crate::blocks::t::WCHEST_TOP;
+        return vec![
+            b([1.0, 0.0, 1.0], [15.0, 10.0, 15.0], None, side, false),
+            b([0.6, 10.0, 0.6], [15.4, 14.0, 15.4], None, top, false), // lid
+            b([7.0, 7.0, 0.2], [9.0, 11.0, 0.6], None, crate::blocks::t::GILDED, false), // latch
+        ];
+    }
     if id == CHIMNEY || id == CHIMNEY_TOP {
         return chimney_boxes(id == CHIMNEY_TOP);
     }

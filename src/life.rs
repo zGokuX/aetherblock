@@ -305,8 +305,56 @@ impl Stage {
         }
     }
 
+    /// volcanoes: a thick column of smoke from the crater, lava bursts and embers
+    fn volcano_fx(&mut self, dt: f32) {
+        self.volc_t -= dt;
+        if self.volc_t > 0.0 {
+            return;
+        }
+        self.volc_t = 0.06;
+        if self.time - self.volc_cache.0 > 5.0 {
+            let me = self.player.pos;
+            self.volc_cache = (self.time, self.tgen.volcanoes_near(me.x as i32, me.z as i32, 420));
+        }
+        let me = self.player.pos;
+        let vols = self.volc_cache.1.clone();
+        for vo in vols {
+            let c = Vec3::new(vo.x as f32 + 0.5, 0.0, vo.z as f32 + 0.5);
+            let d = Vec3::new(c.x - me.x, 0.0, c.z - me.z).length();
+            if d > 400.0 {
+                continue;
+            }
+            let lava = self.tgen.column(vo.x, vo.z).lava as f32;
+            if lava <= 0.0 {
+                continue;
+            }
+            let top = Vec3::new(c.x, lava + 1.0, c.z);
+            // smoke: big, slow, dark puffs leaning with the wind
+            for _ in 0..2 {
+                let off = Vec3::new((self.rand() - 0.5) * vo.crater, 0.0, (self.rand() - 0.5) * vo.crater);
+                let v = Vec3::new(1.2 + self.rand() * 0.6, 4.0 + self.rand() * 2.5, 0.5 + (self.rand() - 0.5) * 0.6);
+                let g = 0.08 + self.rand() * 0.1;
+                let mut pt = crate::Particle::new(top + off, v, 10.0 + self.rand() * 6.0, 3.0 + self.rand() * 3.5, [g, g * 0.94, g * 0.9, 0.7]);
+                pt.gravity = -0.25;
+                pt.round = true;
+                self.particles.push(pt);
+            }
+            // glowing embers and lava spatter
+            if d < 220.0 && self.rand() < 0.6 {
+                let v = Vec3::new((self.rand() - 0.5) * 6.0, 7.0 + self.rand() * 9.0, (self.rand() - 0.5) * 6.0);
+                let mut pt = crate::Particle::new(top, v, 2.0 + self.rand() * 1.5, 0.12 + self.rand() * 0.15, [3.5, 1.3, 0.3, 1.0]);
+                pt.gravity = 9.0;
+                pt.glow = true;
+                self.particles.push(pt);
+            }
+        }
+    }
+
     /// chimney smoke over the villages and leaves drifting down from the trees
     pub fn ambient_life(&mut self, dt: f32) {
+        if self.cfg.particles {
+            self.volcano_fx(dt);
+        }
         let me = self.player.pos;
         if self.time - self.vill_cache.0 > 6.0 {
             let (x, z) = (me.x as i32, me.z as i32);

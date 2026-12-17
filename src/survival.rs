@@ -154,6 +154,12 @@ fn mining(b: BlockId) -> (Tool, u8, f32) {
         PLANKS | DARK_PLANKS | BOOKSHELF | BARREL | TABLE | FENCE => (Tool::Axe, 0, 2.0),
         CHAIR | BED_HEAD | BED_FOOT => (Tool::Axe, 0, 0.4),
         DOOR..=DOOR_LAST => (Tool::Axe, 0, 1.2),
+        CHEST => (Tool::Axe, 0, 2.0),
+        CHARRED_LOG | DEAD_LOG => (Tool::Axe, 0, 1.6),
+        DEAD_LEAVES => (Tool::None, 0, 0.2),
+        DEAD_GRASS => (Tool::Shovel, 0, 0.6),
+        ASH => (Tool::Shovel, 0, 0.5),
+        SCORIA | CRACKED_BRICKS | SULFUR => (Tool::Pick, 1, 1.5),
         106..=111 => (Tool::None, 0, 0.6), // thatch roof
         ROOF0..=ROOF_LAST => (Tool::Pick, 0, 1.2),
         CHIMNEY | CHIMNEY_TOP => (Tool::Pick, 1, 2.0),
@@ -215,7 +221,15 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
     }
     let one = |i: Item| vec![(i, 1)];
     match b {
-        GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | PATH | CAVE_MOSS => one(DIRT as Item),
+        GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | PATH | CAVE_MOSS | DEAD_GRASS => one(DIRT as Item),
+        DEAD_LEAVES => {
+            if r < 0.15 {
+                one(STICK)
+            } else {
+                vec![]
+            }
+        }
+        WITHERED_GRASS => vec![],
         STONE | DEEPSLATE => one(COBBLE as Item),
         COAL_ORE => one(COAL),
         IRON_ORE => one(IRON_INGOT),
@@ -355,43 +369,21 @@ impl Inventory {
 
     /// left click on a slot in the inventory screen
     pub fn click(&mut self, slot: usize, right: bool) {
-        let cur = self.cursor.take();
-        let here = self.slots[slot].take();
-        match (cur, here, right) {
-            (None, Some(mut h), true) => {
-                // pick up half
-                let half = h.count.div_ceil(2);
-                let mut c = h;
-                c.count = half;
-                h.count -= half;
-                self.cursor = Some(c);
-                self.slots[slot] = if h.count > 0 { Some(h) } else { None };
+        let mut cur = self.cursor.take();
+        click_slot(&mut self.slots[slot], &mut cur, right);
+        self.cursor = cur;
+    }
+
+    /// add a whole stack keeping its wear; returns how many did not fit
+    pub fn add_stack(&mut self, s: Stack) -> u16 {
+        if stack_max(s.item) == 1 {
+            if let Some(k) = self.slots.iter().position(|x| x.is_none()) {
+                self.slots[k] = Some(s);
+                return 0;
             }
-            (None, h, false) => self.cursor = h,
-            (None, None, true) => {}
-            (Some(mut c), None, true) => {
-                // place one
-                let mut one = c;
-                one.count = 1;
-                c.count -= 1;
-                self.slots[slot] = Some(one);
-                self.cursor = if c.count > 0 { Some(c) } else { None };
-            }
-            (Some(c), None, false) => self.slots[slot] = Some(c),
-            (Some(mut c), Some(mut h), r) if c.item == h.item && stack_max(c.item) > 1 => {
-                let max = stack_max(c.item);
-                let k = if r { 1.min(c.count) } else { c.count }.min(max - h.count);
-                h.count += k;
-                c.count -= k;
-                self.slots[slot] = Some(h);
-                self.cursor = if c.count > 0 { Some(c) } else { None };
-            }
-            (Some(c), Some(h), _) => {
-                // swap
-                self.slots[slot] = Some(c);
-                self.cursor = Some(h);
-            }
+            return s.count;
         }
+        self.add(s.item, s.count)
     }
 
     // ---- save / load as text: slot:item:count:dur;...
@@ -461,6 +453,10 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { out: roof_id(2, 4) as Item, count: 2, inputs: &[(roof_id(2, 0) as Item, 2)] },
     Recipe { out: CHIMNEY as Item, count: 2, inputs: &[(CB, 4)] },
     Recipe { out: CHIMNEY_TOP as Item, count: 1, inputs: &[(CHIMNEY as Item, 1), (COAL, 1)] },
+    Recipe { out: CHEST as Item, count: 1, inputs: &[(PL, 8)] },
+    Recipe { out: PL, count: 2, inputs: &[(DEAD_LOG as Item, 1)] },
+    Recipe { out: COAL, count: 1, inputs: &[(CHARRED_LOG as Item, 2)] },
+    Recipe { out: TORCH as Item, count: 4, inputs: &[(STICK, 1), (SULFUR as Item, 1)] },
     Recipe { out: TABLE as Item, count: 1, inputs: &[(PL, 4), (STICK, 2)] },
     Recipe { out: CHAIR as Item, count: 2, inputs: &[(PL, 3), (STICK, 2)] },
     Recipe { out: FENCE as Item, count: 3, inputs: &[(PL, 2), (STICK, 4)] },
@@ -568,5 +564,44 @@ mod tests {
         let txt = inv.to_text();
         let back = Inventory::from_text(&txt);
         assert_eq!(back.count(DIRT as Item), 100);
+    }
+}
+
+/// what a click does to one slot and the stack held by the mouse: pick up, put down,
+/// merge, swap; with the right button take half / put one
+pub fn click_slot(here_slot: &mut Option<Stack>, cursor: &mut Option<Stack>, right: bool) {
+    let cur = cursor.take();
+    let here = here_slot.take();
+    match (cur, here, right) {
+        (None, Some(mut h), true) => {
+            let half = h.count.div_ceil(2);
+            let mut c = h;
+            c.count = half;
+            h.count -= half;
+            *cursor = Some(c);
+            *here_slot = if h.count > 0 { Some(h) } else { None };
+        }
+        (None, h, false) => *cursor = h,
+        (None, None, true) => {}
+        (Some(mut c), None, true) => {
+            let mut one = c;
+            one.count = 1;
+            c.count -= 1;
+            *here_slot = Some(one);
+            *cursor = if c.count > 0 { Some(c) } else { None };
+        }
+        (Some(c), None, false) => *here_slot = Some(c),
+        (Some(mut c), Some(mut h), r) if c.item == h.item && stack_max(c.item) > 1 => {
+            let max = stack_max(c.item);
+            let k = if r { 1.min(c.count) } else { c.count }.min(max - h.count);
+            h.count += k;
+            c.count -= k;
+            *here_slot = Some(h);
+            *cursor = if c.count > 0 { Some(c) } else { None };
+        }
+        (Some(c), Some(h), _) => {
+            *here_slot = Some(c);
+            *cursor = Some(h);
+        }
     }
 }

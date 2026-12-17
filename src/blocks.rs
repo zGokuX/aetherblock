@@ -130,7 +130,24 @@ pub const ROOF0: BlockId = 100;
 pub const ROOF_LAST: BlockId = 117;
 pub const CHIMNEY: BlockId = 118;
 pub const CHIMNEY_TOP: BlockId = 119;
-pub const NUM_BLOCKS: usize = 120;
+// volcanic and dead lands
+pub const ASH: BlockId = 120;
+pub const SCORIA: BlockId = 121;
+pub const CHARRED_LOG: BlockId = 122;
+pub const DEAD_GRASS: BlockId = 123;
+pub const DEAD_LOG: BlockId = 124;
+pub const DEAD_LEAVES: BlockId = 125;
+pub const WITHERED_GRASS: BlockId = 126;
+pub const CRACKED_BRICKS: BlockId = 127;
+/// a wooden chest that can hold items
+pub const CHEST: BlockId = 128;
+pub const SULFUR: BlockId = 129;
+pub const NUM_BLOCKS: usize = 130;
+
+/// blocks you can open to store or take items
+pub fn is_container(b: BlockId) -> bool {
+    b == CHEST || b == ANCIENT_CHEST
+}
 
 pub fn is_roof(b: BlockId) -> bool {
     (ROOF0..=ROOF_LAST).contains(&b)
@@ -273,7 +290,21 @@ pub mod t {
     pub const DOOR_ICON: u8 = 115;
     pub const SLATE: u8 = 116;
     pub const CHIMNEY: u8 = 117;
-    pub const NUM_TILES: usize = 118;
+    pub const ASH: u8 = 118;
+    pub const SCORIA: u8 = 119;
+    pub const CHARRED: u8 = 120;
+    pub const CHARRED_TOP: u8 = 121;
+    pub const DEAD_GRASS_TOP: u8 = 122;
+    pub const DEAD_GRASS_SIDE: u8 = 123;
+    pub const DEAD_LOG: u8 = 124;
+    pub const DEAD_LOG_TOP: u8 = 125;
+    pub const DEAD_LEAVES: u8 = 126;
+    pub const WITHERED: u8 = 127;
+    pub const CRACKED_BRICKS: u8 = 128;
+    pub const WCHEST_SIDE: u8 = 129;
+    pub const WCHEST_TOP: u8 = 130;
+    pub const SULFUR: u8 = 131;
+    pub const NUM_TILES: usize = 132;
 }
 
 use Shape::*;
@@ -392,6 +423,16 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     BlockDef { name: "Slate Roof Ridge", shape: Model, tex: [t::SLATE, t::SLATE, t::SLATE], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
     BlockDef { name: "Chimney", shape: Model, tex: [t::CHIMNEY, t::CHIMNEY, t::CHIMNEY], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
     BlockDef { name: "Chimney Top", shape: Model, tex: [t::CHIMNEY, t::CHIMNEY, t::CHIMNEY], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
+    d("Ash", Cube, [t::ASH, t::ASH, t::ASH], true, true, 0, 0, false),
+    d("Scoria", Cube, [t::SCORIA; 3], true, true, 0, 0, false),
+    d("Charred Log", Cube, [t::CHARRED_TOP, t::CHARRED, t::CHARRED_TOP], true, true, 0, 0, false),
+    d("Dead Grass", Cube, [t::DEAD_GRASS_TOP, t::DEAD_GRASS_SIDE, t::DIRT], true, true, 0, 0, false),
+    d("Dead Log", Cube, [t::DEAD_LOG_TOP, t::DEAD_LOG, t::DEAD_LOG_TOP], true, true, 0, 0, false),
+    d("Dead Leaves", Cube, [t::DEAD_LEAVES; 3], true, false, 0, 1, true),
+    d("Withered Grass", Cross, [t::WITHERED; 3], false, false, 0, 0, true),
+    d("Cracked Bricks", Cube, [t::CRACKED_BRICKS; 3], true, true, 0, 0, false),
+    d("Chest", Model, [t::WCHEST_TOP, t::WCHEST_SIDE, t::WCHEST_TOP], true, false, 0, 0, false),
+    d("Sulfur", Cube, [t::SULFUR; 3], true, true, 0, 0, false),
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -475,6 +516,10 @@ pub fn material(id: BlockId) -> Mat {
     match id {
         GRASS | SNOW_GRASS | CRYSTAL_GRASS | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | CAVE_MOSS | GLOW_VINES | GLOW_SHROOM => Mat::Grass,
         DIRT | GRAVEL => Mat::Dirt,
+        DEAD_GRASS | WITHERED_GRASS => Mat::Grass,
+        ASH => Mat::Sand,
+        CHARRED_LOG | DEAD_LOG | CHEST | ANCIENT_CHEST => Mat::Wood,
+        DEAD_LEAVES => Mat::Leaves,
         OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH | DOOR..=DOOR_LAST => Mat::Wood,
         106..=111 => Mat::Grass,
         ROOF0..=ROOF_LAST | CHIMNEY | CHIMNEY_TOP => Mat::Stone,

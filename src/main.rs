@@ -20,6 +20,7 @@ mod settings;
 mod survival;
 mod play;
 mod doors;
+mod chests;
 mod shaders;
 mod terrain;
 mod ui;
@@ -116,6 +117,7 @@ pub enum Screen {
     Settings(menu::Tab),
     Inventory,
     Dead,
+    Chest,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -251,6 +253,9 @@ struct Stage {
     item_buf: DynBuf,
     door_buf: DynBuf,
     pub doors: doors::Doors,
+    pub chests: chests::Chests,
+    volc_t: f32,
+    volc_cache: (f64, Vec<terrain::Volcano>),
     pub autotune: Option<AutoTune>,
 }
 
@@ -480,6 +485,9 @@ impl Stage {
             item_buf,
             door_buf,
             doors: doors::Doors::default(),
+            chests: chests::Chests::default(),
+            volc_t: 0.0,
+            volc_cache: (-100.0, Vec::new()),
             autotune: None,
         };
         if fs {
@@ -520,6 +528,35 @@ impl Stage {
             let lo: i32 = v.parse().unwrap_or(14);
             if let Some((x, y, z)) = tgen.find_cave(lo, lo + 20) {
                 player.pos = Vec3::new(x, y, z);
+            }
+        }
+        if let Ok(v) = std::env::var("AETHER_VOLCANO") {
+            // stand on the plain looking at the nearest volcano (v = distance in radii)
+            let k: f32 = v.parse().unwrap_or(1.4);
+            'found: for ring in 0..12 {
+                for gz in -ring..=ring {
+                    for gx in -ring..=ring {
+                        if let Some(vo) = tgen.volcano_in(gx, gz) {
+                            let x = vo.x as f32 + vo.r * k;
+                            let z = vo.z as f32 + 10.0;
+                            let h = tgen.column(x as i32, z as i32).height.max(terrain::SEA);
+                            player.pos = Vec3::new(x, h as f32 + 1.5 + std::env::var("AETHER_VUP").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0), z);
+                            let to = Vec3::new(vo.x as f32, h as f32 + vo.h * 0.5, vo.z as f32) - player.pos;
+                            player.yaw = to.x.atan2(-to.z);
+                            player.pitch = (to.y / to.length()).asin() * 0.6;
+                            break 'found;
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("AETHER_RUIN") {
+            if let Some((x, y, z)) = tgen.find_ruin(v == "town") {
+                let d: f32 = std::env::var("AETHER_RUIN_D").ok().and_then(|s| s.parse().ok()).unwrap_or(14.0);
+                player.pos = Vec3::new(x as f32 + d, y as f32 + 1.5, z as f32 + d * 0.6);
+                let to = Vec3::new(x as f32, y as f32 + 6.0, z as f32) - player.pos;
+                player.yaw = to.x.atan2(-to.z);
+                player.pitch = 0.0;
             }
         }
         if let Ok(want) = std::env::var("AETHER_FIND") {
@@ -647,6 +684,7 @@ impl Stage {
         self.fluids = fluids::Fluids::new();
         self.ents.clear();
         self.doors = doors::Doors::default();
+        self.chests = chests::Chests::default();
         self.items.clear();
         self.particles.clear();
         self.hotbar = HOTBAR_DEFAULT;
@@ -688,6 +726,15 @@ impl Stage {
         self.set_mode(w.mode == "Survival");
         if self.survival {
             self.load_player_state(&w.folder.join("player.txt"));
+        }
+        if let Ok(txt) = std::fs::read_to_string(w.folder.join("chests.txt")) {
+            for line in txt.lines() {
+                let Some((pos, c)) = line.split_once('|') else { continue };
+                let f: Vec<i32> = pos.split(',').filter_map(|x| x.parse().ok()).collect();
+                if f.len() == 3 {
+                    self.chests.map.insert([f[0], f[1], f[2]], chests::from_text(c));
+                }
+            }
         }
         w.last_played = world::now_secs();
         w.write_info();
@@ -1139,6 +1186,8 @@ impl Stage {
                 Biome::Tundra | Biome::Mountains if self.player.pos.y > 60.0 => (100.0, 1),
                 Biome::Desert => (25.0, 2),
                 Biome::Plains | Biome::Forest => (35.0 * night + 6.0 * day, 3),
+                Biome::Volcanic => (70.0, 5),
+                Biome::Deadlands => (22.0, 6),
                 _ => (0.0, 0),
             }
         };
@@ -1180,6 +1229,27 @@ impl Stage {
                         p.glow = true;
                         p.blink = self.rand() * 6.0 + 100.0;
                     }
+                }
+                5 => {
+                    if self.rand() < 0.16 {
+                        // glowing embers carried up by the heat
+                        let v = Vec3::new((self.rand() - 0.5) * 0.6, 0.6 + self.rand() * 1.2, (self.rand() - 0.5) * 0.6);
+                        p = Particle::new(pos - Vec3::new(0.0, 6.0, 0.0), v, 3.0 + self.rand() * 3.0, 0.03 + self.rand() * 0.02, [3.0, 1.1, 0.25, 1.0]);
+                        p.glow = true;
+                        p.blink = self.rand() * 6.0;
+                    } else {
+                        // grey ash drifting down
+                        let mut q = pos;
+                        q.y = center.y + 6.0 + self.rand() * 8.0;
+                        let g = 0.42 + self.rand() * 0.2;
+                        p = Particle::new(q, Vec3::new(0.4 + self.rand() * 0.3, -0.5 - self.rand() * 0.4, 0.2), 9.0 + self.rand() * 4.0, 0.03 + self.rand() * 0.03, [g, g * 0.97, g * 0.95, 0.75]);
+                        p.collide = true;
+                    }
+                }
+                6 => {
+                    // dry dust blown along the ground
+                    let g = 0.55 + self.rand() * 0.15;
+                    p = Particle::new(pos, Vec3::new(1.6 + self.rand() * 1.4, (self.rand() - 0.5) * 0.2, 0.6), 4.0 + self.rand() * 3.0, 0.025, [g, g * 0.95, g * 0.85, 0.35]);
                 }
                 _ => {
                     let v = Vec3::new((self.rand() - 0.5) * 0.2, (self.rand() - 0.5) * 0.1, (self.rand() - 0.5) * 0.2);
@@ -1259,6 +1329,11 @@ impl Stage {
             }
         }
         let Some(hit) = self.target.take() else { return };
+        if place && is_container(hit.block) && !self.keys.contains(&KeyCode::LeftShift) {
+            self.open_chest(hit.pos);
+            self.swing = 0.6;
+            return;
+        }
         if place && is_door(hit.block) && !self.keys.contains(&KeyCode::LeftShift) {
             self.toggle_door(hit.pos, None);
             self.swing = 0.6;
@@ -1324,6 +1399,9 @@ impl Stage {
         }
         if self.world.set(p[0], p[1], p[2], id) {
             self.mp_local_set(p, id);
+            if id == CHEST && self.mp_role() != Some(mp::Role::Client) {
+                self.chests.map.insert(p, chests::empty());
+            }
             if is_door(id) {
                 let top = door_id(door_info(id).0, false, true);
                 if self.world.set(above[0], above[1], above[2], top) {
@@ -1384,6 +1462,9 @@ impl Stage {
         }
         if std::env::var("AETHER_MINE").is_ok() {
             eprintln!("MINE break {:?} block {} held {} drops {}", pos, block, held, drops);
+        }
+        if is_container(block) {
+            self.chest_broken(pos);
         }
         let mut first = true;
         let mut bed_dropped = false;
@@ -1766,6 +1847,13 @@ impl Stage {
         if self.survival {
             self.save_player_state(&info.folder.join("player.txt"));
         }
+        if !self.chests.map.is_empty() {
+            let mut t = String::new();
+            for (p, c) in &self.chests.map {
+                t += &format!("{},{},{}|{}\n", p[0], p[1], p[2], chests::to_text(c));
+            }
+            let _ = std::fs::write(info.folder.join("chests.txt"), t);
+        }
         if world::write_save(&info.save_file(), &s).is_ok() {
             info.last_played = world::now_secs();
             info.write_info();
@@ -2080,6 +2168,12 @@ impl EventHandler for Stage {
                             "video" => Screen::Settings(menu::Tab::Video),
                             "audio" => Screen::Settings(menu::Tab::Audio),
                             "inv" => Screen::Inventory,
+                            "chest" => {
+                                let p = [self.player.pos.x as i32, self.player.pos.y as i32 + 40, self.player.pos.z as i32];
+                                self.chests.map.insert(p, chests::generate(chests::Loot::Ruins, p, self.world.seed));
+                                self.chests.open = Some(p);
+                                Screen::Chest
+                            }
                             "dead" => {
                                 self.death_msg = "You fell from a high place".into();
                                 Screen::Dead
@@ -2266,6 +2360,8 @@ impl EventHandler for Stage {
             Biome::Desert => Vec3::new(1.06, 0.96, 0.82),
             Biome::Tundra => Vec3::new(0.95, 1.0, 1.06),
             Biome::Forest => Vec3::new(0.93, 1.0, 0.93),
+            Biome::Volcanic => Vec3::new(1.12, 0.82, 0.7),
+            Biome::Deadlands => Vec3::new(0.9, 0.88, 0.82),
             _ => Vec3::ONE,
         };
         self.fog_tint = mix3(self.fog_tint, tint, 1.0 - (-1.5 * dt).exp());
@@ -2563,7 +2659,9 @@ impl EventHandler for Stage {
             order.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
             for &(_, pi_) in &order {
                 let p = &self.particles[pi_];
-                if (p.pos - eye).length_squared() > 60.0 * 60.0 {
+                // big puffs (volcano smoke) are seen from far away, small ones only nearby
+                let far = if p.size > 1.0 { 420.0 } else if p.size > 0.1 && p.glow { 140.0 } else { 60.0 };
+                if (p.pos - eye).length_squared() > far * far {
                     continue;
                 }
                 let fade = (p.life / p.max_life).min(1.0);
@@ -2924,6 +3022,12 @@ impl EventHandler for Stage {
                     _ => {}
                 }
             }
+            Screen::Chest => {
+                let shift = self.keys.contains(&KeyCode::LeftShift) || self.keys.contains(&KeyCode::RightShift);
+                if matches!(b, MouseButton::Left | MouseButton::Right) {
+                    menu::chest_click(self, x, y, b == MouseButton::Right, shift);
+                }
+            }
             Screen::Inventory if self.survival => {
                 let shift = self.keys.contains(&KeyCode::LeftShift) || self.keys.contains(&KeyCode::RightShift);
                 if matches!(b, MouseButton::Left | MouseButton::Right) {
@@ -3071,6 +3175,7 @@ impl EventHandler for Stage {
                     self.click_sound();
                 }
                 Screen::Inventory => self.close_inventory(),
+                Screen::Chest => self.close_chest(),
                 Screen::Paused => {
                     self.start_playing();
                 }
@@ -3093,6 +3198,7 @@ impl EventHandler for Stage {
                     self.rmb = false;
                 }
                 Screen::Inventory => self.close_inventory(),
+                Screen::Chest => self.close_chest(),
                 _ => {}
             },
             KeyCode::F3 => self.show_debug = !self.show_debug,
