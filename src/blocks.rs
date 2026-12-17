@@ -124,7 +124,29 @@ pub const PATH: BlockId = 83;
 /// doors: DOOR + facing*4 + open*2 + top (facing 0..3 = slab on the -Z, +X, +Z, -X side)
 pub const DOOR: BlockId = 84;
 pub const DOOR_LAST: BlockId = 99;
-pub const NUM_BLOCKS: usize = 100;
+/// sloped roofs: ROOF0 + material*6 + shape (shape 0..3 = slope going down towards
+/// -Z, +X, +Z, -X; 4 = ridge along X, 5 = ridge along Z). Materials: clay tiles, thatch, slate
+pub const ROOF0: BlockId = 100;
+pub const ROOF_LAST: BlockId = 117;
+pub const CHIMNEY: BlockId = 118;
+pub const CHIMNEY_TOP: BlockId = 119;
+pub const NUM_BLOCKS: usize = 120;
+
+pub fn is_roof(b: BlockId) -> bool {
+    (ROOF0..=ROOF_LAST).contains(&b)
+}
+/// (material, shape)
+pub fn roof_info(b: BlockId) -> (u8, u8) {
+    let k = b - ROOF0;
+    (k / 6, k % 6)
+}
+pub const fn roof_id(mat: u8, shape: u8) -> BlockId {
+    ROOF0 + (mat % 3) * 6 + shape % 6
+}
+/// roofs and chimneys are building parts: they don't need support and don't fall
+pub fn is_structure(b: BlockId) -> bool {
+    is_roof(b) || b == CHIMNEY || b == CHIMNEY_TOP
+}
 
 pub fn is_door(b: BlockId) -> bool {
     (DOOR..=DOOR_LAST).contains(&b)
@@ -249,7 +271,9 @@ pub mod t {
     pub const DOOR_LOW: u8 = 113;
     pub const DOOR_TOP: u8 = 114;
     pub const DOOR_ICON: u8 = 115;
-    pub const NUM_TILES: usize = 116;
+    pub const SLATE: u8 = 116;
+    pub const CHIMNEY: u8 = 117;
+    pub const NUM_TILES: usize = 118;
 }
 
 use Shape::*;
@@ -348,6 +372,26 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: true, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
     BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
     BlockDef { name: "Wooden Door", shape: Model, tex: [t::DOOR_TOP, t::DOOR_ICON, t::DOOR_LOW], solid: false, opaque: false, light: 0, filter: 0, wave: false, placeable: false },
+    BlockDef { name: "Clay Roof", shape: Model, tex: [t::ROOF, t::ROOF, t::ROOF], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
+    BlockDef { name: "Clay Roof", shape: Model, tex: [t::ROOF, t::ROOF, t::ROOF], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Clay Roof", shape: Model, tex: [t::ROOF, t::ROOF, t::ROOF], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Clay Roof", shape: Model, tex: [t::ROOF, t::ROOF, t::ROOF], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Clay Roof Ridge", shape: Model, tex: [t::ROOF, t::ROOF, t::ROOF], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
+    BlockDef { name: "Clay Roof Ridge", shape: Model, tex: [t::ROOF, t::ROOF, t::ROOF], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Thatch Roof", shape: Model, tex: [t::THATCH, t::THATCH, t::THATCH], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
+    BlockDef { name: "Thatch Roof", shape: Model, tex: [t::THATCH, t::THATCH, t::THATCH], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Thatch Roof", shape: Model, tex: [t::THATCH, t::THATCH, t::THATCH], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Thatch Roof", shape: Model, tex: [t::THATCH, t::THATCH, t::THATCH], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Thatch Roof Ridge", shape: Model, tex: [t::THATCH, t::THATCH, t::THATCH], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
+    BlockDef { name: "Thatch Roof Ridge", shape: Model, tex: [t::THATCH, t::THATCH, t::THATCH], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Slate Roof", shape: Model, tex: [t::SLATE, t::SLATE, t::SLATE], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
+    BlockDef { name: "Slate Roof", shape: Model, tex: [t::SLATE, t::SLATE, t::SLATE], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Slate Roof", shape: Model, tex: [t::SLATE, t::SLATE, t::SLATE], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Slate Roof", shape: Model, tex: [t::SLATE, t::SLATE, t::SLATE], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Slate Roof Ridge", shape: Model, tex: [t::SLATE, t::SLATE, t::SLATE], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
+    BlockDef { name: "Slate Roof Ridge", shape: Model, tex: [t::SLATE, t::SLATE, t::SLATE], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: false },
+    BlockDef { name: "Chimney", shape: Model, tex: [t::CHIMNEY, t::CHIMNEY, t::CHIMNEY], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
+    BlockDef { name: "Chimney Top", shape: Model, tex: [t::CHIMNEY, t::CHIMNEY, t::CHIMNEY], solid: true, opaque: false, light: 0, filter: 15, wave: false, placeable: true },
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -432,6 +476,8 @@ pub fn material(id: BlockId) -> Mat {
         GRASS | SNOW_GRASS | CRYSTAL_GRASS | TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | CAVE_MOSS | GLOW_VINES | GLOW_SHROOM => Mat::Grass,
         DIRT | GRAVEL => Mat::Dirt,
         OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH | DOOR..=DOOR_LAST => Mat::Wood,
+        106..=111 => Mat::Grass,
+        ROOF0..=ROOF_LAST | CHIMNEY | CHIMNEY_TOP => Mat::Stone,
         SAND | SANDSTONE => Mat::Sand,
         SNOW => Mat::Snow,
         GLASS | ICE => Mat::Glass,

@@ -340,8 +340,18 @@ impl<'a> Ctx<'a> {
         let light = self.light_at(x as i32, y as i32, z as i32);
         // a little extra light from above so models aren't too dark on their own cell
         let up = self.light_at(x as i32, y as i32 + 1, z as i32);
-        let sky = light.0.max(up.0 * 0.9);
-        let rgb = light.1;
+        let mut sky = light.0.max(up.0 * 0.9);
+        let mut rgb = light.1;
+        if is_structure(id) {
+            // roofs and chimneys block light inside their own cell: light them from around
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let l = self.light_at(x as i32 + dx, y as i32, z as i32 + dz);
+                sky = sky.max(l.0 * 0.92);
+                for k in 0..3 {
+                    rgb[k] = rgb[k].max(l.1[k] * 0.92);
+                }
+            }
+        }
         for (pos, uv, f, em) in crate::models::quads(id) {
             let base = (vb.len() / VERT_FLOATS) as u32;
             let mut flags = if em { F_EMISSIVE } else { 0.0 };

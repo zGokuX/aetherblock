@@ -22,6 +22,12 @@ pub fn model(id: BlockId) -> Vec<MBox> {
         let (f, open, _) = door_info(id);
         return vec![door_box(f, if open { 1.0 } else { 0.0 })];
     }
+    if is_roof(id) {
+        return roof_boxes(id);
+    }
+    if id == CHIMNEY || id == CHIMNEY_TOP {
+        return chimney_boxes(id == CHIMNEY_TOP);
+    }
     match id {
         TORCH => vec![
             b([7.0, 0.0, 7.0], [9.0, 10.0, 9.0], Some([7.0, 6.0, 9.0, 16.0]), tl, false),
@@ -229,4 +235,71 @@ pub fn door_box_m(facing: u8, open: f32, mirrored: bool) -> MBox {
     let (ax, az) = rot(mn[0], mn[2]);
     let (bx, bz) = rot(mx[0], mx[2]);
     b([ax.min(bx), 0.0, az.min(bz)], [ax.max(bx), 16.0, az.max(bz)], None, crate::blocks::t::DOOR_LOW, false)
+}
+
+/// rotate a box (pixels) about the cell centre by -facing * 90 degrees (same as doors)
+fn rot_box(mn: [f32; 3], mx: [f32; 3], facing: u8) -> ([f32; 3], [f32; 3]) {
+    let rot = |x: f32, z: f32| -> (f32, f32) {
+        let (dx, dz) = (x - 8.0, z - 8.0);
+        let (rx, rz) = match facing & 3 {
+            0 => (dx, dz),
+            1 => (-dz, dx),
+            2 => (-dx, -dz),
+            _ => (dz, -dx),
+        };
+        (rx + 8.0, rz + 8.0)
+    };
+    let (ax, az) = rot(mn[0], mn[2]);
+    let (bx, bz) = rot(mx[0], mx[2]);
+    ([ax.min(bx), mn[1], az.min(bz)], [ax.max(bx), mx[1], az.max(bz)])
+}
+
+/// a roof made of overlapping rows of shingles. Slopes climb one block per block: four rows,
+/// each one a little over the row below so every row casts a soft edge; ridges are the
+/// two sides meeting under a cap
+fn roof_boxes(id: BlockId) -> Vec<MBox> {
+    let (mat, shape) = roof_info(id);
+    let tile = def(id).tex[1];
+    let mut v = Vec::new();
+    let lip = if mat == 1 { 1.5 } else { 1.0 }; // thatch hangs over more
+    if shape < 4 {
+        for i in 0..4 {
+            let fi = i as f32;
+            let (mn, mx) = rot_box([0.0, fi * 4.0, fi * 4.0 - lip], [16.0, fi * 4.0 + 4.0, 16.0], shape);
+            v.push(b(mn, mx, None, tile, false));
+        }
+    } else {
+        let f = if shape == 4 { 0 } else { 1 };
+        for i in 0..3 {
+            let fi = i as f32;
+            let (mn, mx) = rot_box([0.0, fi * 4.0, fi * 4.0 - lip], [16.0, fi * 4.0 + 4.0, 16.0 - fi * 4.0 + lip], f);
+            v.push(b(mn, mx, None, tile, false));
+        }
+        // ridge cap
+        let (mn, mx) = rot_box([0.0, 12.0, 4.5], [16.0, 14.5, 11.5], f);
+        v.push(b(mn, mx, None, tile, false));
+    }
+    v
+}
+
+/// a stone chimney; the top block has a wider rim and a sooty opening
+fn chimney_boxes(top: bool) -> Vec<MBox> {
+    let t = crate::blocks::t::CHIMNEY;
+    let soot = crate::blocks::t::OBSIDIAN;
+    if !top {
+        return vec![b([2.0, 0.0, 2.0], [14.0, 16.0, 14.0], None, t, false)];
+    }
+    vec![
+        b([2.0, 0.0, 2.0], [14.0, 11.0, 14.0], None, t, false),
+        // rim
+        b([1.0, 11.0, 1.0], [15.0, 14.0, 3.5], None, t, false),
+        b([1.0, 11.0, 12.5], [15.0, 14.0, 15.0], None, t, false),
+        b([1.0, 11.0, 3.5], [3.5, 14.0, 12.5], None, t, false),
+        b([12.5, 11.0, 3.5], [15.0, 14.0, 12.5], None, t, false),
+        // the sooty flue inside
+        b([3.5, 11.0, 3.5], [12.5, 12.0, 12.5], None, soot, false),
+        // two little stone caps on the corners
+        b([1.5, 14.0, 1.5], [4.5, 15.5, 4.5], None, t, false),
+        b([11.5, 14.0, 11.5], [14.5, 15.5, 14.5], None, t, false),
+    ]
 }

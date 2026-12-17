@@ -900,6 +900,49 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         }
         r
     };
+    tiles[t::SLATE as usize] = {
+        // blue-grey slate shingles, staggered rows
+        let mut r = noisy(0x4f5a6a, 0.06, 641);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let row = y / 4;
+                let off = if row % 2 == 0 { 0 } else { 3 };
+                let lx = (x + off) % 6;
+                let ly = y % 4;
+                let mut k = 1.05 - ly as f32 * 0.06;
+                if ly == 3 {
+                    k = 0.58;
+                }
+                if lx == 5 {
+                    k *= 0.75;
+                }
+                if ly == 0 {
+                    k *= 1.08;
+                }
+                let base = lerp(rgb(0x55657a), rgb(0x3e4a5c), hash((x + off) as i32 / 6, row as i32, 642));
+                r[y][x] = px(mul(base, k * (0.95 + hash(x as i32, y as i32, 643) * 0.1)), 255);
+            }
+        }
+        r
+    };
+    tiles[t::CHIMNEY as usize] = {
+        // rough fieldstone with light mortar, darkened by soot towards the top
+        let mut r = noisy(0x8a8478, 0.05, 651);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let row = y / 4;
+                let off = [0usize, 3, 1, 4][row % 4];
+                let lx = (x + off) % 6;
+                let ly = y % 4;
+                let mortar = ly == 3 || lx == 5;
+                let stone = lerp(rgb(0x938c80), rgb(0x6c675f), hash((x + off) as i32 / 6, row as i32, 652));
+                let c = if mortar { rgb(0xb4ad9e) } else { mul(stone, 0.92 + hash(x as i32, y as i32, 653) * 0.16 + if ly == 0 { 0.08 } else { 0.0 }) };
+                let soot = (1.0 - y as f32 / TILE as f32) * 0.18;
+                r[y][x] = px(mul(c, 1.0 - soot), 255);
+            }
+        }
+        r
+    };
     tiles[t::THATCH as usize] = {
         let mut th = noisy(0xc9a95a, 0.1, 611);
         for y in 0..TILE {

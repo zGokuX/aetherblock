@@ -1535,10 +1535,11 @@ impl Generator {
         }
         let s = self.seed as u32;
         let r = |k: i32| rnd(hash2(h.x0 * 13 + k, h.z0 * 7 - k, s + 2130));
-        let (wall, post, roof, floor) = match h.style {
-            1 => (DARK_PLANKS, PINE_LOG, if r(1) < 0.5 { DARK_PLANKS } else { ROOF_TILES }, PLANKS),
-            2 => (SANDSTONE, SANDSTONE, SANDSTONE, SANDSTONE),
-            _ => (if r(1) < 0.75 { PLASTER } else { PLANKS }, OAK_LOG, if r(2) < 0.55 { ROOF_TILES } else { THATCH }, DARK_PLANKS),
+        // roof material: 0 clay tiles, 1 thatch, 2 slate
+        let (wall, post, roof_mat, floor) = match h.style {
+            1 => (DARK_PLANKS, PINE_LOG, if r(1) < 0.5 { 2u8 } else { 0 }, PLANKS),
+            2 => (SANDSTONE, SANDSTONE, 0, SANDSTONE),
+            _ => (if r(1) < 0.75 { PLASTER } else { PLANKS }, OAK_LOG, if r(2) < 0.55 { 0 } else { 1 }, DARK_PLANKS),
         };
         let (x0, z0, w, d, y) = (h.x0, h.z0, h.w, h.d, h.y);
         let put = |b: &mut [u8], x: i32, yy: i32, z: i32, id: u8| Self::put(b, cx, cz, x, yy, z, id);
@@ -1614,7 +1615,7 @@ impl Generator {
                 }
             }
         } else {
-            // gable roof, ridge along X
+            // gable roof of sloped shingle rows, ridge along X
             let mut k = 0;
             loop {
                 let za = z0 - 1 + k;
@@ -1624,8 +1625,12 @@ impl Generator {
                 }
                 let yy = y + 5 + k;
                 for x in x0 - 1..=x0 + w {
-                    put(b, x, yy, za, roof);
-                    put(b, x, yy, zb, roof);
+                    if za == zb {
+                        put(b, x, yy, za, roof_id(roof_mat, 4));
+                    } else {
+                        put(b, x, yy, za, roof_id(roof_mat, 0));
+                        put(b, x, yy, zb, roof_id(roof_mat, 2));
+                    }
                     // gable end walls
                     if (x == x0 || x == x0 + w - 1) && za + 1 < zb {
                         for z in za + 1..zb {
@@ -1635,14 +1640,16 @@ impl Generator {
                 }
                 k += 1;
             }
-            // chimney
+            // stone chimney from the hearth up through the roof
             let chx = x0 + w - 2;
             let chz = z0 + 1;
-            for yy in y + 1..=y + 6 + roof_h {
+            let top = y + 5 + roof_h;
+            for yy in y + 1..top {
                 if yy > y + 4 || r(3) < 0.5 {
-                    put(b, chx, yy, chz, if yy > y + 4 { BRICKS } else { COBBLE });
+                    put(b, chx, yy, chz, CHIMNEY);
                 }
             }
+            put(b, chx, top, chz, CHIMNEY_TOP);
         }
         // ---- furniture
         put(b, h.bed[0], y + 1, h.bed[2], BED_HEAD);

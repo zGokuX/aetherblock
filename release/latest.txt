@@ -1,7 +1,15 @@
-version=0.11.5
-file=AetherBlock-0.11.5.exe
-size=3376640
+version=0.12.0
+file=AetherBlock-0.12.0.exe
+size=3384832
 ---
+v0.12.0 - Real roofs and chimneys
+- Village houses get real sloped roofs: rows of overlapping shingles that climb one block per block, with eaves hanging over the walls and a ridge cap on top
+- Three roof materials: red clay tiles, golden thatch and blue-grey slate
+- New stone chimneys with a wider rim and a sooty opening at the top; the smoke now comes out of the chimney (no more smoking cobblestone)
+- Roofs and chimneys are blocks you can target, break, collect and build with: a roof slopes down towards you when you place it, a ridge runs across your view
+- Crafting: 2 Bricks = 4 Clay Roof, 3 Wheat = 4 Thatch Roof, 3 Cobblestone = 4 Slate Roof, 2 roofs = 2 ridges, 4 Cobblestone = 2 Chimney, Chimney + Coal = Chimney Top
+- Only newly explored villages get the new roofs; houses you have already visited keep their old ones
+
 v0.11.5 - Pause fix
 - The pause menu (and inventory, options and death screen) no longer drops the game to 30 FPS: inside a world your Max FPS setting always applies; singleplayer pause still stops the world
 

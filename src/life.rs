@@ -324,12 +324,14 @@ impl Stage {
                         continue;
                     }
                     let (cx, cz) = (h.x0 + h.w - 2, h.z0 + 1);
-                    let top = h.y + 6 + h.d / 2 + 2;
-                    if (Vec3::new(cx as f32, top as f32, cz as f32) - me).length() < 90.0 && self.world.block(cx, top, cz) == crate::blocks::BRICKS {
+                    // new chimneys end one block lower than the old brick ones
+                    let new_top = h.y + 5 + h.d / 2 + 2;
+                    let top = if self.world.block(cx, new_top, cz) == crate::blocks::CHIMNEY_TOP { new_top } else { new_top + 1 };
+                    if (Vec3::new(cx as f32, top as f32, cz as f32) - me).length() < 90.0 && matches!(self.world.block(cx, top, cz), crate::blocks::BRICKS | crate::blocks::CHIMNEY_TOP) {
                         // not every house has a fire going all day
                         let lit = cold || evening || (h.id % 3 == 0);
                         if lit {
-                            tops.push(Vec3::new(cx as f32 + 0.5, top as f32 + 1.1, cz as f32 + 0.5));
+                            tops.push(Vec3::new(cx as f32 + 0.5, top as f32 + if self.world.block(cx, top, cz) == crate::blocks::CHIMNEY_TOP { 0.85 } else { 1.1 }, cz as f32 + 0.5));
                         }
                     }
                 }

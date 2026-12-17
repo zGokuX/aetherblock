@@ -1287,7 +1287,7 @@ impl Stage {
         if def(id).solid && self.player.intersects_block(p) {
             return;
         }
-        if is_decor(id) {
+        if is_decor(id) && !is_structure(id) {
             let below_solid = def(self.world.block(p[0], p[1] - 1, p[2])).solid;
             let any_solid = below_solid
                 || [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|(dx, dy, dz)| def(self.world.block(p[0] + dx, p[1] + dy, p[2] + dz)).solid);
@@ -1298,6 +1298,12 @@ impl Stage {
         }
         // a door takes two cells and faces the player
         let mut id = id;
+        // roofs slope down towards the player; ridges run across the view
+        if is_roof(id) {
+            let (mat, shape) = roof_info(id);
+            let dir = self.player.look_dir();
+            id = if shape < 4 { roof_id(mat, doors::facing_for(dir)) } else { roof_id(mat, if dir.z.abs() > dir.x.abs() { 4 } else { 5 }) };
+        }
         let above = [p[0], p[1] + 1, p[2]];
         if is_door(id) {
             let ac = self.world.block(above[0], above[1], above[2]);
@@ -1366,7 +1372,7 @@ impl Stage {
         }
         // plants standing on it, things hanging below it
         let above = self.world.block(pos[0], pos[1] + 1, pos[2]);
-        if is_decor(above) && above != STALACTITE && above != GLOW_VINES && above != TORCH && !(is_door(block) && is_door(above)) {
+        if is_decor(above) && !is_structure(above) && above != STALACTITE && above != GLOW_VINES && above != TORCH && !(is_door(block) && is_door(above)) {
             gone.push(([pos[0], pos[1] + 1, pos[2]], above));
             if is_door(above) && is_door(self.world.block(pos[0], pos[1] + 2, pos[2])) {
                 gone.push(([pos[0], pos[1] + 2, pos[2]], self.world.block(pos[0], pos[1] + 2, pos[2])));
@@ -2005,10 +2011,14 @@ impl EventHandler for Stage {
                             let mid = [(din[0] + dout[0]) / 2, din[1], (din[2] + dout[2]) / 2];
                             let door = Vec3::new(mid[0] as f32 + 0.5, mid[1] as f32, mid[2] as f32 + 0.5);
                             let side = Vec3::new(-dir.z, 0.0, dir.x) * std::env::var("AETHER_DOORSIDE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.2);
-                            self.player.pos = door + dir * 3.2 + side;
-                            let to = door - self.player.pos;
+                            let ev = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+                            self.player.pos = door + dir * ev("AETHER_DOORDIST", 3.2) + side + Vec3::new(0.0, ev("AETHER_DOORUP", 0.0), 0.0);
+                            let to = door + Vec3::new(0.0, ev("AETHER_DOORLOOK", 0.0), 0.0) - self.player.eye();
                             self.player.yaw = to.x.atan2(-to.z);
-                            self.player.pitch = -0.05;
+                            self.player.pitch = (to.y / to.length()).asin();
+                            if std::env::var("AETHER_DOORUP").is_ok() {
+                                self.player.flying = true;
+                            }
                             if std::env::var("AETHER_DOOROPEN").is_ok() {
                                 let c = mid;
                                 eprintln!("DOOR at {:?} block {}", c, self.world.block(c[0], c[1], c[2]));
