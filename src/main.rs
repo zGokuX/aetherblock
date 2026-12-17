@@ -787,7 +787,7 @@ impl Stage {
             0 // measuring the PC's speed
         } else if self.minimized {
             10
-        } else if !matches!(self.screen, Screen::Playing) {
+        } else if !matches!(self.screen, Screen::Playing) && !(self.in_game() && self.mp_role().is_some()) {
             30
         } else {
             self.cfg.max_fps
@@ -800,6 +800,16 @@ impl Stage {
             }
         }
         self.frame_start = std::time::Instant::now();
+    }
+
+    /// a world is being played (not the title screen's background world)
+    pub fn in_game(&self) -> bool {
+        self.current_world.is_some() || self.mp_role().is_some()
+    }
+
+    /// paused in singleplayer: nothing moves
+    pub fn world_frozen(&self) -> bool {
+        self.mp_role().is_none() && self.current_world.is_some() && matches!(self.screen, Screen::Paused | Screen::Settings(_))
     }
 
     pub fn close_inventory(&mut self) {
@@ -1922,15 +1932,17 @@ impl EventHandler for Stage {
     fn update(&mut self) {
         self.frame_limit();
         let now = date::now();
-        let dt = ((now - self.last) as f32).clamp(0.0, 0.1);
+        let real_dt = ((now - self.last) as f32).clamp(0.0, 0.1);
         self.last = now;
-        self.time += dt as f64;
-        self.fps_acc.0 += dt;
+        self.fps_acc.0 += real_dt;
         self.fps_acc.1 += 1;
         if self.fps_acc.0 > 0.5 {
             self.fps = self.fps_acc.1 as f32 / self.fps_acc.0;
             self.fps_acc = (0.0, 0);
         }
+        // singleplayer pause stops the world, like Minecraft (multiplayer keeps going)
+        let dt = if self.world_frozen() { 0.0 } else { real_dt };
+        self.time += dt as f64;
 
         self.stream_chunks();
 
