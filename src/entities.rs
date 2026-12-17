@@ -477,6 +477,11 @@ impl Ent {
             lie: self.lie,
             alert: if self.state == State::Flee || self.fear > 0.5 { 1.0 } else { 0.0 },
             wave: if self.flying { 1.0 } else { self.wave },
+            run: if self.kind == Kind::Villager { ((self.spd - 3.6) / 2.0).clamp(0.0, 1.0) } else { 0.0 },
+            air: if self.on_ground || self.flying || self.kind != Kind::Villager { 0.0 } else { (self.vel.y / 6.0).clamp(-1.0, 1.0) },
+            turn: 0.0,
+            turn_phase: 0.0,
+            swim: 0.0,
         };
         let base = if self.kind == Kind::Villager && self.sleeping {
             // lying in bed, head on the pillow (beds run along X, head at -X)

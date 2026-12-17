@@ -1448,6 +1448,58 @@ pub struct Pose {
     pub lie: f32,      // 0..1 lying down (animals)
     pub alert: f32,    // 0..1 tail up / ears up
     pub wave: f32,     // 0..1 waving hand
+    pub run: f32,      // 0..1 sprinting: longer strides, forward lean, pumping arms
+    pub air: f32,      // >0 going up after a jump, <0 falling, 0 on the ground
+    pub turn: f32,     // 0..1 shuffling the feet while turning on the spot
+    pub turn_phase: f32,
+    pub swim: f32, // 0..1 swimming
+}
+
+/// how a body turns, like players in Minecraft: while moving the body faces the way you walk
+/// (or the opposite way when walking backwards) and the head may look at most 75 degrees to the
+/// side; standing still the body only turns when the head goes past 50 degrees, and after
+/// half a second it slowly lines up with the head. Returns (signed forward speed, turn speed)
+pub fn follow_body(body: &mut f32, head: f32, vel: Vec3, still: &mut f32, dt: f32) -> (f32, f32) {
+    let wrap = |mut a: f32| {
+        while a > std::f32::consts::PI {
+            a -= std::f32::consts::TAU;
+        }
+        while a < -std::f32::consts::PI {
+            a += std::f32::consts::TAU;
+        }
+        a
+    };
+    let before = *body;
+    let hv = Vec3::new(vel.x, 0.0, vel.z);
+    let speed = hv.length();
+    let mut fwd = speed;
+    if speed > 0.4 {
+        *still = 0.0;
+        let mut mv = hv.x.atan2(-hv.z);
+        // walking backwards: face the head's way and run the legs in reverse
+        if wrap(mv - head).abs() > 1.75 {
+            mv = wrap(mv + std::f32::consts::PI);
+            fwd = -speed;
+        }
+        let k = (dt * 10.0).min(1.0);
+        *body = wrap(*body + wrap(mv - *body) * k);
+        let lim = 75f32.to_radians();
+        let off = wrap(head - *body);
+        if off.abs() > lim {
+            *body = wrap(head - off.signum() * lim);
+        }
+    } else {
+        *still += dt;
+        let lim = 50f32.to_radians();
+        let off = wrap(head - *body);
+        if off.abs() > lim {
+            *body = wrap(head - off.signum() * lim);
+        } else if *still > 0.5 {
+            *body = wrap(*body + off * (dt * 2.5).min(1.0));
+        }
+    }
+    let turned = wrap(*body - before).abs() / dt.max(1e-4);
+    (fwd, turned)
 }
 
 // Proportions (model pixels, 16 = one block, before the overall scale):
@@ -1461,16 +1513,53 @@ const HEAD_S: f32 = 0.8;
 
 fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
     let root = root * Mat4::from_scale(Vec3::splat(FIT));
-    let stride = pose.walk.sin() * pose.amount * 0.75;
-    let breathe = (pose.time * 1.6).sin() * 0.12;
-    // the torso frame without its scale, so limbs and head aren't stretched when they rotate
-    let chest = root * Mat4::from_translation(Vec3::new(0.0, BODY_Y + breathe, 0.0));
+    let amt = pose.amount.clamp(0.0, 1.0);
+    let run = pose.run.clamp(0.0, 1.0);
+    let w = pose.walk;
+    let t = pose.time;
+    let airk = pose.air.abs().min(1.0);
+    let swim = pose.swim.clamp(0.0, 1.0);
+    // walk cycle (contact - down - passing - up): legs swing opposite, the arms swing against
+    // the legs a little behind them, the body is lowest on contact and highest when the legs
+    // pass, it rolls over the supporting leg and the shoulders counter-rotate against the hips
+    let stride = w.sin() * amt * (0.52 + 0.26 * run) * (1.0 - airk);
+    let arm_sw = (w - 0.35).sin() * amt * (0.42 + 0.33 * run) * (1.0 - airk);
+    let bob = w.cos() * w.cos() * amt * (0.6 + 0.6 * run) - amt * 0.35;
+    let roll = w.sin() * 0.045 * amt + (t * 0.7).sin() * 0.012 * (1.0 - amt);
+    let twist = w.sin() * (0.1 + 0.08 * run) * amt;
+    let lean = 0.05 * amt + 0.22 * run + swim * 1.25;
+    let breathe = (t * 1.6).sin() * 0.12;
+    let hip_y = 10.2 * BODY_S.y;
+    let chest = root
+        * Mat4::from_translation(Vec3::new(0.0, BODY_Y + breathe + bob, 0.0))
+        * Mat4::from_translation(Vec3::new(0.0, hip_y, 0.0))
+        * Mat4::from_rotation_x(-lean)
+        * Mat4::from_rotation_y(twist)
+        * Mat4::from_rotation_z(roll)
+        * Mat4::from_translation(Vec3::new(0.0, -hip_y, 0.0));
     let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x * BODY_S.x, y * BODY_S.y, z * BODY_S.z));
     let body = chest * Mat4::from_scale(BODY_S);
-    let leg = |side: f32| root * Mat4::from_translation(Vec3::new(side * 1.75, HIP, 0.0)) * Mat4::from_rotation_x(stride * side);
+    // feet: shuffle while turning on the spot, a jump / fall pose in the air, flutter kick when swimming
+    let leg = |side: f32| {
+        let mut rx = stride * side;
+        rx += (pose.turn_phase + if side > 0.0 { 0.0 } else { std::f32::consts::PI }).sin().max(0.0) * -0.35 * pose.turn * (1.0 - amt);
+        rx += airk * if side > 0.0 { -0.45 } else { 0.25 } * if pose.air > 0.0 { 1.0 } else { 0.6 };
+        rx += swim * (t * 9.0 + side * 1.5).sin() * 0.35;
+        let rz = airk * side * 0.06;
+        root * Mat4::from_translation(Vec3::new(side * 1.75, HIP + bob * 0.6, 0.0)) * Mat4::from_rotation_x(rx - swim * lean * 0.9) * Mat4::from_rotation_z(rz)
+    };
     let arm = |side: f32| {
-        let mut rot = -stride * side;
-        let mut out = 0.06 + (pose.time * 1.6).sin() * 0.015;
+        let mut rot = -arm_sw * side - run * 0.15 * amt;
+        let mut out = 0.07 + (t * 1.6).sin() * 0.015 + airk * 0.45 + run * 0.05;
+        if pose.air > 0.0 {
+            rot -= airk * 0.5; // arms up a bit on the way up
+        }
+        if swim > 0.0 {
+            // breaststroke-ish: arms reach forward and sweep out
+            let st = (t * 3.2 + side * 0.4).sin();
+            rot = rot * (1.0 - swim) + swim * (-2.4 + st * 0.6);
+            out = out * (1.0 - swim) + swim * (0.3 + st.max(0.0) * 0.5);
+        }
         if side > 0.0 && pose.swing > 0.0 {
             let s = (pose.swing * std::f32::consts::PI).sin();
             rot -= s * 1.5;
@@ -1478,18 +1567,19 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
         }
         if side > 0.0 && pose.wave > 0.0 {
             rot = -2.6 * pose.wave;
-            out += (pose.time * 9.0).sin() * 0.35 * pose.wave;
+            out += (t * 9.0).sin() * 0.35 * pose.wave;
         }
         rot -= pose.graze * 0.7;
         chest * at(side * 5.75, 18.6, 0.0) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(0.88, 1.28, 0.88))
     };
+    // the head keeps looking where it looks: it cancels the torso's twist and lean
     let head = chest
         * at(0.0, 20.0, 0.0)
-        * Mat4::from_rotation_y(pose.head_yaw.clamp(-1.2, 1.2))
-        * Mat4::from_rotation_x(pose.pitch.clamp(-1.2, 1.2) * 0.85 - pose.graze * 0.6)
+        * Mat4::from_rotation_y(pose.head_yaw.clamp(-1.35, 1.35) - twist * 0.8)
+        * Mat4::from_rotation_x(pose.pitch.clamp(-1.2, 1.2) * 0.85 - pose.graze * 0.6 + lean * 0.85)
         * Mat4::from_scale(Vec3::splat(HEAD_S));
-    let cape = chest * at(0.0, 19.4, 2.4) * Mat4::from_rotation_x(0.08 + pose.amount * 0.35) * Mat4::from_scale(Vec3::new(BODY_S.x, 1.2, 1.0));
-    let tail = head * Mat4::from_translation(Vec3::new(0.0, 6.6, 5.6)) * Mat4::from_rotation_x(0.35 + pose.amount * 0.3);
+    let cape = chest * at(0.0, 19.4, 2.4) * Mat4::from_rotation_x(0.08 + amt * 0.35 + run * 0.3 + airk * 0.4) * Mat4::from_scale(Vec3::new(BODY_S.x, 1.2, 1.0));
+    let tail = head * Mat4::from_translation(Vec3::new(0.0, 6.6, 5.6)) * Mat4::from_rotation_x(0.35 + amt * 0.3 + run * 0.3);
     // Body, LegL, LegR, ArmL, ArmR, Head, Cape, Tail, FpExt
     [body, leg(-1.0), leg(1.0), arm(-1.0), arm(1.0), head, cape, tail, Mat4::ZERO]
 }
@@ -1557,6 +1647,20 @@ pub fn build(skin: &Skin, pose: &Pose, base: Mat4, light: (f32, f32), v: &mut Ve
         }
         emit_part(p, &mats[bone_index(p.bone)], light, pose.expr, v, ix);
     }
+}
+
+/// frame of the right fist in world space (block units): origin in the fist, -Z forward, +Y up
+/// when the arm hangs down, so held items follow every swing of the arm
+pub fn hand_frame(pose: &Pose, base: Mat4) -> Mat4 {
+    let m = bone_mats(pose, base * Mat4::from_scale(Vec3::splat(1.0 / 16.0)))[4];
+    let p = m.transform_point3(Vec3::new(0.0, -10.2, -0.4));
+    let k = base.x_axis.truncate().length();
+    Mat4::from_cols(
+        (m.x_axis.truncate().normalize() * k).extend(0.0),
+        (m.y_axis.truncate().normalize() * k).extend(0.0),
+        (m.z_axis.truncate().normalize() * k).extend(0.0),
+        p.extend(1.0),
+    )
 }
 
 /// first-person right arm: wrist at the origin, forearm along -Y, fist on top facing -Z (block units)
@@ -2315,5 +2419,72 @@ pub fn build_animal(skin: &Skin, sp: Species, pose: &Pose, base: Mat4, light: (f
             continue;
         }
         emit_part(p, &m, light, pose.expr, v, ix);
+    }
+}
+
+/// animation state of a walking person (local player in third person, other players):
+/// body yaw that follows the head like in Minecraft, stride phase, sprint, jump/fall and turning feet
+#[derive(Clone, Copy, Default)]
+pub struct Gait {
+    pub body: f32,
+    still: f32,
+    pub walk: f32,
+    pub amount: f32,
+    pub run: f32,
+    pub air: f32,
+    pub turn: f32,
+    pub turn_phase: f32,
+    pub swim: f32,
+    init: bool,
+}
+
+impl Gait {
+    /// `vel` is the real velocity, `head` the look yaw (radians, 0 = -Z, clockwise)
+    pub fn update(&mut self, head: f32, vel: Vec3, grounded: bool, swimming: bool, flying: bool, dt: f32) {
+        if !self.init {
+            self.body = head;
+            self.init = true;
+        }
+        if dt <= 0.0 {
+            return;
+        }
+        let (fwd, turned) = follow_body(&mut self.body, head, vel, &mut self.still, dt);
+        let k = |r: f32| (1.0 - (-dt * r).exp());
+        let speed = fwd.abs();
+        // flying: legs just dangle and drift, no running in the air
+        let amount = (speed / 4.3).min(1.0) * if flying { 0.3 } else { 1.0 };
+        self.amount += (amount - self.amount) * k(10.0);
+        let run = if flying { 0.0 } else { ((speed - 4.8) / 1.5).clamp(0.0, 1.0) };
+        self.run += (run - self.run) * k(6.0);
+        // stride phase: ~one step per 0.9 blocks walked, backwards runs the legs in reverse
+        self.walk += dt * fwd.signum() * speed.min(if flying { 3.0 } else { 7.5 }) * 1.75 / (1.0 + 0.25 * self.run);
+        if speed < 0.4 {
+            // settle the legs back to standing instead of freezing mid-stride
+            let target = (self.walk / std::f32::consts::PI).round() * std::f32::consts::PI;
+            self.walk += (target - self.walk) * k(8.0);
+        }
+        let air = if grounded || swimming { 0.0 } else { (vel.y / 7.0).clamp(-1.0, 1.0) };
+        self.air += (air - self.air) * k(12.0);
+        let sw = if swimming && speed > 0.5 { 1.0 } else { 0.0 };
+        self.swim += (sw - self.swim) * k(4.0);
+        // turning on the spot: little foot shuffle while the body catches up with the head
+        let turning = if speed < 0.4 && turned > 0.6 { 1.0 } else { 0.0 };
+        self.turn += (turning - self.turn) * k(if turning > 0.0 { 12.0 } else { 5.0 });
+        if self.turn > 0.01 {
+            self.turn_phase += dt * 11.0;
+        }
+    }
+
+    pub fn pose(&self, head: f32, pitch: f32, time: f32) -> Pose {
+        let wrap = |mut a: f32| {
+            while a > std::f32::consts::PI {
+                a -= std::f32::consts::TAU;
+            }
+            while a < -std::f32::consts::PI {
+                a += std::f32::consts::TAU;
+            }
+            a
+        };
+        Pose { walk: self.walk, amount: self.amount, pitch, time, head_yaw: wrap(self.body - head), run: self.run, air: self.air, turn: self.turn, turn_phase: self.turn_phase, swim: self.swim, ..Default::default() }
     }
 }

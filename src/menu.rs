@@ -507,7 +507,8 @@ pub fn items(st: &Stage) -> Vec<Item> {
                         ("Q", "Drop held block"),
                         ("F", "Toggle flight"),
                         ("T (hold)", "Fast time"),
-                        ("F3 / F5 / F11", "Debug / Save / Fullscreen"),
+                        ("F3 / F6 / F11", "Debug / Save / Fullscreen"),
+                        ("F5", "Camera: first / third person"),
                         ("Esc", "Pause menu"),
                     ];
                     for (k, d) in lines {

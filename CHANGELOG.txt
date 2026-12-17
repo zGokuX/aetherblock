@@ -1,3 +1,16 @@
+v0.15.0
+- F5 cycles the camera: first person, third person from behind, third person from the front
+  (like Minecraft). The camera never goes through walls. Save world moved to F6.
+- You see your own character in third person, holding the item in your hand (other players too).
+- New character animation: real walk cycle (contact, down, passing, up) with body bob,
+  arms swinging against the legs and a little behind them, hips and shoulders counter-rotating,
+  side-to-side weight shift; sprinting leans forward with longer strides and pumping arms.
+- The body follows the head like in Minecraft: while moving it faces the way you walk (walking
+  backwards runs the legs in reverse), the head turns at most 75 degrees; standing still the body
+  turns with a little foot shuffle once you look more than 50 degrees aside, then lines up.
+- Jump and fall poses, swimming strokes, calm legs while flying, legs settle when you stop.
+- Villagers use the new walk cycle too.
+
 v0.14.1 - Big animals are big
 - Large animals now have their real size: camels (about 2.5 blocks tall at the head), horses, bears (polar bears are the biggest), cows; deer, wolves, boars, goats, sheep and pigs are a bit bigger too
 - Every animal varies a little in size, and now and then you can meet a giant sea turtle

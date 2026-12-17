@@ -181,6 +181,11 @@ struct Stage {
     rmb: bool,
     act_cd: f32,
     pub swing: f32,
+    /// 0 first person, 1 third person behind, 2 third person in front (F5)
+    pub cam_mode: u8,
+    pub cam_dist: f32,
+    pub frame_dt: f32,
+    pub gait: character::Gait,
     pub spawned: bool,
     avg: Vec<u8>,
     last_save: f64,
@@ -411,6 +416,10 @@ impl Stage {
             rmb: false,
             act_cd: 0.0,
             swing: 0.0,
+            cam_mode: 0,
+            cam_dist: 4.0,
+            frame_dt: 0.016,
+            gait: Default::default(),
             spawned: false,
             avg: avg_px,
             last_save: 0.0,
@@ -1636,6 +1645,11 @@ impl Stage {
     }
 
     /// the item in the selected hotbar slot
+    /// no body to show (not spawned yet, or dead)
+    fn player_hidden(&self) -> bool {
+        !self.spawned || self.screen == Screen::Dead
+    }
+
     pub fn held_item(&self) -> survival::Item {
         if self.survival {
             self.inv.slots[self.slot].map(|s| s.item).unwrap_or(0)
@@ -2036,6 +2050,7 @@ impl EventHandler for Stage {
         let now = date::now();
         let real_dt = ((now - self.last) as f32).clamp(0.0, 0.1);
         self.last = now;
+        self.frame_dt = real_dt;
         self.fps_acc.0 += real_dt;
         self.fps_acc.1 += 1;
         if self.fps_acc.0 > 0.5 {
@@ -2077,6 +2092,7 @@ impl EventHandler for Stage {
                         self.player.flying = true;
                     }
                     self.show_debug = std::env::var("AETHER_DEBUG").is_ok();
+                    self.cam_mode = f("AETHER_CAM", 0.0) as u8 % 3;
                     if let Ok(v) = std::env::var("AETHER_SLOT") {
                         self.slot = v.parse::<usize>().unwrap_or(0).min(8);
                     }
@@ -2226,10 +2242,23 @@ impl EventHandler for Stage {
             inp.jump = k(KeyCode::Space);
             inp.down = k(KeyCode::LeftShift);
             inp.sprint = k(KeyCode::LeftControl) || k(KeyCode::R);
+            // test hook: AETHER_MOVE=fwd,right,sprint,turn (turn = yaw radians per second)
+            if let Ok(m) = std::env::var("AETHER_MOVE") {
+                let a: Vec<f32> = m.split(',').filter_map(|x| x.parse().ok()).collect();
+                inp.fwd = *a.first().unwrap_or(&0.0);
+                inp.right = *a.get(1).unwrap_or(&0.0);
+                inp.sprint = a.get(2).map(|&x| x > 0.0).unwrap_or(false);
+                self.player.yaw += a.get(3).unwrap_or(&0.0) * dt;
+            }
         }
         if self.spawned && (self.current_world.is_some() || self.mp.is_some() || std::env::var("AETHER_AUTOPLAY").is_ok()) {
             let before = self.player.pos;
             let impact = self.player.update(&self.world, inp, dt);
+            {
+                let pl = &self.player;
+                let grounded = pl.on_ground || pl.flying;
+                self.gait.update(pl.yaw, pl.vel, grounded, pl.in_water && !pl.on_ground && !pl.flying, pl.flying, dt);
+            }
             self.survival_tick(dt);
             // footsteps
             let moved = Vec3::new(self.player.pos.x - before.x, 0.0, self.player.pos.z - before.z).length();
@@ -2431,6 +2460,31 @@ impl EventHandler for Stage {
         let moving = Vec3::new(self.player.vel.x, 0.0, self.player.vel.z).length() > 5.5;
         let fov = self.cfg.fov + if sprint && moving { 8.0 } else { 0.0 };
         let proj = Mat4::perspective_rh_gl(fov.to_radians(), aspect, 0.06, 1200.0);
+        // third person (F5): camera pulled back behind (or in front of) the head, stopped by blocks
+        let preview_cam = self.screen == Screen::Character;
+        let (eye, dir) = if self.cam_mode > 0 && !preview_cam {
+            let head = self.player.eye() + Vec3::new(0.0, self.player.step_smooth, 0.0);
+            let back = if self.cam_mode == 1 { -dir } else { dir };
+            let want = 4.0;
+            let mut dist = want;
+            // a few parallel rays (the corners of the near plane) so the view never clips into a wall
+            for o in [Vec3::ZERO, right * 0.18, -right * 0.18, Vec3::Y * 0.15, -Vec3::Y * 0.15] {
+                let mut d = 0.0;
+                while d < dist {
+                    let p = head + o + back * d;
+                    let b = self.world.block(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+                    if def(b).solid && def(b).shape == Shape::Cube {
+                        dist = (d - 0.25).max(0.3);
+                        break;
+                    }
+                    d += 0.05;
+                }
+            }
+            self.cam_dist += (dist - self.cam_dist) * if dist < self.cam_dist { 1.0 } else { (self.frame_dt * 6.0).min(1.0) };
+            (head + back * self.cam_dist, if self.cam_mode == 1 { dir } else { -dir })
+        } else {
+            (eye, dir)
+        };
         let view = Mat4::look_to_rh(eye, dir, Vec3::Y);
         let vp = proj * view;
 
@@ -2624,7 +2678,8 @@ impl EventHandler for Stage {
 
         // other players (and the character preview in the editor), one texture per character
         let preview = self.screen == Screen::Character;
-        if preview || !self.ents.list.is_empty() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
+        let third = self.cam_mode > 0 && !preview && !self.player_hidden();
+        if third || preview || !self.ents.list.is_empty() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
             let mut v: Vec<f32> = Vec::new();
             let mut ix: Vec<u32> = Vec::new();
             let mut draws: Vec<(TextureId, i32, i32)> = Vec::new();
@@ -2641,6 +2696,25 @@ impl EventHandler for Stage {
                 character::build(&sk, &pose, Mat4::from_translation(feet) * Mat4::from_rotation_y(-ang), (1.0, 0.0), &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
             }
+            if third {
+                // ourselves, seen from outside
+                let (tex, sk) = self.skin_for(self.look);
+                let feet = self.player.pos + Vec3::new(0.0, self.player.step_smooth, 0.0);
+                let mut pose = self.gait.pose(self.player.yaw, -self.player.pitch, t);
+                pose.swing = self.swing;
+                pose.expr = character::eye_expr(t, 7.0, 0.0, 0);
+                let base = Mat4::from_translation(feet) * Mat4::from_rotation_y(-self.gait.body);
+                let l = self.world.light(feet.x.floor() as i32, (feet.y + 1.0).floor() as i32, feet.z.floor() as i32);
+                let start = ix.len() as i32;
+                character::build(&sk, &pose, base, l, &mut v, &mut ix);
+                draws.push((tex, start, ix.len() as i32 - start));
+                let held = self.held_item();
+                if held != 0 {
+                    let start = ix.len() as i32;
+                    held_item_3p(held, character::hand_frame(&pose, base), l, &mut v, &mut ix);
+                    draws.push((self.atlas_tex, start, ix.len() as i32 - start));
+                }
+            }
             let players: Vec<(character::Look, Vec3)> = self.mp.as_ref().map(|m| m.players.values().map(|r| (r.look, r.pos)).collect()).unwrap_or_default();
             let mut ids: Vec<u32> = self.mp.as_ref().map(|m| m.players.keys().cloned().collect()).unwrap_or_default();
             ids.sort();
@@ -2654,8 +2728,13 @@ impl EventHandler for Stage {
                 }
                 let l = self.world.light(r.pos.x.floor() as i32, (r.pos.y + 1.0).floor() as i32, r.pos.z.floor() as i32);
                 let start = ix.len() as i32;
-                mp::avatar_geom(r, &sk, t, l, &mut v, &mut ix);
+                let (pose, base) = mp::avatar_geom(r, &sk, t, l, &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
+                if r.st.held != 0 {
+                    let start = ix.len() as i32;
+                    held_item_3p(r.st.held as survival::Item, character::hand_frame(&pose, base), l, &mut v, &mut ix);
+                    draws.push((self.atlas_tex, start, ix.len() as i32 - start));
+                }
             }
             if !preview {
                 self.entity_geometry(eye, &mut v, &mut ix, &mut draws);
@@ -2669,7 +2748,8 @@ impl EventHandler for Stage {
                     if count <= 0 {
                         continue;
                     }
-                    self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.avatar_buf.vb], index_buffer: self.avatar_buf.ib, images: vec![tex, tex, self.shadow.tex] });
+                    let second = if tex == self.atlas_tex { self.avg_tex } else { tex };
+                    self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.avatar_buf.vb], index_buffer: self.avatar_buf.ib, images: vec![tex, second, self.shadow.tex] });
                     self.ctx.draw(start, count, 1);
                 }
             }
@@ -2774,7 +2854,7 @@ impl EventHandler for Stage {
         }
 
         // held item
-        if !self.in_menu() {
+        if !self.in_menu() && self.cam_mode == 0 {
             let e = self.player.eye();
             let light = self.world.light(e.x.floor() as i32, e.y.floor() as i32, e.z.floor() as i32);
             let (na, nb) = self.build_held(light);
@@ -3231,7 +3311,12 @@ impl EventHandler for Stage {
                 _ => {}
             },
             KeyCode::F3 => self.show_debug = !self.show_debug,
-            KeyCode::F5 => self.save_now(),
+            KeyCode::F5 => {
+                if self.screen == Screen::Playing {
+                    self.cam_mode = (self.cam_mode + 1) % 3;
+                }
+            }
+            KeyCode::F6 => self.save_now(),
             KeyCode::F11 => {
                 self.cfg.fullscreen = !self.cfg.fullscreen;
                 self.apply_settings();
@@ -3530,4 +3615,28 @@ fn main() {
         ..Default::default()
     };
     miniquad::start(conf, || Box::new(Stage::new()));
+}
+
+/// an item in a character's hand, seen from outside (`hand` from character::hand_frame, block units)
+pub fn held_item_3p(item: survival::Item, hand: Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    let start = v.len();
+    item_geom_any(item, light, v, ix);
+    let q = std::f32::consts::FRAC_PI_2;
+    let m = if survival::is_block(item) {
+        let cube = def(item as BlockId).shape == Shape::Cube;
+        hand * Mat4::from_translation(Vec3::new(0.0, if cube { -0.08 } else { 0.1 }, -0.12)) * Mat4::from_rotation_y(0.6) * Mat4::from_scale(Vec3::splat(if cube { 0.3 } else { 0.42 }))
+    } else if survival::tool(item).0 != survival::Tool::None {
+        // the handle goes through the fist, blade forward and up, the flat side facing out
+        hand * Mat4::from_rotation_x(-0.35) * Mat4::from_scale(Vec3::splat(0.7)) * Mat4::from_translation(Vec3::new(0.0, 0.3, -0.3)) * Mat4::from_rotation_y(q)
+    } else {
+        hand * Mat4::from_translation(Vec3::new(0.0, -0.05, -0.1)) * Mat4::from_rotation_y(q) * Mat4::from_scale(Vec3::splat(0.45))
+    };
+    let mut i = start;
+    while i + 12 <= v.len() {
+        let p = m.transform_point3(Vec3::new(v[i], v[i + 1], v[i + 2]));
+        v[i] = p.x;
+        v[i + 1] = p.y;
+        v[i + 2] = p.z;
+        i += 12;
+    }
 }
