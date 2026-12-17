@@ -1,3 +1,6 @@
+v0.13.1 - Fix
+- Fixed a crash when opening some loot chests
+
 v0.13.0 - Fire and ruin (big update)
 - New biome: Cinderpeak Wastes (volcanic)
   - huge volcanoes with a crater full of lava, rivers of lava pouring down their sides and a column of dark smoke you can see from far away; lava spatters and glowing embers fly out of the crater

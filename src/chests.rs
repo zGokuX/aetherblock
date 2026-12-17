@@ -71,7 +71,7 @@ fn h(x: i32, y: i32, z: i32, k: u32) -> f32 {
 
 /// the treasure in a chest found in the world (always the same for the same chest)
 pub fn generate(kind: Loot, p: [i32; 3], seed: u64) -> Contents {
-    use survival::*;
+    use survival::{max_durability, Stack, APPLE, BREAD, COAL, GOLD_INGOT, IRON_INGOT, IRON_PICK, IRON_SWORD, STICK, STONE_PICK, STONE_SWORD, WHEAT_ITEM, WOOD_AXE, WOOD_PICK, AETHER_SHARD};
     let b = |id: BlockId| id as Item;
     // (item, min, max, weight)
     let table: &[(Item, u16, u16, f32)] = match kind {
