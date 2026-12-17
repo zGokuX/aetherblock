@@ -21,8 +21,10 @@ pub mod expr {
     pub const LOOK_R: u8 = 10;
     pub const LOOK_UP: u8 = 11;
     pub const LOOK_DOWN: u8 = 12;
+    /// speaking, mouth half open
+    pub const TALK_HALF: u8 = 13;
 }
-pub const NEXPR: usize = 13;
+pub const NEXPR: usize = 14;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Look {
@@ -909,6 +911,17 @@ impl Builder<'_> {
                     }
                 }
             }
+            expr::TALK_HALF => {
+                let m = ((u - 10.0) / 1.6).powi(2) + ((v - 17.45) / 0.6).powi(2);
+                if m < 1.0 {
+                    c = dark;
+                    if v < 17.15 {
+                        c = [0.95, 0.93, 0.9];
+                    }
+                } else if m < 1.35 && v > 17.45 {
+                    c = mix(c, lip, 0.4);
+                }
+            }
             expr::SURPRISED => {
                 let m = ((u - 10.0) / 0.95).powi(2) + ((v - 17.6) / 1.15).powi(2);
                 if m < 1.0 {
@@ -1355,6 +1368,24 @@ pub fn make_skin(look: &Look) -> Skin {
     Skin { w: TW, h: TH, rgba, parts: b.parts, used }
 }
 
+/// mouth shape while speaking: changes ~10 times a second between open, half open and
+/// closed in an irregular, syllable-like pattern, with short pauses between "words"
+pub fn talk_expr(t: f32, seed: f32) -> u8 {
+    let k = (t * 10.0 + seed * 3.1).floor() as i32;
+    let word = (t * 2.6 + seed).floor() as i32;
+    if hash(word, seed as i32, 811) < 0.22 && hash(k, 1, 812) < 0.7 {
+        return expr::NEUTRAL; // pause between words
+    }
+    let h = hash(k, seed as i32, 813);
+    if h < 0.2 {
+        expr::NEUTRAL
+    } else if h < 0.6 {
+        expr::TALK_HALF
+    } else {
+        expr::TALK
+    }
+}
+
 /// eyes that move: with a neutral face the character now and then glances to the side, up
 /// or down for a moment. `roam` 0..1 is how restless the eyes are (0 = always straight ahead,
 /// 1 = looking around a lot, e.g. a player who has been away from the keyboard). Blinks on top
@@ -1569,7 +1600,7 @@ mod tests {
         grab(&super::make_animal(super::Species::Deer, 0));
         grab(&super::make_animal(super::Species::Fox, 0));
         let cell = 84;
-        let cols = 13;
+        let cols = 14;
         let rows = tiles.len().div_ceil(cols);
         let (w, h) = (cols * cell, rows * cell);
         let mut img = vec![[40u8, 40, 48]; w * h];

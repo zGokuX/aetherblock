@@ -338,10 +338,11 @@ impl Ent {
     pub fn pose(&self, time: f32) -> (Pose, Mat4) {
         let t = time + (self.seed % 1000) as f32 * 0.37;
         let mut e = self.expr;
-        if self.talk > 0.0 && e != expr::SLEEP {
-            e = if (time * 7.0 + self.seed as f32) as i32 % 2 == 0 { expr::TALK } else { e.max(expr::HAPPY) };
-            if e == expr::BLINK {
-                e = expr::TALK;
+        if self.talk > 0.0 && e != expr::SLEEP && e != expr::BLINK {
+            // the mouth moves while the speech bubble is being "said"
+            let m = character::talk_expr(time, (self.seed % 97) as f32);
+            if m != expr::NEUTRAL || e == expr::NEUTRAL || e == expr::HAPPY {
+                e = m;
             }
         }
         let pose = Pose {
@@ -369,7 +370,8 @@ impl Ent {
 
     fn say(&mut self, out: &mut Vec<Out>, text: &str) {
         self.say = Some((text.to_string(), 4.5));
-        self.talk = 2.2;
+        // talk for about as long as it takes to say the line
+        self.talk = (text.chars().count() as f32 * 0.065).clamp(0.7, 4.0);
         out.push(Out::Say { id: self.id, text: text.to_string() });
     }
 

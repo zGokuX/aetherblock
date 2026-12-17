@@ -625,7 +625,7 @@ impl Stage {
                     }
                     let name = m.players.get(&from).map(|p| p.name.clone()).unwrap_or_default();
                     if let Some(p) = m.players.get_mut(&from) {
-                        p.talk = 2.5;
+                        p.talk = (text.chars().count() as f32 * 0.065).clamp(0.7, 4.0);
                     }
                     let mut w = W::new();
                     w.u32(0).u8(net::M_CHAT).str(&name).str(&text);
@@ -719,7 +719,7 @@ impl Stage {
                     } else {
                         for p in m.players.values_mut() {
                             if p.name == from {
-                                p.talk = 2.5;
+                                p.talk = (text.chars().count() as f32 * 0.065).clamp(0.7, 4.0);
                             }
                         }
                         self.chat_add(format!("<{}> {}", from, text), [1.0, 1.0, 1.0, 1.0]);
@@ -810,7 +810,7 @@ impl Remote {
 
 /// other players' characters in world space
 pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
-    let pose = crate::character::Pose { walk: r.anim, amount: (r.speed / 4.3).min(1.0), swing: r.swing, pitch: -r.pitch, time: time + r.st.id as f32 * 1.7, expr: crate::character::eye_expr(time + r.st.id as f32 * 2.3, r.st.id as f32, if r.still > 20.0 { 0.9 } else if r.still > 4.0 { 0.25 } else { 0.0 }, if r.talk > 0.0 { if (time * 7.0) as i32 % 2 == 0 { crate::character::expr::TALK } else { crate::character::expr::HAPPY } } else { 0 }), ..Default::default() };
+    let pose = crate::character::Pose { walk: r.anim, amount: (r.speed / 4.3).min(1.0), swing: r.swing, pitch: -r.pitch, time: time + r.st.id as f32 * 1.7, expr: crate::character::eye_expr(time + r.st.id as f32 * 2.3, r.st.id as f32, if r.still > 20.0 { 0.9 } else if r.still > 4.0 { 0.25 } else { 0.0 }, if r.talk > 0.0 { crate::character::talk_expr(time, r.st.id as f32) } else { 0 }), ..Default::default() };
     let base = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.yaw);
     crate::character::build(skin, &pose, base, light, v, ix);
 }

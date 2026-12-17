@@ -1,3 +1,8 @@
+v0.11.4 - Talking mouths
+- When a villager or a player speaks, their mouth moves: it opens, half-opens and closes about ten times a second in an irregular, syllable-like rhythm with short pauses between words
+- The mouth keeps moving for about as long as it takes to say the line (longer messages, longer talking)
+- Works in multiplayer too: everyone sees the mouths of players and villagers move
+
 v0.11.3 - Real pause
 - Pausing a singleplayer game now stops the world like in Minecraft: time of day, creatures, water, items, weather and your vitals all wait until you go back to the game (also while you are in Options from the pause menu)
 - In multiplayer the world keeps going while your menu is open, and the game keeps your normal frame rate instead of dropping to 30 FPS
