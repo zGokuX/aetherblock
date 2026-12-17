@@ -1,7 +1,12 @@
-version=0.15.0
-file=AetherBlock-0.15.0.exe
-size=3568640
+version=0.15.1
+file=AetherBlock-0.15.1.exe
+size=4301312
 ---
+v0.15.1 - Multiplayer fix
+- Fixed joining a friend's world getting stuck forever on "Connecting...": the secure connection could not start (missing encryption setup), so the game never got past that screen
+- The game now also trusts the certificates installed in Windows, so antivirus or company networks that check secure connections don't block multiplayer
+- Connecting can no longer hang: if the server or the host doesn't answer you get a clear message instead of waiting forever
+
 v0.15.0
 - F5 cycles the camera: first person, third person from behind, third person from the front
   (like Minecraft). The camera never goes through walls. Save world moved to F6.

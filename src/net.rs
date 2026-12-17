@@ -63,7 +63,43 @@ pub fn connect(api: &str, token: &str, code: &str) -> Conn {
     let (out_tx, out_rx) = channel::<Outgoing>();
     let (in_tx, in_rx) = channel::<NetIn>();
     std::thread::spawn(move || {
+        // a crash in here must never leave the game waiting forever on "Connecting..."
+        let tx = in_tx.clone();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_conn(base, api, token, code, out_rx, in_tx)));
+        if let Err(e) = r {
+            let why = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            let _ = tx.send(NetIn::Closed(format!("Connection error: {}", why.lines().next().unwrap_or("unknown"))));
+        }
+    });
+    Conn { tx: out_tx, rx: in_rx }
+}
+
+/// open a TCP connection with a time limit, trying every address of the host
+fn dial(url: &str) -> Result<std::net::TcpStream, String> {
+    use std::net::ToSocketAddrs;
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let hostport = rest.split('/').next().unwrap_or(rest);
+    let secure = url.starts_with("wss://");
+    let addr = if hostport.contains(':') { hostport.to_string() } else { format!("{}:{}", hostport, if secure { 443 } else { 80 }) };
+    let addrs: Vec<_> = addr.to_socket_addrs().map_err(|e| format!("Could not find the server ({})", e))?.collect();
+    // IPv4 first: broken IPv6 routes are a common cause of hanging connections
+    let mut sorted: Vec<_> = addrs.iter().filter(|a| a.is_ipv4()).cloned().collect();
+    sorted.extend(addrs.iter().filter(|a| a.is_ipv6()).cloned());
+    let mut last = String::from("no address");
+    for a in sorted {
+        match std::net::TcpStream::connect_timeout(&a, Duration::from_secs(8)) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(format!("Could not reach the server ({})", last))
+}
+
+fn run_conn(base: String, api: String, token: String, code: String, out_rx: Receiver<Outgoing>, in_tx: Sender<NetIn>) {
+    {
         use tungstenite::{stream::MaybeTlsStream, Message};
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         // 1) a one-minute ticket for this room (the session token stays in the HTTPS header)
         let ticket = match crate::http::api(&api, &token, "POST", &format!("/rooms/{}/ticket", code), Some(serde_json::json!({}))) {
             Ok(r) if r.ok() => r.json()["ticket"].as_str().unwrap_or("").to_string(),
@@ -87,7 +123,21 @@ pub fn connect(api: &str, token: &str, code: &str) -> Conn {
         }
         // 2) the encrypted websocket
         let url = format!("{}/rooms/{}/ws?ticket={}", base, code, crate::http::urlencode(&ticket));
-        let (mut ws, _) = match tungstenite::connect(url.as_str()) {
+        let stream = match dial(&url) {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = in_tx.send(NetIn::Closed(e));
+                return;
+            }
+        };
+        // the handshake must not hang either
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(12)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(12)));
+        let hs = tungstenite::client_tls(url.as_str(), stream).map_err(|e| match e {
+            tungstenite::HandshakeError::Failure(e) => e,
+            tungstenite::HandshakeError::Interrupted(_) => tungstenite::Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "the server took too long to answer")),
+        });
+        let (mut ws, _) = match hs {
             Ok(x) => x,
             Err(e) => {
                 let msg = match &e {
@@ -166,8 +216,7 @@ pub fn connect(api: &str, token: &str, code: &str) -> Conn {
                 }
             }
         }
-    });
-    Conn { tx: out_tx, rx: in_rx }
+    }
 }
 
 // ---------------------------------------------------------------- protocol

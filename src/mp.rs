@@ -48,6 +48,8 @@ pub struct Mp {
     queues: HashMap<u32, VecDeque<(i32, i32)>>,
     pub ready: bool,
     pub world_name: String,
+    /// client: seconds spent waiting for the host's world
+    pub wait_t: f32,
 }
 
 #[derive(Clone, Default)]
@@ -132,6 +134,7 @@ impl Stage {
             queues: HashMap::new(),
             ready: false,
             world_name: String::new(),
+            wait_t: 0.0,
         });
         self.mp_error.clear();
         self.mp_status = "Connecting...".into();
@@ -298,7 +301,7 @@ impl Stage {
                     let Some(s) = self.session.clone() else { continue };
                     let conn = net::connect(&s.api, &s.token, &code);
                     let world_name = self.current_world.as_ref().map(|w| w.name.clone()).unwrap_or_default();
-                    self.mp = Some(Mp { role: Role::Host, conn, code: code.clone(), my_id: 0, players: HashMap::new(), send_t: 0.0, time_t: 0.0, queues: HashMap::new(), ready: true, world_name });
+                    self.mp = Some(Mp { role: Role::Host, conn, code: code.clone(), my_id: 0, players: HashMap::new(), send_t: 0.0, time_t: 0.0, queues: HashMap::new(), ready: true, world_name, wait_t: 0.0 });
                     self.world.logging = true;
                     self.world.log.clear();
                     self.chat_add(format!("Your world is open to friends! (code {})", code), [0.5, 1.0, 0.7, 1.0]);
@@ -326,6 +329,12 @@ impl Stage {
         let mut msgs = Vec::new();
         while let Ok(x) = m.conn.rx.try_recv() {
             msgs.push(x);
+        }
+        if m.role == Role::Client && !m.ready {
+            m.wait_t += dt.max(1.0 / 60.0);
+            if m.wait_t > 75.0 && closed.is_none() {
+                closed = Some("The host did not answer - try again".into());
+            }
         }
         for x in msgs {
             match x {

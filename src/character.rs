@@ -2449,7 +2449,7 @@ impl Gait {
             return;
         }
         let (fwd, turned) = follow_body(&mut self.body, head, vel, &mut self.still, dt);
-        let k = |r: f32| (1.0 - (-dt * r).exp());
+        let k = |r: f32| 1.0 - (-dt * r).exp();
         let speed = fwd.abs();
         // flying: legs just dangle and drift, no running in the air
         let amount = (speed / 4.3).min(1.0) * if flying { 0.3 } else { 1.0 };
