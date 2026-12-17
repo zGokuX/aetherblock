@@ -1,7 +1,11 @@
-version=0.13.2
-file=AetherBlock-0.13.2.exe
-size=3484160
+version=0.13.3
+file=AetherBlock-0.13.3.exe
+size=3484672
 ---
+v0.13.3 - Fewer volcanoes
+- Volcanoes are much rarer: at most one in a wide area and never right next to each other (at least ~400 blocks apart), so the Cinderpeak Wastes are mostly ash plains, lava pools and shrines with the odd big volcano on the horizon
+- Only newly explored land changes; a volcano that was already half-loaded may end with a cut edge where new land starts
+
 v0.13.2 - Gloomy barrens, fewer chasms
 - Entering the Withered Barrens slowly turns the world gloomy: colours drain to a cold grey, the sun gets weak, a grey haze closes in and the edges of the view darken; it fades back when you leave
 - Far fewer holes in the ground: tunnels only break through to the surface at some cave entrances, and ravines are rarer and a bit narrower (about a third of the openings there were before), so finding one is special again

@@ -238,7 +238,7 @@ pub struct Volcano {
     pub seed: u32,
 }
 
-pub const VOLCANO_CELL: i32 = 300;
+pub const VOLCANO_CELL: i32 = 560;
 
 impl Generator {
     pub fn new(seed: u64) -> Self {
@@ -268,8 +268,12 @@ impl Generator {
     pub fn volcano_in(&self, gx: i32, gz: i32) -> Option<Volcano> {
         let s = self.seed as u32;
         let hh = hash2(gx, gz, s + 4100);
-        let x = gx * VOLCANO_CELL + 60 + (hh % (VOLCANO_CELL as u32 - 120)) as i32;
-        let z = gz * VOLCANO_CELL + 60 + ((hh >> 12) % (VOLCANO_CELL as u32 - 120)) as i32;
+        // at most one volcano in a wide area, and not in every one
+        if rnd(hash2(gx, gz, s + 4102)) > 0.6 {
+            return None;
+        }
+        let x = gx * VOLCANO_CELL + 120 + (hh % (VOLCANO_CELL as u32 - 240)) as i32;
+        let z = gz * VOLCANO_CELL + 120 + ((hh >> 12) % (VOLCANO_CELL as u32 - 240)) as i32;
         if self.special_at(x as f32, z as f32) < 0.5 {
             return None;
         }
@@ -2311,5 +2315,24 @@ mod holes {
             }
         }
         println!("open surface columns: {} of {} ({:.2}%)", open, total, open as f32 * 100.0 / total as f32);
+    }
+}
+
+#[cfg(test)]
+mod volcano_count {
+    #[test]
+    fn volcanoes_are_spread_out() {
+        let g = super::Generator::new(424242);
+        let v = g.volcanoes_near(0, 0, 6000);
+        let mut closest = f32::MAX;
+        for a in &v {
+            for b in &v {
+                if (a.x, a.z) != (b.x, b.z) {
+                    closest = closest.min((((a.x - b.x).pow(2) + (a.z - b.z).pow(2)) as f32).sqrt());
+                }
+            }
+        }
+        println!("volcanoes in 12000x12000: {}, closest pair {:.0} blocks", v.len(), closest);
+        assert!(closest > 240.0);
     }
 }
