@@ -108,6 +108,8 @@ pub struct Ent {
     pub health: f32,
     /// >0 while playing the death animation
     pub dying: f32,
+    /// villagers stay wary of someone who hit them for a while
+    pub grudge: f32,
     pub hurt: f32,
     pub expr: u8,
     pub talk: f32,
@@ -292,6 +294,7 @@ impl Ent {
             hits: 0,
             health: max_health(kind),
             dying: 0.0,
+            grudge: 0.0,
             hurt: 0.0,
             expr: 0,
             talk: 0.0,
@@ -347,7 +350,8 @@ impl Ent {
             swing: 0.0,
             pitch: self.head_pitch,
             time: t,
-            expr: character::blink_expr(t, e),
+            // eyes wander when idle; straight at you when talking, busy or scared
+            expr: character::eye_expr(t, (self.seed % 997) as f32, if self.talk > 0.0 || self.fear > 0.3 || self.spd > 2.5 || self.sleeping { 0.0 } else if self.spd < 0.3 { 0.45 } else { 0.2 }, e),
             head_yaw: self.head_yaw,
             graze: self.graze,
             lie: self.lie,
@@ -724,13 +728,26 @@ impl Ents {
                                 }
                                 e.fear = 1.0;
                                 e.state = State::Flee;
-                                e.timer = 4.0;
+                                e.timer = 6.0;
+                                e.grudge = 14.0 + 6.0 * e.hits.min(4) as f32;
                             }
                             _ => {
                                 e.fear = 1.0;
                                 e.state = State::Flee;
                                 e.timer = 6.0;
                             }
+                        }
+                    }
+                    Ev::Talk { id, from } if *id == e.id && e.kind == Kind::Villager && e.grudge > 0.0 => {
+                        // still upset: keep running instead of stopping to chat
+                        e.threat = *from;
+                        e.fear = 1.0;
+                        e.state = State::Flee;
+                        e.timer = e.timer.max(4.0);
+                        e.surprise = 0.4;
+                        if e.say.is_none() {
+                            let lines = ["Stay away from me!", "Don't come any closer!", "No! Leave me alone!", "I'm not talking to you!"];
+                            e.say(&mut out, lines[(rr[1] * 4.0) as usize % 4]);
                         }
                     }
                     Ev::Talk { id, from } if *id == e.id && e.kind == Kind::Villager => {
@@ -787,6 +804,7 @@ impl Ents {
                 continue;
             }
             e.hurt = (e.hurt - dt).max(0.0);
+            e.grudge = (e.grudge - dt).max(0.0);
             e.surprise = (e.surprise - dt).max(0.0);
             e.anger = (e.anger - dt * 0.02).max(0.0);
             e.greet_cd = (e.greet_cd - dt).max(0.0);
@@ -1261,8 +1279,18 @@ fn villager_ai(e: &mut Ent, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32
 
     // look at a nearby player, greet them
     let mut player_near = false;
+    if let Some((_, pp, _, d)) = np {
+        // someone hit us not long ago: don't let them get close
+        if e.grudge > 0.0 && d < 5.0 && !e.sleeping && e.state != State::Flee {
+            e.threat = pp;
+            e.fear = 1.0;
+            e.state = State::Flee;
+            e.timer = 3.0;
+            e.flee_t = 0.0;
+        }
+    }
     if let Some((_, pp, pv, d)) = np {
-        if d < 6.0 && !e.sleeping && e.state != State::Flee {
+        if d < 6.0 && !e.sleeping && e.state != State::Flee && e.grudge <= 0.0 {
             player_near = true;
             let to = pp + Vec3::new(0.0, 1.5, 0.0) - (e.pos + Vec3::new(0.0, 1.6, 0.0));
             let want = wrap(yaw_of(to) - e.yaw);

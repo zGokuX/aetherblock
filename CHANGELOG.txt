@@ -1,3 +1,9 @@
+v0.11.2 - Eyes that move, upset villagers, cooler PC
+- Eyes move: characters glance left, right, up and down now and then; villagers look around when they are idle but look straight at you when they talk to you, run or are scared; a player who stays still for a while starts looking around
+- A villager you hit stays upset for a while: if you try to talk to them they keep running away ("Stay away from me!") and won't let you get close until they calm down
+- New "Max FPS" setting in Video (30, 60, 90, 120, 144 or Unlimited, default 60)
+- Menus now run at 30 FPS and a minimized game at 10 FPS, so the graphics card (and its fans) can rest
+
 v0.11.1 - Smoother faces
 - Faces are painted four times finer with smooth edges: eyes with a big iris, pupil, two catch lights and a lash line with a small wing; curved brows; a softer nose; real mouth shapes
 - Every expression redone: happy eyes squint above smiling cheeks, surprised round eyes and an "o" mouth, angry low brows, sad and scared looks, talking mouth with teeth and tongue, sleepy closed lids

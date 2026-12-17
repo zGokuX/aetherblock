@@ -21,6 +21,7 @@ pub enum SliderId {
     Sfx,
     Ambient,
     Music,
+    MaxFps,
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -114,6 +115,11 @@ fn slider_value(st: &Stage, id: SliderId) -> (f32, String) {
         SliderId::Sfx => (c.sfx, format!("Effects: {:.0}%", c.sfx * 100.0)),
         SliderId::Ambient => (c.ambient, format!("Ambience: {:.0}%", c.ambient * 100.0)),
         SliderId::Music => (c.music, format!("Music: {:.0}%", c.music * 100.0)),
+        SliderId::MaxFps => {
+            let steps = crate::settings::FPS_STEPS;
+            let i = steps.iter().position(|&x| x == c.max_fps).unwrap_or(1);
+            (i as f32 / (steps.len() - 1) as f32, if c.max_fps == 0 { "Max FPS: Unlimited".to_string() } else { format!("Max FPS: {}", c.max_fps) })
+        }
     }
 }
 
@@ -132,6 +138,10 @@ fn set_slider(st: &mut Stage, id: SliderId, f: f32) {
         SliderId::Sfx => c.sfx = (f * 20.0).round() / 20.0,
         SliderId::Ambient => c.ambient = (f * 20.0).round() / 20.0,
         SliderId::Music => c.music = (f * 20.0).round() / 20.0,
+        SliderId::MaxFps => {
+            let steps = crate::settings::FPS_STEPS;
+            c.max_fps = steps[(f * (steps.len() - 1) as f32).round() as usize];
+        }
     }
 }
 
@@ -467,6 +477,8 @@ pub fn items(st: &Stage) -> Vec<Item> {
                     y += rh + gap;
                     toggle(&mut v, left, y, ToggleId::Fullscreen);
                     toggle(&mut v, rightx, y, ToggleId::ShowFps);
+                    y += rh + gap;
+                    slider(&mut v, left, y, SliderId::MaxFps);
                     y += rh + gap;
                 }
                 Tab::Audio => {

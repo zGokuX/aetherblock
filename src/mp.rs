@@ -31,6 +31,8 @@ pub struct Remote {
     pub anim: f32,
     pub speed: f32,
     pub swing: f32,
+    /// seconds without moving or turning (looks around when idle for a while)
+    pub still: f32,
 }
 
 pub struct Mp {
@@ -461,6 +463,11 @@ impl Stage {
             let hs = Vec3::new(d.x, 0.0, d.z).length() / dt.max(0.001);
             r.speed += (hs.min(8.0) - r.speed) * (1.0 - (-dt * 6.0).exp());
             r.anim += dt * r.speed * 1.8;
+            if r.speed > 0.3 || dy.abs() > 0.02 || r.st.flags & 1 != 0 {
+                r.still = 0.0;
+            } else {
+                r.still += dt;
+            }
             if r.st.flags & 1 != 0 {
                 r.swing = 1.0;
             }
@@ -797,13 +804,13 @@ impl Stage {
 
 impl Remote {
     fn new(name: String, id: u32, pos: Vec3) -> Remote {
-        Remote { name, talk: 0.0, set_budget: 40.0, act_budget: 6.0, say_cd: 0.0, look_cd: 0.0, moved: false, look: crate::character::Look::default_look(), st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0 }
+        Remote { name, talk: 0.0, set_budget: 40.0, act_budget: 6.0, say_cd: 0.0, look_cd: 0.0, moved: false, look: crate::character::Look::default_look(), st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0, still: 0.0 }
     }
 }
 
 /// other players' characters in world space
 pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
-    let pose = crate::character::Pose { walk: r.anim, amount: (r.speed / 4.3).min(1.0), swing: r.swing, pitch: -r.pitch, time: time + r.st.id as f32 * 1.7, expr: crate::character::blink_expr(time + r.st.id as f32 * 2.3, if r.talk > 0.0 { if (time * 7.0) as i32 % 2 == 0 { crate::character::expr::TALK } else { crate::character::expr::HAPPY } } else { 0 }), ..Default::default() };
+    let pose = crate::character::Pose { walk: r.anim, amount: (r.speed / 4.3).min(1.0), swing: r.swing, pitch: -r.pitch, time: time + r.st.id as f32 * 1.7, expr: crate::character::eye_expr(time + r.st.id as f32 * 2.3, r.st.id as f32, if r.still > 20.0 { 0.9 } else if r.still > 4.0 { 0.25 } else { 0.0 }, if r.talk > 0.0 { if (time * 7.0) as i32 % 2 == 0 { crate::character::expr::TALK } else { crate::character::expr::HAPPY } } else { 0 }), ..Default::default() };
     let base = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.yaw);
     crate::character::build(skin, &pose, base, light, v, ix);
 }

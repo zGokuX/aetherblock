@@ -16,8 +16,13 @@ pub mod expr {
     pub const SAD: u8 = 6;
     pub const SCARED: u8 = 7;
     pub const SLEEP: u8 = 8;
+    /// neutral face, eyes looking to one side (the character's left / right), up or down
+    pub const LOOK_L: u8 = 9;
+    pub const LOOK_R: u8 = 10;
+    pub const LOOK_UP: u8 = 11;
+    pub const LOOK_DOWN: u8 = 12;
 }
-pub const NEXPR: usize = 9;
+pub const NEXPR: usize = 13;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Look {
@@ -682,6 +687,14 @@ impl Builder<'_> {
             if wide && d < r + 0.45 && d >= r {
                 out = [0.95, 0.93, 0.9];
             }
+            let (gx, gy) = match e {
+                expr::LOOK_L => (r * 0.25, 0.0),
+                expr::LOOK_R => (-r * 0.25, 0.0),
+                expr::LOOK_UP => (0.0, -r * 0.2),
+                expr::LOOK_DOWN => (0.0, r * 0.2),
+                _ => (0.0, 0.0),
+            };
+            let (dx, dy) = (dx - gx, dy - gy);
             if d < r {
                 out = mix(black, [0.22, 0.15, 0.12], ((dy / r) * 0.5 + 0.5).clamp(0.0, 1.0) * 0.5);
                 // catch lights: a big one high up, a small one low on the other side
@@ -762,6 +775,13 @@ impl Builder<'_> {
             expr::SLEEP => (6.6, 6.6),
             _ => (6.4, 5.9),
         };
+        let (gx, gy) = match e {
+            expr::LOOK_L => (0.75, 0.0),
+            expr::LOOK_R => (-0.75, 0.0),
+            expr::LOOK_UP => (0.0, -0.55),
+            expr::LOOK_DOWN => (0.0, 0.5),
+            _ => (0.0, 0.0),
+        };
         for (cx, inner_right) in [(6.5f32, true), (13.5f32, false)] {
             let cy = 11.6;
             let a = 2.35;
@@ -788,7 +808,7 @@ impl Builder<'_> {
                     // iris
                     let pdy = if e == expr::SAD { 0.45 } else { 0.0 };
                     let ir = if wide { 1.55 } else { 1.85 };
-                    let (ix, iy) = (dx + out_dir * -0.1, dy - pdy - 0.1);
+                    let (ix, iy) = (dx + out_dir * -0.1 - gx, dy - pdy - 0.1 - gy);
                     let id = (ix * ix + iy * iy).sqrt();
                     if id < ir {
                         let t = ((iy / ir) * 0.5 + 0.5).clamp(0.0, 1.0);
@@ -804,8 +824,8 @@ impl Builder<'_> {
                     }
                     // catch lights
                     let hx = cx + out_dir * -0.55 - out_dir * 0.0;
-                    let h1 = ((u - (hx + 0.45 * -out_dir)).powi(2) + (v - (cy - 0.75 - pdy)).powi(2)).sqrt();
-                    let h2 = ((u - (cx + out_dir * 0.55)).powi(2) + (v - (cy + 0.75 - pdy)).powi(2)).sqrt();
+                    let h1 = ((u - gx - (hx + 0.45 * -out_dir)).powi(2) + (v - gy - (cy - 0.75 - pdy)).powi(2)).sqrt();
+                    let h2 = ((u - gx - (cx + out_dir * 0.55)).powi(2) + (v - gy - (cy + 0.75 - pdy)).powi(2)).sqrt();
                     if h1 < 0.48 || h2 < 0.22 {
                         c = [1.0, 1.0, 1.0];
                     }
@@ -840,7 +860,8 @@ impl Builder<'_> {
             }
             // brows: tapered strokes sloped by the expression
             let (ix, ox) = (cx - out_dir * 2.5, cx + out_dir * 2.7);
-            let d = seg(u, v, (ix, brow_in), (ox, brow_out));
+            let lift = if e == expr::LOOK_UP { 0.4 } else { 0.0 };
+            let d = seg(u, v, (ix, brow_in - lift), (ox, brow_out - lift));
             let along = ((u - ix) / (ox - ix)).clamp(0.0, 1.0);
             let thick = 0.75 - 0.3 * along;
             if d < thick {
@@ -1334,6 +1355,39 @@ pub fn make_skin(look: &Look) -> Skin {
     Skin { w: TW, h: TH, rgba, parts: b.parts, used }
 }
 
+/// eyes that move: with a neutral face the character now and then glances to the side, up
+/// or down for a moment. `roam` 0..1 is how restless the eyes are (0 = always straight ahead,
+/// 1 = looking around a lot, e.g. a player who has been away from the keyboard). Blinks on top
+pub fn eye_expr(t: f32, seed: f32, roam: f32, e: u8) -> u8 {
+    if e != expr::NEUTRAL || roam <= 0.0 {
+        return blink_expr(t, e);
+    }
+    let period = 3.2 - 1.4 * roam;
+    let tt = t + seed * 1.37;
+    let k = (tt / period).floor();
+    let ph = tt - k * period;
+    let r = hash(k as i32, seed as i32, 4242);
+    let mut out = e;
+    if r < 0.15 + 0.75 * roam {
+        // a glance: starts a little into the window and lasts ~0.6-1.6 s
+        let start = 0.2 + hash(k as i32, seed as i32, 17) * 0.4;
+        let len = 0.6 + hash(k as i32, seed as i32, 29) * (0.4 + 0.6 * roam);
+        if ph > start && ph < start + len {
+            let d = hash(k as i32, seed as i32, 53);
+            out = if d < 0.36 {
+                expr::LOOK_L
+            } else if d < 0.72 {
+                expr::LOOK_R
+            } else if d < 0.86 {
+                expr::LOOK_UP
+            } else {
+                expr::LOOK_DOWN
+            };
+        }
+    }
+    blink_expr(t, out)
+}
+
 /// natural blinking on top of an expression: closes the eyes for ~0.12 s every few seconds
 pub fn blink_expr(t: f32, e: u8) -> u8 {
     if e == expr::SLEEP || e == expr::BLINK {
@@ -1515,7 +1569,7 @@ mod tests {
         grab(&super::make_animal(super::Species::Deer, 0));
         grab(&super::make_animal(super::Species::Fox, 0));
         let cell = 84;
-        let cols = 9;
+        let cols = 13;
         let rows = tiles.len().div_ceil(cols);
         let (w, h) = (cols * cell, rows * cell);
         let mut img = vec![[40u8, 40, 48]; w * h];

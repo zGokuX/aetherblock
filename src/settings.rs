@@ -22,6 +22,8 @@ pub struct Settings {
     /// 0 low, 1 medium, 2 high, 3 ultra, 4 custom
     pub quality: i32,
     pub auto_done: bool,
+    /// frame rate cap while playing (0 = unlimited)
+    pub max_fps: i32,
 }
 
 impl Default for Settings {
@@ -46,6 +48,7 @@ impl Default for Settings {
             music: 0.45,
             quality: 2,
             auto_done: false,
+            max_fps: 60,
         }
     }
 }
@@ -55,6 +58,9 @@ fn path() -> std::path::PathBuf {
     p.set_file_name("aetherblock_settings.txt");
     p
 }
+
+/// steps of the Max FPS slider (0 = unlimited)
+pub const FPS_STEPS: [i32; 6] = [30, 60, 90, 120, 144, 0];
 
 pub const QUALITY_NAMES: [&str; 5] = ["Low", "Medium", "High", "Ultra", "Custom"];
 
@@ -125,6 +131,7 @@ impl Settings {
                 "music" => s.music = f.unwrap_or(s.music).clamp(0.0, 1.0),
                 "quality" => s.quality = f.map(|x| x as i32).unwrap_or(2).clamp(0, 4),
                 "auto_done" => s.auto_done = b,
+                "max_fps" => s.max_fps = f.map(|x| x as i32).unwrap_or(60).clamp(0, 240),
                 _ => {}
             }
         }
@@ -133,9 +140,9 @@ impl Settings {
 
     pub fn save(&self) {
         let txt = format!(
-            "render_distance={}\nfov={}\nsensitivity={}\ninvert_y={}\nshadows={}\nshadow_quality={}\nbloom={}\ngod_rays={}\nparticles={}\nview_bob={}\nfullscreen={}\nshow_fps={}\nmaster={}\nsfx={}\nambient={}\nmusic={}\nquality={}\nauto_done={}\n",
+            "render_distance={}\nfov={}\nsensitivity={}\ninvert_y={}\nshadows={}\nshadow_quality={}\nbloom={}\ngod_rays={}\nparticles={}\nview_bob={}\nfullscreen={}\nshow_fps={}\nmaster={}\nsfx={}\nambient={}\nmusic={}\nquality={}\nauto_done={}\nmax_fps={}\n",
             self.render_distance, self.fov, self.sensitivity, self.invert_y, self.shadows, self.shadow_quality, self.bloom, self.god_rays,
-            self.particles, self.view_bob, self.fullscreen, self.show_fps, self.master, self.sfx, self.ambient, self.music, self.quality, self.auto_done
+            self.particles, self.view_bob, self.fullscreen, self.show_fps, self.master, self.sfx, self.ambient, self.music, self.quality, self.auto_done, self.max_fps
         );
         let _ = std::fs::write(path(), txt);
     }

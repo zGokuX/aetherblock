@@ -166,6 +166,8 @@ struct Stage {
     pub craft_scroll: usize,
     pub new_survival: bool,
     pub death_msg: String,
+    frame_start: std::time::Instant,
+    minimized: bool,
     lmb_fresh: bool,
     particles: Vec<Particle>,
     pub cfg: Settings,
@@ -388,6 +390,8 @@ impl Stage {
             craft_scroll: 0,
             new_survival: true,
             death_msg: String::new(),
+            frame_start: std::time::Instant::now(),
+            minimized: false,
             lmb_fresh: false,
             slot: 0,
             particles: Vec::new(),
@@ -774,6 +778,28 @@ impl Stage {
 
     pub fn click_sound(&mut self) {
         self.audio.play(Sfx::Click, 0.8);
+    }
+
+    /// keep the GPU from running flat out: menus at 30 FPS, the game at the chosen cap,
+    /// a minimized window at 10 FPS
+    pub fn frame_limit(&mut self) {
+        let cap = if self.autotune.is_some() {
+            0 // measuring the PC's speed
+        } else if self.minimized {
+            10
+        } else if !matches!(self.screen, Screen::Playing) {
+            30
+        } else {
+            self.cfg.max_fps
+        };
+        if cap > 0 {
+            let target = std::time::Duration::from_secs_f64(1.0 / cap as f64);
+            let el = self.frame_start.elapsed();
+            if el < target {
+                std::thread::sleep(target - el);
+            }
+        }
+        self.frame_start = std::time::Instant::now();
     }
 
     pub fn close_inventory(&mut self) {
@@ -1894,6 +1920,7 @@ impl Stage {
 
 impl EventHandler for Stage {
     fn update(&mut self) {
+        self.frame_limit();
         let now = date::now();
         let dt = ((now - self.last) as f32).clamp(0.0, 0.1);
         self.last = now;
@@ -2462,7 +2489,7 @@ impl EventHandler for Stage {
                 let feet = eye + dh * 3.3 - rh * 1.05 - Vec3::Y * 1.12;
                 let face = (-dh.x).atan2(dh.z);
                 let ang = face + (t * 0.45).sin() * 0.7 + self.look_spin;
-                let pose = character::Pose { time: t, expr: character::blink_expr(t, 0), ..Default::default() };
+                let pose = character::Pose { time: t, expr: character::eye_expr(t, 3.0, 0.5, 0), ..Default::default() };
                 let start = ix.len() as i32;
                 character::build(&sk, &pose, Mat4::from_translation(feet) * Mat4::from_rotation_y(-ang), (1.0, 0.0), &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
@@ -3107,7 +3134,12 @@ impl EventHandler for Stage {
         }
     }
 
+    fn window_restored_event(&mut self) {
+        self.minimized = false;
+    }
+
     fn window_minimized_event(&mut self) {
+        self.minimized = true;
         if self.screen == Screen::Playing {
             self.screen = Screen::Paused;
             self.grab(false);
