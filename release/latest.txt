@@ -1,7 +1,13 @@
-version=0.18.0
-file=AetherBlock-0.18.0.exe
-size=4557312
+version=0.18.1
+file=AetherBlock-0.18.1.exe
+size=4554752
+launcher=32
+2
 ---
+v0.18.1 - The launcher updates itself
+- From now on the launcher updates itself too: when a new launcher is published it is downloaded and swapped in automatically when you open it, so nobody has to download the launcher again by hand
+- This version of the launcher must be downloaded one last time; after that it keeps itself up to date
+
 v0.18.0 - Friends inside the game
 - New Friends screen, right in the game: from the main menu, or from the pause menu while you play
   - see all your friends, who is online and what they are doing, and join an open world with one click

@@ -1214,7 +1214,65 @@ impl EventHandler for Launcher {
     }
 }
 
+/// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
+const LAUNCHER_BUILD: u32 = 2;
+
+/// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
+/// (Windows lets us rename the running exe, not overwrite it) and start the new one.
+/// Returns true when the new launcher was started and this one should quit.
+fn self_update() -> bool {
+    let Ok(me) = std::env::current_exe() else { return false };
+    let old = me.with_extension("old.exe");
+    let _ = std::fs::remove_file(&old); // left over from the last update
+    if std::env::var("AETHER_LAUNCHER_UPDATED").is_ok() {
+        return false;
+    }
+    let dir = base_dir().join("updates");
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp = dir.join("launcher_check.txt");
+    let _ = std::fs::remove_file(&tmp);
+    let url = format!("{}latest.txt?t={}", REMOTE_BASE, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-sSfL", "--max-time", "6", "-o"]).arg(&tmp).arg(&url);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    if !cmd.status().map(|s| s.success()).unwrap_or(false) {
+        return false; // offline: just carry on
+    }
+    let txt = std::fs::read_to_string(&tmp).unwrap_or_default();
+    let remote: u32 = txt.lines().take_while(|l| l.trim() != "---").find_map(|l| l.strip_prefix("launcher=")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    if remote <= LAUNCHER_BUILD {
+        return false;
+    }
+    let new = dir.join("launcher_new.exe");
+    let _ = std::fs::remove_file(&new);
+    if download(&format!("{}AetherBlock%20Launcher.exe", REMOTE_BASE), &new).is_err() {
+        return false;
+    }
+    // sanity check: a real Windows program of a sensible size
+    let ok = std::fs::read(&new).map(|b| b.len() > 200_000 && b.starts_with(b"MZ")).unwrap_or(false);
+    if !ok {
+        let _ = std::fs::remove_file(&new);
+        return false;
+    }
+    if std::fs::rename(&me, &old).is_err() {
+        return false;
+    }
+    if std::fs::rename(&new, &me).is_err() && std::fs::copy(&new, &me).is_err() {
+        let _ = std::fs::rename(&old, &me); // put the old one back
+        return false;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    std::process::Command::new(&me).args(args).env("AETHER_LAUNCHER_UPDATED", "1").spawn().is_ok()
+}
+
 fn main() {
+    if self_update() {
+        return;
+    }
     miniquad::start(
         conf::Conf {
             window_title: "AetherBlock Launcher".into(),

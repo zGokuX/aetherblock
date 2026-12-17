@@ -9,7 +9,8 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 cp target/x86_64-pc-windows-gnu/release/aetherblock.exe "$OUT/AetherBlock-$VER.exe"
 cp target/x86_64-pc-windows-gnu/release/launcher.exe "$OUT/AetherBlock Launcher.exe"
 SIZE=$(stat -c %s "$OUT/AetherBlock-$VER.exe")
-{ echo "version=$VER"; echo "file=AetherBlock-$VER.exe"; echo "size=$SIZE"; echo "---"; cat CHANGELOG.txt; } > "$OUT/latest.txt"
+LBUILD=$(grep -m1 'const LAUNCHER_BUILD' src/bin/launcher.rs | grep -o '[0-9]*')
+{ echo "version=$VER"; echo "file=AetherBlock-$VER.exe"; echo "size=$SIZE"; echo "launcher=$LBUILD"; echo "---"; cat CHANGELOG.txt; } > "$OUT/latest.txt"
 # also keep a copy inside the repository for GitHub (raw download)
 mkdir -p release
 rm -f release/AetherBlock-*.exe
