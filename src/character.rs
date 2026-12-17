@@ -968,9 +968,9 @@ pub fn make_skin(look: &Look) -> Skin {
 
     // ---- legs and boots (pivot at the hip)
     for bone in [LegL, LegR] {
-        b.bx(bone, [-1.75, -7.0, -1.75], [1.75, 0.4, 1.75], Cloth, pants, Dc::Pants);
-        b.bx(bone, [-2.2, -11.5, -2.6], [2.2, -6.2, 2.2], Leather, boots, Dc::Boot);
-        b.bx(bone, [-2.3, -12.0, -2.8], [2.3, -11.3, 2.3], Leather, boots, Dc::Sole);
+        b.bx(bone, [-1.6, -10.4, -1.6], [1.6, 0.4, 1.6], Cloth, pants, Dc::Pants);
+        b.bx(bone, [-2.05, -15.0, -2.55], [2.05, -9.6, 2.05], Leather, boots, Dc::Boot);
+        b.bx(bone, [-2.15, -15.5, -2.75], [2.15, -14.8, 2.15], Leather, boots, Dc::Sole);
     }
 
     // ---- arms (pivot at the shoulder)
@@ -1039,14 +1039,27 @@ pub struct Pose {
     pub wave: f32,     // 0..1 waving hand
 }
 
+// Proportions (model pixels, 16 = one block, before the overall scale):
+// about four and a half heads tall, like Hytale's adventurers, but with our own touches:
+// a slightly smaller head than theirs, a longer torso and sturdy boots.
+const FIT: f32 = 0.86; // overall scale: hair top ends a little under two blocks
+const HIP: f32 = 15.5; // hip pivot height
+const BODY_S: Vec3 = Vec3::new(0.9, 1.1, 0.92); // torso: slimmer and taller than the parts are built
+const BODY_Y: f32 = 15.0 - 10.2 * 1.1; // puts the belt line just under the hips' pivot
+const HEAD_S: f32 = 0.8;
+
 fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
+    let root = root * Mat4::from_scale(Vec3::splat(FIT));
     let stride = pose.walk.sin() * pose.amount * 0.75;
     let breathe = (pose.time * 1.6).sin() * 0.12;
-    let body = root * Mat4::from_translation(Vec3::new(0.0, breathe + 1.5, 0.0));
-    let leg = |side: f32| root * Mat4::from_translation(Vec3::new(side * 1.95, 12.0, 0.0)) * Mat4::from_rotation_x(stride * side);
+    // the torso frame without its scale, so limbs and head aren't stretched when they rotate
+    let chest = root * Mat4::from_translation(Vec3::new(0.0, BODY_Y + breathe, 0.0));
+    let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x * BODY_S.x, y * BODY_S.y, z * BODY_S.z));
+    let body = chest * Mat4::from_scale(BODY_S);
+    let leg = |side: f32| root * Mat4::from_translation(Vec3::new(side * 1.75, HIP, 0.0)) * Mat4::from_rotation_x(stride * side);
     let arm = |side: f32| {
         let mut rot = -stride * side;
-        let mut out = 0.07 + (pose.time * 1.6).sin() * 0.015;
+        let mut out = 0.06 + (pose.time * 1.6).sin() * 0.015;
         if side > 0.0 && pose.swing > 0.0 {
             let s = (pose.swing * std::f32::consts::PI).sin();
             rot -= s * 1.5;
@@ -1057,10 +1070,14 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
             out += (pose.time * 9.0).sin() * 0.35 * pose.wave;
         }
         rot -= pose.graze * 0.7;
-        body * Mat4::from_translation(Vec3::new(side * 5.6, 18.6, 0.0)) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot)
+        chest * at(side * 5.75, 18.6, 0.0) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(0.88, 1.28, 0.88))
     };
-    let head = body * Mat4::from_translation(Vec3::new(0.0, 20.2, 0.0)) * Mat4::from_rotation_y(pose.head_yaw.clamp(-1.2, 1.2)) * Mat4::from_rotation_x(pose.pitch.clamp(-1.2, 1.2) * 0.85 - pose.graze * 0.6);
-    let cape = body * Mat4::from_translation(Vec3::new(0.0, 19.4, 2.4)) * Mat4::from_rotation_x(0.08 + pose.amount * 0.35);
+    let head = chest
+        * at(0.0, 20.0, 0.0)
+        * Mat4::from_rotation_y(pose.head_yaw.clamp(-1.2, 1.2))
+        * Mat4::from_rotation_x(pose.pitch.clamp(-1.2, 1.2) * 0.85 - pose.graze * 0.6)
+        * Mat4::from_scale(Vec3::splat(HEAD_S));
+    let cape = chest * at(0.0, 19.4, 2.4) * Mat4::from_rotation_x(0.08 + pose.amount * 0.35) * Mat4::from_scale(Vec3::new(BODY_S.x, 1.2, 1.0));
     let tail = head * Mat4::from_translation(Vec3::new(0.0, 6.6, 5.6)) * Mat4::from_rotation_x(0.35 + pose.amount * 0.3);
     // Body, LegL, LegR, ArmL, ArmR, Head, Cape, Tail, FpExt
     [body, leg(-1.0), leg(1.0), arm(-1.0), arm(1.0), head, cape, tail, Mat4::ZERO]

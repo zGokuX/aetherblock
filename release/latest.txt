@@ -1,7 +1,11 @@
-version=0.10.3
-file=AetherBlock-0.10.3.exe
-size=3365888
+version=0.11.0
+file=AetherBlock-0.11.0.exe
+size=3363328
 ---
+v0.11.0 - New character proportions
+- Players and villagers have a new, taller build: about four and a half heads tall instead of three, with a smaller head, a longer torso, long slim legs and arms that reach down to the thighs
+- Faces, hair, outfits and everything you set in the character editor stay the same
+
 v0.10.3 - Double doors
 - Place two doors side by side and they become a double door: the second leaf hinges on the other side, the handles meet in the middle and both leaves swing open and closed together, with the same smooth animation and sound
 - A door placed next to another one lines up with it automatically
