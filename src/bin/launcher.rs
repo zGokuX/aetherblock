@@ -192,7 +192,11 @@ fn read_latest() -> Option<Latest> {
 /// download a URL to a file using the curl.exe that ships with Windows 10/11
 fn download(url: &str, dest: &std::path::Path) -> Result<(), String> {
     let mut cmd = std::process::Command::new("curl");
-    cmd.args(["-sSfL", "--max-time", "300", "-o"]).arg(dest).arg(url);
+    cmd.args(["-sSfL", "--max-time", "300"]);
+    if let Ok(r) = std::env::var("AETHER_DL_LIMIT") {
+        cmd.args(["--limit-rate", &r]); // test hook: slow download to see the progress bar
+    }
+    cmd.arg("-o").arg(dest).arg(url);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -288,6 +292,8 @@ struct Launcher {
     social: Social,
     social_t: f64,
     hits: Vec<(f32, f32, f32, f32, Act)>,
+    /// download in progress: (partial file, expected bytes, start time)
+    dl: Option<(PathBuf, u64, f64)>,
 }
 
 impl Launcher {
@@ -352,6 +358,7 @@ impl Launcher {
             social: Social::default(),
             social_t: -1000.0,
             hits: Vec::new(),
+            dl: None,
         };
         l.rescan();
         // find the server, then check the saved session
@@ -573,6 +580,7 @@ impl Launcher {
             self.busy = true;
             self.set_status(&format!("Downloading v{}...", l.version), [1.0, 1.0, 1.0, 1.0]);
             let tx = self.tx.clone();
+            self.dl = Some((src.with_extension("part"), l.size, self.t));
             std::thread::spawn(move || {
                 let part = src.with_extension("part");
                 let res = download(&format!("{}{}", REMOTE_BASE, l.file), &part).and_then(|_| {
@@ -638,7 +646,11 @@ impl Launcher {
                 self.set_status("Game not installed yet - click Install", [1.0, 0.7, 0.4, 1.0]);
                 return;
             }
-            match std::process::Command::new(&exe).current_dir(&game).spawn() {
+            let mut cmd = std::process::Command::new(&exe);
+            if let Ok(me) = std::env::current_exe() {
+                cmd.arg("--launcher").arg(me);
+            }
+            match cmd.current_dir(&game).spawn() {
                 Ok(_) => window::order_quit(),
                 Err(e) => self.set_status(&format!("Could not start the game: {}", e), [1.0, 0.5, 0.5, 1.0]),
             }
@@ -657,6 +669,9 @@ impl Launcher {
         let acc = self.account.clone().unwrap();
         let mut cmd = std::process::Command::new(&exe);
         cmd.current_dir(&game);
+        if let Ok(me) = std::env::current_exe() {
+            cmd.arg("--launcher").arg(me);
+        }
         cmd.args(["--token", &acc.token, "--name", acc.name.as_deref().unwrap_or(""), "--expires", &acc.expires.to_string()]);
         if let Some(api) = &self.api {
             cmd.args(["--api", api]);
@@ -808,6 +823,10 @@ impl Launcher {
 impl EventHandler for Launcher {
     fn update(&mut self) {
         self.t = date::now() - self.start;
+        // test hook: start installing as soon as the update list is known
+        if std::env::var("AETHER_AUTOINSTALL").is_ok() && !self.busy && self.dl.is_none() && self.update_available() && self.latest.as_ref().map(|l| l.remote).unwrap_or(false) {
+            self.start_update();
+        }
         if self.t - self.scan_t > 2.0 {
             self.scan_t = self.t;
             self.rescan();
@@ -837,6 +856,7 @@ impl EventHandler for Launcher {
                 }
                 Msg::Downloaded(res) => {
                     self.busy = false;
+                    self.dl = None;
                     match res {
                         Ok(_) => self.do_update(),
                         Err(e) => self.set_status(&format!("Update failed: {}", e), [1.0, 0.5, 0.5, 1.0]),
@@ -1137,9 +1157,41 @@ impl EventHandler for Launcher {
         let pulse = if newer { 0.12 * (t * 3.0).sin() } else { 0.0 };
         self.button(&mut fg, bx - bw - 8.0 * u, by, bw, bh, ul, newer && !self.busy, [0.3 + pulse, 0.55 + pulse, 0.95, 0.95], u * 1.6, Act::Update);
         self.button(&mut fg, 16.0 * u, by + bh - 14.0 * u, 90.0 * u, 14.0 * u, "Open game folder", true, [0.3, 0.3, 0.45, 0.95], u, Act::Folder);
+        let mb = |b: u64| b as f64 / 1_048_576.0;
+        if let Some((part, total, t0)) = &self.dl {
+            // progress bar: how much is downloaded, of how much, and how fast
+            let got = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+            let x0 = 16.0 * u;
+            let bw2 = (bx - bw - 8.0 * u) - 32.0 * u;
+            let y0 = by - 26.0 * u;
+            let bh2 = 10.0 * u;
+            let f = if *total > 0 { (got as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
+            fg.rect(x0 - 1.0 * u, y0 - 1.0 * u, bw2 + 2.0 * u, bh2 + 2.0 * u, [0.3, 0.6, 0.8, 0.8]);
+            fg.rect(x0, y0, bw2, bh2, [0.06, 0.06, 0.12, 1.0]);
+            let shine = 0.1 * (t * 4.0).sin();
+            fg.rect(x0, y0, bw2 * f, bh2, [0.3 + shine, 0.75 + shine, 1.0, 1.0]);
+            let secs = (self.t - *t0).max(0.1);
+            let speed = mb(got) / secs;
+            let left = if speed > 0.01 && *total > got { format!("  -  about {}s left", ((mb(*total - got)) / speed).ceil() as u64) } else { String::new() };
+            let txt = if *total > 0 {
+                format!("{:.1} MB / {:.1} MB  ({}%)   {:.1} MB/s{}", mb(got), mb(*total), (f * 100.0) as u32, speed, left)
+            } else {
+                format!("{:.1} MB   {:.1} MB/s", mb(got), speed)
+            };
+            fg.text_s(&txt, x0, y0 + bh2 + 4.0 * u, u, [0.85, 0.9, 1.0, 1.0]);
+        } else if (newer || !inst) && !self.busy {
+            // how big the download is
+            if let Some(l) = self.latest.as_ref().filter(|l| l.size > 0) {
+                let here = base_dir().join("updates").join(&l.file);
+                let have = std::fs::metadata(&here).map(|m| m.len() == l.size).unwrap_or(false);
+                let txt = if have { "Already downloaded".to_string() } else { format!("Download: {:.1} MB", mb(l.size)) };
+                fg.text_s(&txt, bx - bw - 8.0 * u, by - 10.0 * u, u, [0.7, 0.85, 1.0, 0.95]);
+            }
+        }
         if !self.status.0.is_empty() {
             let (s, c) = self.status.clone();
-            fg.text_s(&s, 16.0 * u, by - 4.0 * u, u, c);
+            let sy = if self.dl.is_some() { by - 40.0 * u } else { by - 4.0 * u };
+            fg.text_s(&s, 16.0 * u, sy, u, c);
         }
 
         self.ctx.begin_default_pass(PassAction::clear_color(0.05, 0.05, 0.1, 1.0));
@@ -1215,7 +1267,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 2;
+const LAUNCHER_BUILD: u32 = 3;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.

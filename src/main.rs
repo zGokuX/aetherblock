@@ -3621,6 +3621,18 @@ impl Stage {
     pub fn quit(&mut self) {
         self.save_now();
         self.cfg.save();
+        // back to the launcher we were started from
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(p) = args.iter().position(|a| a == "--launcher").and_then(|i| args.get(i + 1)) {
+            let path = std::path::PathBuf::from(p);
+            if path.exists() {
+                let mut cmd = std::process::Command::new(&path);
+                if let Some(dir) = path.parent() {
+                    cmd.current_dir(dir);
+                }
+                let _ = cmd.spawn();
+            }
+        }
         window::order_quit();
     }
     pub fn save_world_public(&mut self) {

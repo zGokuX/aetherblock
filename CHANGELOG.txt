@@ -1,3 +1,7 @@
+v0.18.2 - Launcher: download progress and back to the launcher
+- Installing or updating shows how big the download is before you start, then a progress bar with megabytes downloaded, percentage, speed and time left
+- Quit Game now takes you back to the launcher instead of closing everything
+
 v0.18.1 - The launcher updates itself
 - From now on the launcher updates itself too: when a new launcher is published it is downloaded and swapped in automatically when you open it, so nobody has to download the launcher again by hand
 - This version of the launcher must be downloaded one last time; after that it keeps itself up to date
