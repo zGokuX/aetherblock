@@ -1,3 +1,8 @@
+v0.19.6 - Lying in bed
+- When you sleep you really lie down in the bed, on your back with your head on the pillow and your eyes closed, like in Minecraft: in first person you look along the bed from the pillow, in third person (F5) you see yourself tucked in
+- Friends see you lying in your bed too
+- No hand or held item in the way while you sleep
+
 v0.19.5 - Sweet dreams
 - Sleeping is a real moment now: right click a bed at night, you lie down, the screen slowly darkens while you snore, and after a few seconds the morning comes (Shift gets you up early; a monster coming close wakes you)
 - Friends can sleep too: when a player in the world sleeps through the night, the morning comes for everyone and the chat says who slept

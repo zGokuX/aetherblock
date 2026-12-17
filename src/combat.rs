@@ -98,6 +98,27 @@ impl Stage {
                 self.player.flying = false;
             }
         }
+        if std::env::var("AETHER_SLEEP").is_ok() {
+            // build a bed in front of us and lie down in it
+            let p = self.player.pos;
+            let (x, z) = (p.x.floor() as i32 + 2, p.z.floor() as i32);
+            let mut y = crate::world::CH as i32 - 2;
+            while y > 1 && !def(self.world.block(x, y - 1, z)).solid {
+                y -= 1;
+            }
+            for k in 0..4 {
+                for dx in -2..4 {
+                    for dz in -2..3 {
+                        self.world.set(x + dx, y + k, z + dz, AIR);
+                    }
+                }
+            }
+            self.world.set(x, y, z, BED_HEAD);
+            self.world.set(x + 1, y, z, BED_FOOT);
+            self.target = Some(crate::world::Hit { pos: [x, y, z], block: BED_HEAD, normal: [0, 1, 0] });
+            self.tod = 0.62;
+            self.try_sleep_pub();
+        }
         if std::env::var("AETHER_GRAVE").is_ok() && self.survival {
             self.hurt(100.0, "tested a grave");
         }

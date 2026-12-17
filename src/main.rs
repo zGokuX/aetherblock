@@ -30,6 +30,11 @@ mod farming;
 mod riding;
 mod trade;
 mod map;
+/// a person lying on their back: feet at `feet`, head pointing at angle `phi` (atan2(x, z))
+pub fn lying_base(feet: Vec3, phi: f32) -> Mat4 {
+    Mat4::from_translation(feet) * Mat4::from_rotation_y(phi) * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+}
+
 /// seconds asleep before the morning comes
 const SLEEP_TIME: f32 = 5.5;
 mod friends;
@@ -283,6 +288,8 @@ struct Stage {
     pub portal: aether::Portal,
     /// asleep in a bed: (seconds asleep, where we lie, seconds to the next snore)
     pub sleep: Option<(f32, Vec3, f32)>,
+    /// the pillow and the direction the head points while lying in bed
+    pub sleep_bed: Option<(Vec3, f32)>,
     pub trade_open_t: f32,
     pub monster_t: f32,
     pub map: map::MapState,
@@ -548,6 +555,7 @@ impl Stage {
             boats_pending: None,
             portal: Default::default(),
             sleep: None,
+            sleep_bed: None,
             trade_open_t: 0.0,
             monster_t: 2.0,
             map: map::MapState { avg: map_avg, zoom: 1.0, ..Default::default() },
@@ -1812,6 +1820,10 @@ impl Stage {
     }
 
     /// sleep through the night in a bed (singleplayer / host)
+    pub fn try_sleep_pub(&mut self) -> bool {
+        self.try_sleep()
+    }
+
     fn try_sleep(&mut self) -> bool {
         if !entities::is_night(self.tod) {
             self.say("You can only sleep at night");
@@ -1826,8 +1838,20 @@ impl Stage {
         }
         // lie down on the bed: the night fades away while you snore
         let Some(hit) = self.target else { return false };
+        // the two halves of the bed: head (pillow) and foot
         let p = hit.pos;
-        self.sleep = Some((0.0, Vec3::new(p[0] as f32 + 0.5, p[1] as f32 + 0.6, p[2] as f32 + 0.5), 0.6));
+        let want = if hit.block == BED_HEAD { BED_FOOT } else { BED_HEAD };
+        let other = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().map(|(dx, dz)| [p[0] + dx, p[1], p[2] + dz]).find(|q| self.world.block(q[0], q[1], q[2]) == want).unwrap_or([p[0] + 1, p[1], p[2]]);
+        let (head, foot) = if hit.block == BED_HEAD { (p, other) } else { (other, p) };
+        let hc = Vec3::new(head[0] as f32 + 0.5, head[1] as f32 + 0.6, head[2] as f32 + 0.5);
+        let to_foot = Vec3::new((foot[0] - head[0]) as f32, 0.0, (foot[2] - head[2]) as f32).normalize_or(Vec3::X);
+        // lying on the mattress: feet towards the foot end, head on the pillow
+        let feet = hc + to_foot * 1.3;
+        self.sleep_bed = Some((hc, (-to_foot.x).atan2(-to_foot.z)));
+        self.sleep = Some((0.0, feet, 0.6));
+        // look along the bed, a little up towards the ceiling
+        self.player.yaw = to_foot.x.atan2(-to_foot.z);
+        self.player.pitch = 0.45;
         self.player.vel = Vec3::ZERO;
         self.say("Sleeping... (Shift to get up)");
         true
@@ -1835,8 +1859,12 @@ impl Stage {
 
     /// in bed: hold still, snore, and wake up in the morning
     fn sleep_tick(&mut self, dt: f32) {
-        let Some((t, at, snore)) = self.sleep else { return };
-        let t = t + dt;
+        let Some((t, at, snore)) = self.sleep else {
+            self.sleep_bed = None;
+            return;
+        };
+        // test hook: AETHER_SLEEP keeps you in bed, barely asleep, for screenshots
+        let t = if std::env::var("AETHER_SLEEP").is_ok() { 0.2 } else { t + dt };
         let mut snore = snore - dt;
         self.player.pos = at;
         self.player.vel = Vec3::ZERO;
@@ -2798,8 +2826,12 @@ impl EventHandler for Stage {
         let proj = Mat4::perspective_rh_gl(fov.to_radians(), aspect, 0.06, 1200.0);
         // third person (F5): camera pulled back behind (or in front of) the head, stopped by blocks
         let preview_cam = self.screen == Screen::Character;
-        let (eye, dir) = if self.cam_mode > 0 && !preview_cam && self.sleep.is_none() {
-            let head = self.player.eye() + Vec3::new(0.0, self.player.step_smooth, 0.0);
+        let eye = match (self.sleep, self.sleep_bed) {
+            (Some(_), Some((pillow, _))) => pillow + Vec3::new(0.0, 0.3, 0.0),
+            _ => eye,
+        };
+        let (eye, dir) = if self.cam_mode > 0 && !preview_cam {
+            let head = if self.sleep.is_some() { eye } else { self.player.eye() + Vec3::new(0.0, self.player.step_smooth, 0.0) };
             let back = if self.cam_mode == 1 { -dir } else { dir };
             let want = 4.0;
             let mut dist = want;
@@ -3018,7 +3050,7 @@ impl EventHandler for Stage {
         if !title {
             self.title_char = None;
         }
-        let third = self.cam_mode > 0 && !preview && !self.player_hidden() && self.sleep.is_none();
+        let third = self.cam_mode > 0 && !preview && !self.player_hidden();
         if third || preview || title || !self.ents.list.is_empty() || !self.gear.shots.is_empty() || self.bobber.is_some() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
             let mut v: Vec<f32> = Vec::new();
             let mut ix: Vec<u32> = Vec::new();
@@ -3078,14 +3110,19 @@ impl EventHandler for Stage {
                 }
                 pose.swing = self.swing;
                 pose.expr = character::eye_expr(t, 7.0, 0.0, 0);
-                let base = Mat4::from_translation(feet) * Mat4::from_rotation_y(-self.gait.body);
+                let mut base = Mat4::from_translation(feet) * Mat4::from_rotation_y(-self.gait.body);
+                if let (Some((_, at, _)), Some((_, phi))) = (self.sleep, self.sleep_bed) {
+                    // lying on the bed, face up, head on the pillow
+                    pose = character::Pose { time: t, expr: character::expr::SLEEP, ..Default::default() };
+                    base = lying_base(at, phi);
+                }
                 let l = self.world.light(feet.x.floor() as i32, (feet.y + 1.0).floor() as i32, feet.z.floor() as i32);
                 let start = ix.len() as i32;
                 character::build(&sk, &pose, base, l, &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
                 let held = self.held_item();
                 let start = ix.len() as i32;
-                if held != 0 {
+                if held != 0 && self.sleep.is_none() {
                     held_item_3p(held, character::hand_frame(&pose, base), l, &mut v, &mut ix);
                 }
                 if self.survival {
@@ -3111,7 +3148,7 @@ impl EventHandler for Stage {
                 let (pose, base) = mp::avatar_geom(r, &sk, t, l, &mut v, &mut ix);
                 draws.push((tex, start, ix.len() as i32 - start));
                 let start = ix.len() as i32;
-                if r.st.held != 0 {
+                if r.st.held != 0 && r.st.flags & 128 == 0 {
                     held_item_3p(r.st.held as survival::Item, character::hand_frame(&pose, base), l, &mut v, &mut ix);
                 }
                 mp::avatar_armor(r, &pose, base, l, &mut v, &mut ix);
@@ -3254,8 +3291,8 @@ impl EventHandler for Stage {
             }
         }
 
-        // held item
-        if !self.in_menu() && self.cam_mode == 0 {
+        // held item (not while lying in bed)
+        if !self.in_menu() && self.cam_mode == 0 && self.sleep.is_none() {
             let e = self.player.eye();
             let light = self.world.light(e.x.floor() as i32, e.y.floor() as i32, e.z.floor() as i32);
             let (na, nb) = self.build_held(light);

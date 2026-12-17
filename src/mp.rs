@@ -249,7 +249,13 @@ impl Stage {
         if self.riding.is_some() {
             flags |= 8;
         }
-        PState { id: self.mp.as_ref().map(|m| m.my_id).unwrap_or(0), pos: p.pos.to_array(), yaw: p.yaw, pitch: p.pitch, held: self.held_item(), flags, armor: if self.survival { self.inv.armor_code() } else { 0 } }
+        // lying in bed: the yaw carries the direction of the head
+        let mut yaw = p.yaw;
+        if let (Some(_), Some((_, phi))) = (self.sleep, self.sleep_bed) {
+            flags |= 128;
+            yaw = phi;
+        }
+        PState { id: self.mp.as_ref().map(|m| m.my_id).unwrap_or(0), pos: p.pos.to_array(), yaw, pitch: p.pitch, held: self.held_item(), flags, armor: if self.survival { self.inv.armor_code() } else { 0 } }
     }
 
     /// host: remove a player from the world (optionally for good)
@@ -959,7 +965,12 @@ pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: 
         pose.run = 0.0;
         pose.idle = 0;
     }
-    let base = Mat4::from_translation(r.pos + Vec3::new(0.0, if riding { 1.02 } else { 0.0 }, 0.0)) * Mat4::from_rotation_y(-r.gait.body);
+    let mut base = Mat4::from_translation(r.pos + Vec3::new(0.0, if riding { 1.02 } else { 0.0 }, 0.0)) * Mat4::from_rotation_y(-r.gait.body);
+    if r.st.flags & 128 != 0 {
+        // asleep in a bed
+        pose = crate::character::Pose { time, expr: crate::character::expr::SLEEP, ..Default::default() };
+        base = crate::lying_base(r.pos, r.st.yaw);
+    }
     crate::character::build(skin, &pose, base, light, v, ix);
     (pose, base)
 }
