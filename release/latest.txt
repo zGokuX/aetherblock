@@ -1,7 +1,28 @@
-version=0.13.3
-file=AetherBlock-0.13.3.exe
-size=3484672
+version=0.14.0
+file=AetherBlock-0.14.0.exe
+size=3548672
 ---
+v0.14.0 - A living world: 21 new animals
+- New animals, each with its own model, colours, animations and habits:
+  - farm and grassland: Sheep (white, grey, black, cream), Cow (four coats), Pig, Horse (bay, black, white, chestnut), Camel in the desert
+  - mountains: Goat, on the high peaks too
+  - forests and taiga: Wolf (grey, white in the tundra, dark in the dead lands), Bear (brown, black, polar in the tundra), Squirrel with a bushy tail
+  - water: Duck (paddles on rivers), Frog, Turtle, Crab on the beaches, Penguin in the cold, Fish swimming in schools in rivers and the sea
+  - desert and volcanic lands: Scorpion, Lizard, Salamander (the only animal that can swim in lava)
+  - in the air: Butterflies in five colours, Crows, Bats at night
+- How they live:
+  - herds stay together (sheep, cows, horses, goats, deer, ducks, wolves); if one panics the others run too
+  - predators hunt: wolf packs chase deer, sheep, goats and rabbits; foxes catch rabbits, hens, squirrels and ducks; frogs and lizards snap butterflies; bears and penguins go after fish; the prey runs away when a hunter is near
+  - grazers really eat: tall grass and flowers disappear, sheep and pigs wear the turf down to dirt
+  - butterflies flutter from flower to flower and settle on them; crows land to peck and fly off; bats come out at night; most animals sleep at night, foxes, wolves, scorpions and bats are night creatures
+  - ducks, turtles, frogs and penguins swim and escape into the water; fish dart away and flop on dry land
+  - animals avoid lava, and anything except a salamander that falls in burns
+- With the player:
+  - hold wheat (or hay) and sheep, cows, pigs, horses, goats, camels, hens and ducks come to you with a happy face
+  - wild animals keep their distance; birds and butterflies take off when you get close
+  - goats, boars and wolves fight back when hit; bears attack if you get too close; scorpions sting (survival: damage and their own death message)
+  - every animal has its own health
+
 v0.13.3 - Fewer volcanoes
 - Volcanoes are much rarer: at most one in a wide area and never right next to each other (at least ~400 blocks apart), so the Cinderpeak Wastes are mostly ash plains, lava pools and shrines with the odd big volcano on the horizon
 - Only newly explored land changes; a volcano that was already half-loaded may end with a cut edge where new land starts

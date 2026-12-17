@@ -19,11 +19,11 @@ impl Kind {
     pub fn to_u8(self) -> u8 {
         match self {
             Kind::Animal(s) => s.to_u8(),
-            Kind::Villager => 10,
+            Kind::Villager => 200,
         }
     }
     pub fn from_u8(v: u8) -> Kind {
-        if v >= 10 {
+        if v >= 200 {
             Kind::Villager
         } else {
             Kind::Animal(Species::from_u8(v))
@@ -58,13 +58,111 @@ struct Params {
 }
 
 fn params(k: Kind) -> Params {
+    use Species::*;
+    let pr = |hw: f32, h: f32, walk: f32, run: f32, fear_r: f32, fear_k: f32| Params { hw, h, walk, run, fear_r, fear_k };
     match k {
-        Kind::Animal(Species::Deer) => Params { hw: 0.42, h: 1.35, walk: 1.5, run: 6.8, fear_r: 13.0, fear_k: 2.2 },
-        Kind::Animal(Species::Rabbit) => Params { hw: 0.22, h: 0.5, walk: 1.6, run: 6.2, fear_r: 7.0, fear_k: 2.6 },
-        Kind::Animal(Species::Boar) => Params { hw: 0.42, h: 0.85, walk: 1.3, run: 5.2, fear_r: 4.0, fear_k: 0.5 },
-        Kind::Animal(Species::Fox) => Params { hw: 0.28, h: 0.7, walk: 1.9, run: 6.4, fear_r: 9.0, fear_k: 1.7 },
-        Kind::Animal(Species::Hen) => Params { hw: 0.22, h: 0.6, walk: 1.0, run: 3.6, fear_r: 3.5, fear_k: 1.2 },
-        Kind::Villager => Params { hw: 0.3, h: 1.8, walk: 2.1, run: 4.6, fear_r: 0.0, fear_k: 0.0 },
+        Kind::Villager => pr(0.3, 1.8, 2.1, 4.6, 0.0, 0.0),
+        Kind::Animal(sp) => match sp {
+            Deer => pr(0.42, 1.35, 1.5, 6.8, 13.0, 2.2),
+            Rabbit => pr(0.22, 0.5, 1.6, 6.2, 7.0, 2.6),
+            Boar => pr(0.42, 0.85, 1.3, 5.2, 4.0, 0.5),
+            Fox => pr(0.28, 0.7, 1.9, 6.4, 9.0, 1.7),
+            Hen => pr(0.22, 0.6, 1.0, 3.6, 3.5, 1.2),
+            Sheep => pr(0.4, 1.0, 1.1, 4.4, 4.0, 0.9),
+            Cow => pr(0.5, 1.3, 0.9, 3.8, 3.0, 0.6),
+            Pig => pr(0.38, 0.8, 1.0, 4.0, 3.5, 0.9),
+            Horse => pr(0.45, 1.6, 1.6, 8.0, 7.0, 1.4),
+            Goat => pr(0.32, 1.05, 1.4, 5.5, 5.0, 0.7),
+            Wolf => pr(0.3, 0.85, 2.0, 7.0, 0.0, 0.0),
+            Bear => pr(0.55, 1.3, 1.3, 6.0, 0.0, 0.0),
+            Squirrel => pr(0.14, 0.35, 1.8, 6.0, 6.0, 2.6),
+            Duck => pr(0.2, 0.55, 0.9, 3.4, 5.0, 1.6),
+            Frog => pr(0.15, 0.25, 1.2, 4.0, 4.0, 2.0),
+            Turtle => pr(0.3, 0.35, 0.4, 0.7, 2.5, 0.6),
+            Crab => pr(0.2, 0.25, 1.1, 2.6, 3.5, 1.6),
+            Penguin => pr(0.18, 0.7, 0.8, 1.8, 3.5, 1.0),
+            Camel => pr(0.45, 1.8, 1.2, 5.0, 3.0, 0.5),
+            Scorpion => pr(0.18, 0.2, 1.0, 3.2, 0.0, 0.0),
+            Lizard => pr(0.12, 0.15, 1.6, 6.5, 5.0, 2.4),
+            Butterfly => pr(0.12, 0.15, 1.6, 3.4, 3.0, 2.0),
+            Crow => pr(0.16, 0.35, 1.0, 6.5, 7.0, 2.2),
+            Bat => pr(0.12, 0.2, 4.0, 6.0, 3.0, 1.5),
+            Fish => pr(0.12, 0.15, 1.2, 4.0, 4.5, 2.4),
+            Salamander => pr(0.12, 0.15, 1.2, 4.5, 4.0, 1.8),
+        },
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Move {
+    Walk,
+    /// flies around in the air (lands to rest)
+    Fly,
+    /// lives in water
+    Swim,
+    /// walks and also swims on/in water
+    Paddle,
+    /// walks over and swims in lava
+    Lava,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Temper {
+    /// runs away from players
+    Skittish,
+    /// only startled by fast movement close by; runs when hit
+    Calm,
+    /// charges whoever hits it
+    Defensive,
+    /// attacks players who come too close
+    Aggressive,
+}
+
+struct Traits {
+    mv: Move,
+    temper: Temper,
+    nocturnal: bool,
+    herd: bool,
+    /// follows a player holding wheat
+    tempt: bool,
+    /// eats grass and plants
+    grazer: bool,
+    prey: &'static [Species],
+    /// damage of a bite / charge and the death message
+    hit: (f32, &'static str),
+}
+
+fn traits(sp: Species) -> Traits {
+    use Species::*;
+    let t = |mv, temper, nocturnal, herd, tempt, grazer, prey: &'static [Species], hit: (f32, &'static str)| Traits { mv, temper, nocturnal, herd, tempt, grazer, prey, hit };
+    const NONE: &[Species] = &[];
+    match sp {
+        Deer => t(Move::Walk, Temper::Skittish, false, true, false, true, NONE, (0.0, "")),
+        Rabbit => t(Move::Walk, Temper::Skittish, false, false, false, true, NONE, (0.0, "")),
+        Boar => t(Move::Walk, Temper::Defensive, false, false, false, true, NONE, (3.0, "was charged by a boar")),
+        Fox => t(Move::Walk, Temper::Skittish, true, false, false, false, &[Rabbit, Hen, Squirrel, Duck], (0.0, "")),
+        Hen => t(Move::Walk, Temper::Calm, false, false, true, true, NONE, (0.0, "")),
+        Sheep => t(Move::Walk, Temper::Calm, false, true, true, true, NONE, (0.0, "")),
+        Cow => t(Move::Walk, Temper::Calm, false, true, true, true, NONE, (0.0, "")),
+        Pig => t(Move::Walk, Temper::Calm, false, false, true, true, NONE, (0.0, "")),
+        Horse => t(Move::Walk, Temper::Skittish, false, true, true, true, NONE, (0.0, "")),
+        Goat => t(Move::Walk, Temper::Defensive, false, true, true, true, NONE, (3.0, "was rammed by a goat")),
+        Wolf => t(Move::Walk, Temper::Defensive, true, true, false, false, &[Deer, Sheep, Rabbit, Goat, Hen], (4.0, "was bitten by a wolf")),
+        Bear => t(Move::Paddle, Temper::Aggressive, false, false, false, false, &[Fish], (6.0, "was mauled by a bear")),
+        Squirrel => t(Move::Walk, Temper::Skittish, false, false, false, false, NONE, (0.0, "")),
+        Duck => t(Move::Paddle, Temper::Skittish, false, true, true, false, NONE, (0.0, "")),
+        Frog => t(Move::Paddle, Temper::Skittish, false, false, false, false, &[Butterfly], (0.0, "")),
+        Turtle => t(Move::Paddle, Temper::Calm, false, false, false, false, NONE, (0.0, "")),
+        Crab => t(Move::Paddle, Temper::Skittish, false, false, false, false, NONE, (0.0, "")),
+        Penguin => t(Move::Paddle, Temper::Calm, false, true, false, false, &[Fish], (0.0, "")),
+        Camel => t(Move::Walk, Temper::Calm, false, true, true, true, NONE, (0.0, "")),
+        Scorpion => t(Move::Walk, Temper::Aggressive, true, false, false, false, NONE, (2.0, "was stung by a scorpion")),
+        Lizard => t(Move::Walk, Temper::Skittish, false, false, false, false, &[Butterfly], (0.0, "")),
+        Butterfly => t(Move::Fly, Temper::Skittish, false, false, false, false, NONE, (0.0, "")),
+        Crow => t(Move::Fly, Temper::Skittish, false, true, false, false, NONE, (0.0, "")),
+        Bat => t(Move::Fly, Temper::Skittish, true, true, false, false, NONE, (0.0, "")),
+        Fish => t(Move::Swim, Temper::Skittish, false, true, false, false, NONE, (0.0, "")),
+        Salamander => t(Move::Lava, Temper::Calm, false, false, false, false, NONE, (0.0, "")),
     }
 }
 
@@ -132,6 +230,8 @@ pub struct Ent {
     greet_cd: f32,
     surprise: f32,
     pub scale: f32,
+    /// in the air (birds, bats, butterflies)
+    pub flying: bool,
     // client-side interpolation targets
     net_pos: Vec3,
     net_yaw: f32,
@@ -147,7 +247,9 @@ pub enum Ev {
 pub enum Out {
     Say { id: u32, text: String },
     Poof(Vec3, [f32; 3]),
-    Push { by: u32, vel: Vec3 },
+    Push { by: u32, vel: Vec3, dmg: f32, why: &'static str },
+    /// an animal changed the world (ate grass, rooted up the ground)
+    SetBlock([i32; 3], BlockId),
     /// a villager walks through a closed door
     OpenDoor([i32; 3]),
     /// a creature died here
@@ -155,6 +257,8 @@ pub enum Out {
 }
 
 pub struct Ctx<'a> {
+    /// players holding wheat (farm animals follow them)
+    pub lure: &'a [Vec3],
     pub w: &'a World,
     /// (player id, position of the feet, velocity); id 0 = the host's own player
     pub players: &'a [(u32, Vec3, Vec3)],
@@ -317,6 +421,7 @@ impl Ent {
             greet_cd: 0.0,
             surprise: 0.0,
             scale,
+            flying: false,
             net_pos: pos,
             net_yaw: 0.0,
             net_seen: 0.0,
@@ -357,7 +462,7 @@ impl Ent {
             graze: self.graze,
             lie: self.lie,
             alert: if self.state == State::Flee || self.fear > 0.5 { 1.0 } else { 0.0 },
-            wave: self.wave,
+            wave: if self.flying { 1.0 } else { self.wave },
         };
         let base = if self.kind == Kind::Villager && self.sleeping {
             // lying in bed, head on the pillow (beds run along X, head at -X)
@@ -394,9 +499,11 @@ impl Ent {
         let ahead = self.pos + d * 0.9;
         let (ax, az) = (ahead.x.floor() as i32, ahead.z.floor() as i32);
         let fy = self.pos.y.floor() as i32;
+        let lava_ok = self.kind == Kind::Animal(Species::Salamander);
         let water = is_water(w.block(ax, fy, az)) || is_water(w.block(ax, fy - 1, az));
+        let lava = !lava_ok && (is_lava(w.block(ax, fy, az)) || is_lava(w.block(ax, fy - 1, az)));
         let drop = !solid(w, ax, fy - 1, az) && !solid(w, ax, fy - 2, az) && !solid(w, ax, fy - 3, az) && !is_water(w.block(ax, fy - 1, az));
-        if (water && avoid_water) || drop {
+        if (water && avoid_water) || drop || lava {
             self.detour = 0.8;
             self.detour_sign = if self.seed % 2 == 0 { 1.0 } else { -1.0 };
             d = Vec3::new(-d.z * self.detour_sign, 0.0, d.x * self.detour_sign);
@@ -463,10 +570,19 @@ impl Ent {
     fn physics(&mut self, w: &World, dt: f32) {
         let p = params(self.kind);
         let db = self.kind != Kind::Villager;
+        let mv = match self.kind {
+            Kind::Animal(sp) => traits(sp).mv,
+            Kind::Villager => Move::Walk,
+        };
         let (hw, h) = (p.hw * self.scale.max(0.6), p.h * self.scale);
         let feet = w.block(self.pos.x.floor() as i32, (self.pos.y + 0.3).floor() as i32, self.pos.z.floor() as i32);
-        let in_water = is_water(feet);
-        if in_water {
+        let in_water = is_water(feet) || (mv == Move::Lava && is_lava(feet));
+        if self.flying {
+            // flying: the AI steers in 3D, a little drag
+            self.vel *= (-dt * 0.8).exp();
+        } else if mv == Move::Swim && is_water(feet) {
+            self.vel *= (-dt * 1.5).exp();
+        } else if in_water {
             self.vel.y = (self.vel.y + 14.0 * dt).min(2.2);
             self.vel.x *= 0.92;
             self.vel.z *= 0.92;
@@ -543,6 +659,18 @@ impl Ents {
         self.list.iter().find(|e| e.id == id)
     }
 
+    /// test hook: put a creature somewhere (awake, standing still)
+    pub fn spawn_test(&mut self, kind: Kind, variant: u8, pos: Vec3, yaw: f32) {
+        let i = self.add(kind, variant, 7 + self.next_id * 13, pos);
+        let e = &mut self.list[i];
+        e.yaw = yaw;
+        e.state = State::Graze;
+        e.timer = 1.0e6;
+        if let Kind::Animal(sp) = kind {
+            e.flying = traits(sp).mv == Move::Fly && std::env::var("AETHER_ZOO_FLY").is_ok();
+        }
+    }
+
     fn add(&mut self, kind: Kind, variant: u8, seed: u32, pos: Vec3) -> usize {
         let id = self.next_id;
         self.next_id += 1;
@@ -553,7 +681,7 @@ impl Ents {
     // ------------------------------------------------------------------ spawning
     /// populate a freshly loaded chunk (host / singleplayer only)
     pub fn spawn_chunk(&mut self, w: &World, tg: &Generator, cx: i32, cz: i32, tod: f32) {
-        if !self.spawned.insert((cx, cz)) || self.list.len() > 160 {
+        if !self.spawned.insert((cx, cz)) || self.list.len() > 220 {
             return;
         }
         let bx = cx * 16;
@@ -562,32 +690,80 @@ impl Ents {
         let r = |k: u32| (hashu(h, k) % 10000) as f32 / 10000.0;
         let col = tg.column(bx + 8, bz + 8);
         use crate::terrain::Biome::*;
+        use Species::*;
+        // (species, chance per chunk, max group size)
         let groups: &[(Species, f32, u32)] = match col.biome {
-            Forest => &[(Species::Deer, 0.08, 3), (Species::Boar, 0.05, 2), (Species::Fox, 0.03, 1), (Species::Rabbit, 0.04, 2)],
-            Plains => &[(Species::Rabbit, 0.07, 3), (Species::Deer, 0.04, 3), (Species::Fox, 0.02, 1)],
-            Taiga => &[(Species::Deer, 0.06, 2), (Species::Fox, 0.04, 1), (Species::Rabbit, 0.04, 2)],
-            Tundra => &[(Species::Rabbit, 0.06, 2), (Species::Fox, 0.03, 1)],
-            Desert => &[(Species::Rabbit, 0.03, 1)],
-            CrystalGlade => &[(Species::Deer, 0.05, 2), (Species::Rabbit, 0.05, 2)],
-            _ => &[],
+            Forest => &[(Deer, 0.07, 3), (Boar, 0.04, 2), (Fox, 0.03, 1), (Rabbit, 0.04, 2), (Wolf, 0.02, 3), (Bear, 0.012, 1), (Squirrel, 0.08, 2), (Pig, 0.02, 2), (Butterfly, 0.05, 2), (Bat, 0.03, 2), (Crow, 0.015, 2)],
+            Plains => &[(Rabbit, 0.06, 3), (Deer, 0.03, 3), (Fox, 0.02, 1), (Sheep, 0.06, 4), (Cow, 0.05, 3), (Horse, 0.035, 3), (Pig, 0.03, 2), (Butterfly, 0.09, 3), (Crow, 0.02, 2), (Duck, 0.03, 3), (Frog, 0.03, 2)],
+            Taiga => &[(Deer, 0.05, 2), (Fox, 0.03, 1), (Rabbit, 0.04, 2), (Wolf, 0.04, 4), (Bear, 0.02, 1), (Squirrel, 0.05, 2)],
+            Tundra => &[(Rabbit, 0.05, 2), (Fox, 0.03, 1), (Penguin, 0.04, 4), (Wolf, 0.02, 3), (Bear, 0.012, 1)],
+            Desert => &[(Rabbit, 0.03, 1), (Camel, 0.04, 3), (Scorpion, 0.05, 2), (Lizard, 0.06, 2)],
+            Mountains => &[(Goat, 0.07, 3), (Crow, 0.02, 2), (Rabbit, 0.02, 1)],
+            SnowyPeaks => &[(Goat, 0.04, 2)],
+            CrystalGlade => &[(Deer, 0.05, 2), (Rabbit, 0.05, 2), (Butterfly, 0.14, 4)],
+            Beach => &[(Crab, 0.09, 3), (Turtle, 0.04, 2), (Fish, 0.05, 3)],
+            River => &[(Duck, 0.08, 3), (Frog, 0.07, 3), (Fish, 0.12, 4)],
+            Ocean => &[(Fish, 0.12, 5), (Turtle, 0.01, 1)],
+            Volcanic => &[(Lizard, 0.03, 1), (Salamander, 0.07, 2), (Crow, 0.02, 2)],
+            Deadlands => &[(Crow, 0.08, 3), (Bat, 0.05, 3), (Wolf, 0.015, 2), (Scorpion, 0.02, 1)],
         };
         for (gi, (sp, chance, max)) in groups.iter().enumerate() {
             if r(10 + gi as u32) > *chance {
                 continue;
             }
+            let tr = traits(*sp);
             let n = 1 + (r(20 + gi as u32) * *max as f32) as u32;
             let ox = bx + 3 + (r(30 + gi as u32) * 10.0) as i32;
             let oz = bz + 3 + (r(40 + gi as u32) * 10.0) as i32;
             for k in 0..n {
                 let x = ox + (r(50 + k * 7 + gi as u32) * 5.0) as i32 - 2;
                 let z = oz + (r(60 + k * 7 + gi as u32) * 5.0) as i32 - 2;
-                let Some(y) = ground_at(w, x, z, col.height) else { continue };
-                let under = w.block(x, y - 1, z);
-                if matches!(under, OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES) {
-                    continue;
-                }
+                let ground = tg.column(x, z).height;
+                // where does this creature live?
+                let pos = match tr.mv {
+                    Move::Swim => {
+                        // somewhere in the water column
+                        if !is_water(w.block(x, ground + 1, z)) {
+                            continue;
+                        }
+                        let mut top = ground + 1;
+                        while is_water(w.block(x, top + 1, z)) && top < ground + 40 {
+                            top += 1;
+                        }
+                        let y = ground + 1 + ((top - ground) as f32 * r(65 + k)) as i32;
+                        Vec3::new(x as f32 + 0.5, y as f32 + 0.2, z as f32 + 0.5)
+                    }
+                    Move::Paddle if is_water(w.block(x, ground + 1, z)) && matches!(sp, Duck | Turtle) => {
+                        let mut top = ground + 1;
+                        while is_water(w.block(x, top + 1, z)) && top < ground + 40 {
+                            top += 1;
+                        }
+                        Vec3::new(x as f32 + 0.5, top as f32 + 0.6, z as f32 + 0.5)
+                    }
+                    Move::Lava => {
+                        // near lava or on the hot rock
+                        let Some(y) = ground_at(w, x, z, ground) else { continue };
+                        Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5)
+                    }
+                    _ => {
+                        let Some(y) = ground_at(w, x, z, ground) else { continue };
+                        let under = w.block(x, y - 1, z);
+                        if matches!(under, OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES | DEAD_LEAVES) || is_lava(w.block(x, y, z)) {
+                            continue;
+                        }
+                        // water birds and frogs only next to water
+                        if matches!(sp, Duck | Frog) {
+                            let near_water = (-4..=4).any(|d| is_water(w.block(x + d, y - 1, z)) || is_water(w.block(x, y - 1, z + d)));
+                            if !near_water {
+                                continue;
+                            }
+                        }
+                        let up = if tr.mv == Move::Fly { 1.5 + r(66 + k) * 3.0 } else { 0.0 };
+                        Vec3::new(x as f32 + 0.5, y as f32 + up, z as f32 + 0.5)
+                    }
+                };
                 let variant = match sp {
-                    Species::Deer => {
+                    Deer => {
                         if k == 0 && r(70 + k) < 0.5 {
                             1
                         } else if r(80 + k) < 0.25 {
@@ -596,25 +772,48 @@ impl Ents {
                             0
                         }
                     }
-                    Species::Rabbit => match col.biome {
+                    Rabbit => match col.biome {
                         Tundra => 2,
                         Desert => 3,
                         _ => (r(90 + k) * 2.0) as u8,
                     },
-                    Species::Fox => {
-                        if col.biome == Tundra {
-                            1
+                    Fox => (col.biome == Tundra) as u8,
+                    Wolf => match col.biome {
+                        Tundra => 1,
+                        Deadlands => 2,
+                        _ => 0,
+                    },
+                    Bear => match col.biome {
+                        Tundra => 1,
+                        Taiga => (r(91 + k) < 0.4) as u8 * 2,
+                        _ => 0,
+                    },
+                    Goat => if col.biome == SnowyPeaks { 0 } else { (r(92 + gi as u32) * 3.0) as u8 },
+                    // a herd mostly shares a colour
+                    Sheep | Cow | Horse | Camel | Pig => {
+                        if r(93 + k) < 0.75 {
+                            (r(94 + gi as u32) * 4.0) as u8
                         } else {
-                            0
+                            (r(95 + k) * 4.0) as u8
                         }
                     }
-                    Species::Hen => (r(95 + k) * 2.0) as u8,
-                    Species::Boar => 0,
+                    Butterfly => (r(96 + k) * 5.0) as u8,
+                    Fish => if col.biome == Ocean { 1 + (r(97 + gi as u32) * 3.0) as u8 } else { (r(97 + gi as u32) * 4.0) as u8 },
+                    Scorpion | Lizard => (col.biome == Desert) as u8,
+                    _ => (r(98 + k) * 3.0) as u8,
                 };
-                let i = self.add(Kind::Animal(*sp), variant, hashu(h, 100 + k + gi as u32 * 10), Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5));
-                if is_night(tod) && *sp != Species::Fox {
+                let i = self.add(Kind::Animal(*sp), variant, hashu(h, 100 + k + gi as u32 * 10), pos);
+                let night = is_night(tod);
+                let asleep = if tr.nocturnal { !night } else { night };
+                if asleep && !matches!(tr.mv, Move::Swim) {
                     self.list[i].state = State::Sleep;
                     self.list[i].lie = 1.0;
+                    if tr.mv == Move::Fly {
+                        // resting birds and bats sit on the ground
+                        self.list[i].pos.y = pos.y.floor();
+                    }
+                } else if tr.mv == Move::Fly {
+                    self.list[i].flying = true;
                 }
             }
         }
@@ -712,11 +911,12 @@ impl Ents {
                         }
                         out.push(Out::Poof(e.pos + Vec3::new(0.0, e.height() * 0.6, 0.0), [0.85, 0.2, 0.2]));
                         match e.kind {
-                            Kind::Animal(Species::Boar) => {
+                            Kind::Animal(sp) if matches!(traits(sp).temper, Temper::Defensive | Temper::Aggressive) => {
                                 e.anger = 1.0;
                                 e.state = State::Charge;
                                 e.timer = 7.0;
                                 e.partner = Some(*by);
+                                e.flying = false;
                             }
                             Kind::Villager => {
                                 e.surprise = 0.7;
@@ -828,8 +1028,16 @@ impl Ents {
                 }
             }
 
+            static FROZEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *FROZEN.get_or_init(|| std::env::var("AETHER_ZOO").is_ok()) {
+                continue; // test line-up: hold still for the camera
+            }
             match e.kind {
-                Kind::Animal(sp) => animal_ai(e, sp, dt, ctx, np, &snapshot, rr, &mut caught, &mut out),
+                Kind::Animal(sp) => match traits(sp).mv {
+                    Move::Fly => flyer_ai(e, sp, dt, ctx, np, rr),
+                    Move::Swim => fish_ai(e, sp, dt, ctx, np, &snapshot, rr),
+                    _ => animal_ai(e, sp, dt, ctx, np, &snapshot, rr, &mut caught, &mut out),
+                },
                 Kind::Villager => villager_ai(e, dt, ctx, np, &snapshot, rr, &mut out),
             }
 
@@ -846,6 +1054,14 @@ impl Ents {
                         out.push(Out::OpenDoor(c));
                     }
                 }
+            }
+            // lava burns everything except salamanders
+            let fb = ctx.w.block(e.pos.x.floor() as i32, (e.pos.y + 0.2).floor() as i32, e.pos.z.floor() as i32);
+            if is_lava(fb) && e.kind != Kind::Animal(Species::Salamander) && e.dying <= 0.0 {
+                e.health = 0.0;
+                e.dying = 0.001;
+                e.say = None;
+                out.push(Out::Poof(e.pos + Vec3::new(0.0, 0.5, 0.0), [1.0, 0.45, 0.1]));
             }
             let hs = Vec3::new(e.vel.x, 0.0, e.vel.z).length();
             e.spd += (hs - e.spd) * (dt * 8.0).min(1.0);
@@ -1017,18 +1233,59 @@ pub fn sleeping_pos(h: &Home) -> Vec3 {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn nearest_prey<'a>(e: &Ent, prey: &[Species], others: &'a [(u32, Kind, Vec3, f32, State, bool)], range: f32) -> Option<&'a (u32, Kind, Vec3, f32, State, bool)> {
+    others
+        .iter()
+        .filter(|o| matches!(o.1, Kind::Animal(s) if prey.contains(&s)) && o.0 != e.id && (o.2 - e.pos).length() < range)
+        .min_by(|a, b| (a.2 - e.pos).length().partial_cmp(&(b.2 - e.pos).length()).unwrap())
+}
+
+/// a water cell near `from` (for ducks, turtles, drinking)
+fn water_near(w: &World, from: Vec3, a0: f32, swim_in: bool) -> Option<Vec3> {
+    for k in 0..8 {
+        let a = k as f32 / 8.0 * std::f32::consts::TAU + a0;
+        for dist in [3.0f32, 6.0, 9.0] {
+            let q = from + Vec3::new(a.cos() * dist, 0.0, a.sin() * dist);
+            let (qx, qz) = (q.x.floor() as i32, q.z.floor() as i32);
+            let qy = from.y.floor() as i32;
+            for y in [qy, qy - 1] {
+                if is_water(w.block(qx, y, qz)) {
+                    return Some(if swim_in { Vec3::new(qx as f32 + 0.5, y as f32 + 0.5, qz as f32 + 0.5) } else { from + (q - from) * ((dist - 1.2) / dist) });
+                }
+            }
+        }
+    }
+    None
+}
+
 fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32)>, others: &[(u32, Kind, Vec3, f32, State, bool)], rr: [f32; 4], caught: &mut Vec<u32>, out: &mut Vec<Out>) {
     let p = params(e.kind);
+    let tr = traits(sp);
     let w = ctx.w;
-    // ---- fear from players
-    if let Some((_, pp, pv, d)) = np {
+    let swimmer = tr.mv == Move::Paddle || tr.mv == Move::Lava;
+    // ---- players
+    if let Some((pid, pp, pv, d)) = np {
         let speed = Vec3::new(pv.x, 0.0, pv.z).length();
-        if d < p.fear_r && sp != Species::Hen || (sp == Species::Hen && d < p.fear_r && speed > 3.0) {
-            let k = (1.0 - d / p.fear_r) * (0.5 + speed * 0.35) * p.fear_k;
+        let scared = match tr.temper {
+            Temper::Skittish => d < p.fear_r,
+            Temper::Calm => d < p.fear_r && speed > 3.0,
+            _ => false,
+        };
+        if scared {
+            let k = (1.0 - d / p.fear_r.max(0.1)) * (0.5 + speed * 0.35) * p.fear_k;
             e.fear = (e.fear + dt * k).min(1.0);
             e.threat = pp;
         }
-        // curious foxes and calm boars look at the player
+        // bears and scorpions don't like company
+        if tr.temper == Temper::Aggressive && e.state != State::Sleep && e.state != State::Charge {
+            let reach = if sp == Species::Bear { 3.2 } else { 1.8 };
+            if d < reach {
+                e.state = State::Charge;
+                e.partner = Some(pid);
+                e.anger = 1.0;
+                e.timer = if sp == Species::Bear { 5.0 } else { 2.5 };
+            }
+        }
         if d < 8.0 && e.state != State::Flee && e.state != State::Sleep {
             let want = wrap(yaw_of(pp - e.pos) - e.yaw);
             e.head_yaw += (want.clamp(-0.9, 0.9) - e.head_yaw) * (dt * 4.0).min(1.0);
@@ -1042,21 +1299,42 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
             continue;
         }
         let d = (*op - e.pos).length();
-        if *ok == e.kind && *ost == State::Flee && *of > 0.6 && d < 10.0 && sp == Species::Deer {
+        if *ok == e.kind && *ost == State::Flee && *of > 0.6 && d < 10.0 && tr.herd && tr.temper != Temper::Defensive {
             e.fear = e.fear.max(0.65);
-            e.threat = e.pos * 2.0 - *op + (*op - e.pos) * 0.0;
+            e.threat = e.pos * 2.0 - *op;
         }
-        if sp == Species::Rabbit && *ok == Kind::Animal(Species::Fox) && d < 8.0 {
-            e.fear = (e.fear + dt * 2.0).min(1.0);
-            e.threat = *op;
+        if let Kind::Animal(os) = ok {
+            if *ost != State::Sleep && d < 9.0 && traits(*os).prey.contains(&sp) {
+                e.fear = (e.fear + dt * 2.0).min(1.0);
+                e.threat = *op;
+            }
         }
     }
     e.fear = (e.fear - dt * 0.12).max(0.0);
 
     let night = is_night(ctx.tod);
-    let nocturnal = sp == Species::Fox;
-    let want_sleep = if nocturnal { ctx.tod > 0.18 && ctx.tod < 0.32 } else { night };
-    let grass_under = matches!(w.block(e.pos.x.floor() as i32, e.pos.y.floor() as i32 - 1, e.pos.z.floor() as i32), GRASS | SNOW_GRASS | CRYSTAL_GRASS);
+    let want_sleep = if tr.nocturnal { ctx.tod > 0.18 && ctx.tod < 0.32 } else { night };
+    let below = w.block(e.pos.x.floor() as i32, e.pos.y.floor() as i32 - 1, e.pos.z.floor() as i32);
+    let grass_under = matches!(below, GRASS | SNOW_GRASS | CRYSTAL_GRASS | DEAD_GRASS);
+    let in_water = is_water(w.block(e.pos.x.floor() as i32, (e.pos.y + 0.3).floor() as i32, e.pos.z.floor() as i32));
+
+    // ---- a player holding wheat: farm animals come over
+    let lure = if tr.tempt && e.state != State::Flee && e.state != State::Charge && e.fear < 0.3 {
+        ctx.lure.iter().filter(|l| (**l - e.pos).length() < 10.0).min_by(|a, b| (**a - e.pos).length().partial_cmp(&(**b - e.pos).length()).unwrap()).copied()
+    } else {
+        None
+    };
+    if let Some(l) = lure {
+        if e.state == State::Sleep {
+            e.lie = 0.0;
+        }
+        let d = Vec3::new(l.x - e.pos.x, 0.0, l.z - e.pos.z);
+        e.state = State::Wander;
+        e.target = Some(if d.length() > 2.0 { l - d.normalize_or_zero() * 1.8 } else { e.pos });
+        e.timer = 1.0;
+        let want = wrap(yaw_of(d) - e.yaw);
+        e.head_yaw += (want.clamp(-0.9, 0.9) - e.head_yaw) * (dt * 4.0).min(1.0);
+    }
 
     // ---- state changes
     if e.fear > 0.55 && e.state != State::Flee && e.state != State::Charge {
@@ -1074,9 +1352,15 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
                 e.flee_t = 0.45;
                 e.pick_escape(w, rr[3]);
             }
+            // ducks, frogs and turtles escape into the water
+            if swimmer && sp != Species::Bear && rr[0] < 0.02 {
+                if let Some(t) = water_near(w, e.pos, rr[1] * 6.3, true) {
+                    e.flee_dir = Vec3::new(t.x - e.pos.x, 0.0, t.z - e.pos.z).normalize_or(e.flee_dir);
+                }
+            }
             e.run(p.run, dt);
             e.graze = 0.0;
-            if sp == Species::Rabbit && e.on_ground && rr[1] < dt * 3.0 {
+            if sp.hops() && e.on_ground && rr[1] < dt * 3.0 {
                 e.vel.y = 5.5;
             }
             if e.timer <= 0.0 && e.fear < 0.4 {
@@ -1087,12 +1371,19 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
         State::Charge => {
             let tgt = ctx.players.iter().find(|pl| Some(pl.0) == e.partner).map(|pl| pl.1).or(np.map(|n| n.1));
             if let Some(t) = tgt {
-                e.steer(w, t, p.run, dt, true);
-                if (t - e.pos).length() < 1.3 && e.anger > 0.5 {
-                    // ram!
+                e.steer(w, t, p.run, dt, !swimmer);
+                let reach = (p.hw + 0.9).max(1.2);
+                if (t - e.pos).length() < reach && e.anger > 0.5 {
+                    // ram / bite / sting
                     let dir = Vec3::new(t.x - e.pos.x, 0.0, t.z - e.pos.z).normalize_or(Vec3::X);
-                    out.push(Out::Push { by: e.partner.unwrap_or(0), vel: dir * 7.0 + Vec3::new(0.0, 4.5, 0.0) });
-                    e.anger -= 0.6;
+                    let force = match sp {
+                        Species::Scorpion => 2.0,
+                        Species::Wolf => 4.0,
+                        Species::Bear => 8.0,
+                        _ => 7.0,
+                    };
+                    out.push(Out::Push { by: e.partner.unwrap_or(0), vel: dir * force + Vec3::new(0.0, force * 0.6, 0.0), dmg: tr.hit.0, why: tr.hit.1 });
+                    e.anger -= if tr.temper == Temper::Aggressive { 1.0 } else { 0.6 };
                     e.vel = -e.vel * 0.5 + Vec3::new(0.0, 4.0, 0.0);
                 }
             }
@@ -1100,6 +1391,12 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
             if e.timer <= 0.0 || e.anger <= 0.0 {
                 e.state = State::Idle;
                 e.timer = 3.0;
+                // the aggressive ones back off for a while after an attack
+                if tr.temper == Temper::Aggressive {
+                    e.target = Some(e.pos + (e.pos - tgt.unwrap_or(e.pos)).normalize_or_zero() * 6.0);
+                    e.state = State::Wander;
+                    e.timer = 4.0;
+                }
             }
         }
         State::Sleep => {
@@ -1116,9 +1413,12 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
             let prey = e.partner.and_then(|pid| others.iter().find(|o| o.0 == pid));
             match prey {
                 Some(o) if e.timer > 0.0 => {
-                    let d = (o.2 - e.pos).length();
-                    e.steer(w, o.2, p.run * 0.95, dt, true);
-                    if d < 0.9 {
+                    let flat = Vec3::new(o.2.x - e.pos.x, 0.0, o.2.z - e.pos.z).length();
+                    e.steer(w, o.2, p.run * 0.95, dt, !swimmer);
+                    if sp.hops() && e.on_ground && rr[1] < dt * 4.0 {
+                        e.vel.y = 5.0;
+                    }
+                    if flat < 0.9 && (o.2.y - e.pos.y).abs() < 1.8 {
                         if rr[2] < 0.35 {
                             caught.push(o.0);
                         }
@@ -1147,7 +1447,10 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
             e.graze = (e.graze - dt * 3.0).max(0.0);
             e.lie = (e.lie - dt * 2.0).max(0.0);
             if let Some(t) = e.target {
-                let near = e.steer(w, t, p.walk, dt, true);
+                let near = e.steer(w, t, p.walk, dt, !swimmer);
+                if sp.hops() && e.on_ground && e.spd > 0.4 && rr[1] < dt * 2.5 {
+                    e.vel.y = if sp == Species::Frog { 5.0 } else { 4.2 };
+                }
                 if near || e.timer <= 0.0 {
                     e.target = None;
                     e.state = State::Idle;
@@ -1164,10 +1467,10 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
             e.graze = (e.graze - dt * 3.0).max(0.0);
             e.lie = (e.lie - dt * 2.0).max(0.0);
             if e.timer <= 0.0 {
-                if want_sleep {
+                if want_sleep && !in_water {
                     e.state = State::Sleep;
-                } else if sp == Species::Fox && rr[0] < 0.45 {
-                    if let Some(o) = others.iter().filter(|o| o.1 == Kind::Animal(Species::Rabbit) && (o.2 - e.pos).length() < 16.0).min_by(|a, b| (a.2 - e.pos).length().partial_cmp(&(b.2 - e.pos).length()).unwrap()) {
+                } else if !tr.prey.is_empty() && rr[0] < 0.4 {
+                    if let Some(o) = nearest_prey(e, tr.prey, others, 16.0) {
                         e.state = State::Chase;
                         e.partner = Some(o.0);
                         e.timer = 8.0;
@@ -1175,28 +1478,47 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
                 }
                 if e.state == State::Idle {
                     let roll = rr[1];
-                    if roll < 0.45 && (grass_under || sp == Species::Hen || sp == Species::Boar) {
+                    // the herd sticks together
+                    let mut herd_c = None;
+                    if tr.herd {
+                        let (mut c, mut n) = (Vec3::ZERO, 0);
+                        for o in others.iter().filter(|o| o.1 == e.kind && o.0 != e.id && (o.2 - e.pos).length() < 18.0) {
+                            c += o.2;
+                            n += 1;
+                        }
+                        if n > 0 && (c / n as f32 - e.pos).length() > 6.0 {
+                            herd_c = Some(c / n as f32);
+                        }
+                    }
+                    let water_lover = matches!(sp, Species::Duck | Species::Turtle | Species::Penguin | Species::Frog);
+                    if let Some(c) = herd_c {
+                        let a = rr[2] * std::f32::consts::TAU;
+                        e.target = Some(c + Vec3::new(a.cos(), 0.0, a.sin()) * 3.0);
+                        e.state = State::Wander;
+                        e.timer = 10.0;
+                    } else if water_lover && roll < 0.35 {
+                        if let Some(t) = water_near(w, e.pos, rr[3] * 6.3, true) {
+                            e.target = Some(t);
+                            e.state = State::Wander;
+                            e.timer = 8.0;
+                        } else {
+                            e.timer = 1.0;
+                        }
+                    } else if roll < 0.45 && (grass_under || !tr.grazer) && !in_water {
                         e.state = State::Graze;
                         e.timer = 3.0 + rr[2] * 5.0;
-                    } else if roll < 0.55 {
-                        // look for water nearby to drink
-                        let mut found = None;
-                        for k in 0..8 {
-                            let a = k as f32 / 8.0 * std::f32::consts::TAU + rr[3];
-                            for dist in [3.0f32, 6.0, 9.0] {
-                                let q = e.pos + Vec3::new(a.cos() * dist, 0.0, a.sin() * dist);
-                                let (qx, qz) = (q.x.floor() as i32, q.z.floor() as i32);
-                                let qy = e.pos.y.floor() as i32;
-                                if is_water(w.block(qx, qy - 1, qz)) || is_water(w.block(qx, qy, qz)) {
-                                    found = Some(e.pos + (q - e.pos) * ((dist - 1.2) / dist));
-                                    break;
-                                }
-                            }
-                            if found.is_some() {
-                                break;
+                        // grazers really eat: tall grass and flowers disappear, the turf gets worn
+                        if tr.grazer && rr[3] < 0.35 {
+                            let c = [e.pos.x.floor() as i32, e.pos.y.floor() as i32, e.pos.z.floor() as i32];
+                            let here = w.block(c[0], c[1], c[2]);
+                            if matches!(here, TALL_GRASS | WITHERED_GRASS | FLOWER_RED | FLOWER_YELLOW | WHEAT) {
+                                out.push(Out::SetBlock(c, AIR));
+                            } else if matches!(sp, Species::Pig | Species::Sheep) && below == GRASS && rr[0] < 0.25 {
+                                out.push(Out::SetBlock([c[0], c[1] - 1, c[2]], DIRT));
                             }
                         }
-                        if let Some(t) = found {
+                    } else if roll < 0.55 && !swimmer {
+                        if let Some(t) = water_near(w, e.pos, rr[3], false) {
                             e.target = Some(t);
                             e.state = State::Wander;
                             e.timer = 8.0;
@@ -1215,7 +1537,7 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
         }
     }
     // after reaching water: drink
-    if e.state == State::Idle && e.timer > 0.9 && e.timer < 1.0 {
+    if e.state == State::Idle && e.timer > 0.9 && e.timer < 1.0 && !in_water {
         let (x, y, z) = (e.pos.x.floor() as i32, e.pos.y.floor() as i32, e.pos.z.floor() as i32);
         let near_water = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| is_water(w.block(x + dx, y - 1, z + dz)) || is_water(w.block(x + dx, y, z + dz)));
         if near_water {
@@ -1230,9 +1552,240 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
         expr::ANGRY
     } else if e.state == State::Flee || e.fear > 0.5 {
         expr::SCARED
+    } else if lure.is_some() {
+        expr::HAPPY
     } else {
         expr::NEUTRAL
     };
+}
+
+/// highest solid block under a point (searching down a little)
+fn floor_below(w: &World, p: Vec3) -> f32 {
+    let (x, z) = (p.x.floor() as i32, p.z.floor() as i32);
+    let mut y = p.y.floor() as i32;
+    for _ in 0..30 {
+        let b = w.block(x, y, z);
+        if def(b).solid || is_water(b) || is_lava(b) {
+            return y as f32 + 1.0;
+        }
+        y -= 1;
+    }
+    p.y - 30.0
+}
+
+/// butterflies, crows and bats
+fn flyer_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32)>, rr: [f32; 4]) {
+    let p = params(e.kind);
+    let tr = traits(sp);
+    let w = ctx.w;
+    let night = is_night(ctx.tod);
+    let active = if tr.nocturnal { night || ctx.tod > 0.47 } else { !night && !(sp == Species::Butterfly && ctx.rain > 0.5) };
+    if let Some((_, pp, pv, d)) = np {
+        let speed = Vec3::new(pv.x, 0.0, pv.z).length();
+        if d < p.fear_r && (e.state != State::Sleep || d < 1.5 || speed > 3.0) {
+            e.fear = 1.0;
+            e.threat = pp;
+        }
+    }
+    e.fear = (e.fear - dt * 0.35).max(0.0);
+    e.timer -= dt;
+    let gy = floor_below(w, e.pos);
+    if e.fear > 0.5 && e.state != State::Flee {
+        // take off and get away, upwards
+        let away = Vec3::new(e.pos.x - e.threat.x, 0.0, e.pos.z - e.threat.z).normalize_or(Vec3::X);
+        e.flying = true;
+        e.lie = 0.0;
+        e.graze = 0.0;
+        e.state = State::Flee;
+        e.target = Some(e.pos + away * 10.0 + Vec3::new(0.0, 5.0 + rr[0] * 4.0, 0.0));
+        e.timer = 2.5;
+        e.vel.y = e.vel.y.max(3.0);
+    }
+    if !e.flying {
+        // resting or pecking on the ground
+        e.vel.x *= 0.8;
+        e.vel.z *= 0.8;
+        if !active && e.fear < 0.5 {
+            e.state = State::Sleep;
+            e.lie = (e.lie + dt).min(1.0);
+        } else if e.state == State::Graze && e.timer > 0.0 {
+            e.graze = 0.5 + 0.5 * (ctx.time as f32 * 6.0 + e.seed as f32).sin().abs();
+            if sp == Species::Crow && rr[0] < dt * 0.8 {
+                // a few hops while pecking
+                let a = rr[1] * std::f32::consts::TAU;
+                e.vel = Vec3::new(a.cos() * 1.2, 3.0, a.sin() * 1.2);
+            }
+        } else {
+            e.flying = true;
+            e.state = State::Wander;
+            e.target = None;
+            e.lie = 0.0;
+            e.graze = 0.0;
+            e.vel.y = 2.5;
+        }
+    } else {
+        let need = e.target.map(|t| (t - e.pos).length() < 0.6).unwrap_or(true) || e.timer <= 0.0;
+        if !active && e.fear < 0.5 && e.state != State::Drink {
+            // time to rest: come down
+            e.state = State::Drink;
+            e.target = Some(Vec3::new(e.pos.x, gy + 0.05, e.pos.z));
+            e.timer = 8.0;
+        } else if need && e.state != State::Drink {
+            e.state = State::Wander;
+            let a = rr[0] * std::f32::consts::TAU;
+            match sp {
+                Species::Butterfly => {
+                    // flowers attract butterflies
+                    let mut t = None;
+                    for k in 0..6 {
+                        let aa = a + k as f32;
+                        let q = e.pos + Vec3::new(aa.cos(), 0.0, aa.sin()) * (1.0 + k as f32 * 0.7);
+                        let (qx, qz) = (q.x.floor() as i32, q.z.floor() as i32);
+                        let qg = floor_below(w, Vec3::new(q.x, e.pos.y + 2.0, q.z)) as i32;
+                        if matches!(w.block(qx, qg, qz), FLOWER_RED | FLOWER_YELLOW) {
+                            t = Some(Vec3::new(qx as f32 + 0.5, qg as f32 + 0.75, qz as f32 + 0.5));
+                            break;
+                        }
+                    }
+                    match t {
+                        Some(f) if rr[1] < 0.5 => {
+                            e.state = State::Drink; // settle on the flower
+                            e.target = Some(f);
+                        }
+                        _ => {
+                            let r = 1.5 + rr[1] * 3.5;
+                            e.target = Some(Vec3::new(e.pos.x + a.cos() * r, gy + 0.8 + rr[2] * 2.2, e.pos.z + a.sin() * r));
+                        }
+                    }
+                    e.timer = 2.0 + rr[3] * 2.0;
+                }
+                Species::Crow => {
+                    if rr[1] < 0.2 {
+                        e.state = State::Drink; // land somewhere
+                        let r = 4.0 + rr[2] * 8.0;
+                        let q = e.pos + Vec3::new(a.cos() * r, 0.0, a.sin() * r);
+                        e.target = Some(Vec3::new(q.x, floor_below(w, Vec3::new(q.x, e.pos.y + 4.0, q.z)) + 0.05, q.z));
+                    } else {
+                        let r = 6.0 + rr[2] * 10.0;
+                        e.target = Some(Vec3::new(e.pos.x + a.cos() * r, gy + 4.0 + rr[3] * 7.0, e.pos.z + a.sin() * r));
+                    }
+                    e.timer = 6.0;
+                }
+                _ => {
+                    // bats: quick erratic turns
+                    let r = 2.0 + rr[1] * 4.0;
+                    e.target = Some(Vec3::new(e.pos.x + a.cos() * r, gy + 1.5 + rr[2] * 4.0, e.pos.z + a.sin() * r));
+                    e.timer = 0.5 + rr[3] * 0.8;
+                }
+            }
+        }
+        if let Some(t) = e.target {
+            let d = t - e.pos;
+            let dist = d.length();
+            let speed = if e.state == State::Flee { p.run } else { p.walk };
+            let dir = if dist > 0.01 { d / dist } else { Vec3::ZERO };
+            let k = (dt * if sp == Species::Bat { 6.0 } else { 3.0 }).min(1.0);
+            let mut want = dir * speed.min(dist * 2.0 + 0.3);
+            // butterflies flutter
+            if sp == Species::Butterfly {
+                want.y += (ctx.time as f32 * 9.0 + e.seed as f32).sin() * 0.8;
+            }
+            e.vel += (want - e.vel) * k;
+            // landed?
+            if e.state == State::Drink && (dist < 0.35 || (e.on_ground && dist < 1.5)) {
+                e.flying = false;
+                e.vel = Vec3::ZERO;
+                e.state = State::Graze;
+                e.timer = if active { 2.0 + rr[1] * 5.0 } else { 999.0 };
+            }
+            if e.state == State::Flee && e.timer <= 0.0 {
+                e.state = State::Wander;
+                e.target = None;
+            }
+        }
+        // don't wander off into the sky
+        if e.pos.y > gy + 16.0 {
+            e.vel.y -= 4.0 * dt;
+        }
+    }
+    e.expr = if e.state == State::Sleep && e.lie > 0.6 {
+        expr::SLEEP
+    } else if e.state == State::Flee {
+        expr::SCARED
+    } else {
+        expr::NEUTRAL
+    };
+}
+
+/// fish: swim in schools, dart away from swimmers and bears, flop on dry land
+fn fish_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32)>, others: &[(u32, Kind, Vec3, f32, State, bool)], rr: [f32; 4]) {
+    let p = params(e.kind);
+    let w = ctx.w;
+    let here = |q: Vec3| is_water(w.block(q.x.floor() as i32, q.y.floor() as i32, q.z.floor() as i32));
+    if !here(e.pos + Vec3::new(0.0, 0.1, 0.0)) {
+        // out of the water: flop around, maybe back in
+        e.flying = false;
+        if e.on_ground && rr[0] < dt * 3.0 {
+            let a = rr[1] * std::f32::consts::TAU;
+            e.vel = Vec3::new(a.cos() * 1.6, 4.0, a.sin() * 1.6);
+        }
+        e.expr = expr::SCARED;
+        return;
+    }
+    if let Some((_, pp, _, d)) = np {
+        if d < p.fear_r {
+            e.fear = 1.0;
+            e.threat = pp;
+        }
+    }
+    for o in others {
+        if let Kind::Animal(os) = o.1 {
+            if traits(os).prey.contains(&sp) && (o.2 - e.pos).length() < 5.0 {
+                e.fear = 1.0;
+                e.threat = o.2;
+            }
+        }
+    }
+    e.fear = (e.fear - dt * 0.4).max(0.0);
+    e.timer -= dt;
+    let fleeing = e.fear > 0.5;
+    let need = e.target.map(|t| (t - e.pos).length() < 0.6 || !here(t)).unwrap_or(true) || e.timer <= 0.0;
+    if need || (fleeing && e.state != State::Flee) {
+        e.state = if fleeing { State::Flee } else { State::Wander };
+        // school: drift towards the others
+        let (mut c, mut n) = (Vec3::ZERO, 0);
+        for o in others.iter().filter(|o| o.1 == e.kind && o.0 != e.id && (o.2 - e.pos).length() < 8.0) {
+            c += o.2;
+            n += 1;
+        }
+        let mut pick = None;
+        for k in 0..10 {
+            let a = rr[0] * std::f32::consts::TAU + k as f32 * 0.7;
+            let r = 2.0 + rr[1] * 4.0;
+            let mut q = e.pos + Vec3::new(a.cos() * r, (rr[2] - 0.5) * 2.0, a.sin() * r);
+            if fleeing {
+                q = e.pos + (e.pos - e.threat).normalize_or(Vec3::X) * 5.0 + Vec3::new(a.cos(), -0.5, a.sin()) * 1.5;
+            } else if n > 0 {
+                q = (q + c / n as f32) * 0.5;
+            }
+            if here(q) && here(q + Vec3::new(0.0, 0.5, 0.0)) {
+                pick = Some(q);
+                break;
+            }
+        }
+        e.target = pick;
+        e.timer = if fleeing { 1.0 } else { 2.0 + rr[3] * 3.0 };
+    }
+    if let Some(t) = e.target {
+        let d = t - e.pos;
+        let dist = d.length().max(0.01);
+        let speed = if fleeing { p.run } else { p.walk };
+        let want = d / dist * speed.min(dist * 2.0 + 0.2);
+        e.vel += (want - e.vel) * (dt * 4.0).min(1.0);
+    } else {
+        e.vel *= 0.9;
+    }
+    e.expr = if fleeing { expr::SCARED } else { expr::NEUTRAL };
 }
 
 fn dialogue(e: &Ent, ctx: &Ctx, r: f32) -> String {
@@ -1529,11 +2082,7 @@ pub fn kind_counts(list: &[Ent]) -> HashMap<&'static str, usize> {
     for e in list {
         let k = match e.kind {
             Kind::Villager => "villagers",
-            Kind::Animal(Species::Deer) => "deer",
-            Kind::Animal(Species::Rabbit) => "rabbits",
-            Kind::Animal(Species::Boar) => "boars",
-            Kind::Animal(Species::Fox) => "foxes",
-            Kind::Animal(Species::Hen) => "hens",
+            Kind::Animal(sp) => sp.name(),
         };
         *m.entry(k).or_insert(0) += 1;
     }
@@ -1542,12 +2091,36 @@ pub fn kind_counts(list: &[Ent]) -> HashMap<&'static str, usize> {
 
 /// hit points of each kind of creature
 pub fn max_health(k: Kind) -> f32 {
+    use Species::*;
     match k {
         Kind::Villager => 20.0,
-        Kind::Animal(Species::Deer) => 10.0,
-        Kind::Animal(Species::Boar) => 12.0,
-        Kind::Animal(Species::Fox) => 8.0,
-        Kind::Animal(Species::Rabbit) => 3.0,
-        Kind::Animal(Species::Hen) => 4.0,
+        Kind::Animal(sp) => match sp {
+            Deer => 10.0,
+            Boar => 12.0,
+            Fox => 8.0,
+            Rabbit => 3.0,
+            Hen => 4.0,
+            Sheep => 8.0,
+            Cow => 10.0,
+            Pig => 10.0,
+            Horse => 15.0,
+            Goat => 10.0,
+            Wolf => 10.0,
+            Bear => 24.0,
+            Squirrel => 2.0,
+            Duck => 4.0,
+            Frog => 2.0,
+            Turtle => 12.0,
+            Crab => 4.0,
+            Penguin => 6.0,
+            Camel => 15.0,
+            Scorpion => 5.0,
+            Lizard => 2.0,
+            Butterfly => 1.0,
+            Crow => 3.0,
+            Bat => 2.0,
+            Fish => 2.0,
+            Salamander => 4.0,
+        },
     }
 }

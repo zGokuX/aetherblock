@@ -48,7 +48,20 @@ impl Stage {
                 break;
             }
         }
-        let ctx = Ctx { w: &self.world, players: &players, tod: self.tod, rain: self.rain, time: self.time };
+        // players holding wheat (or hay) lure farm animals
+        let mut lure: Vec<Vec3> = Vec::new();
+        let held = self.held_item();
+        if held == crate::survival::WHEAT_ITEM || held == crate::blocks::WHEAT as u16 || held == crate::blocks::HAY as u16 {
+            lure.push(self.player.pos);
+        }
+        if let Some(m) = &self.mp {
+            for r in m.players.values() {
+                if r.st.held == crate::blocks::WHEAT || r.st.held == crate::blocks::HAY {
+                    lure.push(r.pos);
+                }
+            }
+        }
+        let ctx = Ctx { lure: &lure, w: &self.world, players: &players, tod: self.tod, rain: self.rain, time: self.time };
         self.ents.update(dt.min(0.05), &ctx);
         self.ent_clean_t -= dt;
         if self.ent_clean_t <= 0.0 {
@@ -61,14 +74,7 @@ impl Stage {
         if let Ok(k) = std::env::var("AETHER_WATCH") {
             let start: f64 = std::env::var("AETHER_WATCH_T").ok().and_then(|v| v.parse().ok()).unwrap_or(20.0);
             if self.time > start {
-                let want = match k.as_str() {
-                    "deer" => Some(Kind::Animal(crate::character::Species::Deer)),
-                    "rabbit" => Some(Kind::Animal(crate::character::Species::Rabbit)),
-                    "boar" => Some(Kind::Animal(crate::character::Species::Boar)),
-                    "fox" => Some(Kind::Animal(crate::character::Species::Fox)),
-                    "hen" => Some(Kind::Animal(crate::character::Species::Hen)),
-                    _ => Some(Kind::Villager),
-                };
+                let want = crate::character::Species::ALL.iter().find(|s| s.name() == k).map(|s| Kind::Animal(*s)).or(Some(Kind::Villager));
                 let me = self.player.pos;
                 let pick = self.ents.list.iter().filter(|e| Some(e.kind) == want).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()).map(|e| (e.pos, e.height(), e.yaw));
                 if std::env::var("AETHER_DBG").is_ok() && (self.time * 2.0) as i64 != ((self.time - dt as f64) * 2.0) as i64 {
@@ -134,10 +140,15 @@ impl Stage {
                     }
                     self.audio.play(Sfx::Pop, 0.9);
                 }
-                Out::Push { by, vel } => {
+                Out::Push { by, vel, dmg, why } => {
                     if by == 0 || Some(by) == self.mp.as_ref().map(|m| m.my_id) {
                         self.player.vel += vel;
-                        self.hurt(3.0, "was charged by a boar");
+                        self.hurt(dmg, why);
+                    }
+                }
+                Out::SetBlock(p, id) => {
+                    if self.world.set(p[0], p[1], p[2], id) {
+                        self.fluids.notify(&self.world, p);
                     }
                 }
             }

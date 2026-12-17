@@ -1620,6 +1620,17 @@ mod tests {
     }
 
     #[test]
+    fn animal_skins_fit() {
+        for sp in super::Species::ALL {
+            for v in 0..5 {
+                let s = super::make_animal(sp, v);
+                assert!(!s.parts.is_empty());
+                assert!(s.used <= super::TH, "{:?} texture overflow {}", sp, s.used);
+            }
+        }
+    }
+
+    #[test]
     fn skins_fit() {
         for i in 0..400u64 {
             let l = super::Look::random(i * 7919 + 1);
@@ -1639,20 +1650,101 @@ pub enum Species {
     Boar,
     Fox,
     Hen,
+    Sheep,
+    Cow,
+    Pig,
+    Horse,
+    Goat,
+    Wolf,
+    Bear,
+    Squirrel,
+    Duck,
+    Frog,
+    Turtle,
+    Crab,
+    Penguin,
+    Camel,
+    Scorpion,
+    Lizard,
+    Butterfly,
+    Crow,
+    Bat,
+    Fish,
+    Salamander,
 }
 
 impl Species {
+    pub const ALL: [Species; 26] = [
+        Species::Deer,
+        Species::Rabbit,
+        Species::Boar,
+        Species::Fox,
+        Species::Hen,
+        Species::Sheep,
+        Species::Cow,
+        Species::Pig,
+        Species::Horse,
+        Species::Goat,
+        Species::Wolf,
+        Species::Bear,
+        Species::Squirrel,
+        Species::Duck,
+        Species::Frog,
+        Species::Turtle,
+        Species::Crab,
+        Species::Penguin,
+        Species::Camel,
+        Species::Scorpion,
+        Species::Lizard,
+        Species::Butterfly,
+        Species::Crow,
+        Species::Bat,
+        Species::Fish,
+        Species::Salamander,
+    ];
     pub fn from_u8(v: u8) -> Species {
-        match v {
-            0 => Species::Deer,
-            1 => Species::Rabbit,
-            2 => Species::Boar,
-            3 => Species::Fox,
-            _ => Species::Hen,
-        }
+        Species::ALL[(v as usize).min(Species::ALL.len() - 1)]
     }
     pub fn to_u8(self) -> u8 {
         self as u8
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Species::Deer => "deer",
+            Species::Rabbit => "rabbit",
+            Species::Boar => "boar",
+            Species::Fox => "fox",
+            Species::Hen => "hen",
+            Species::Sheep => "sheep",
+            Species::Cow => "cow",
+            Species::Pig => "pig",
+            Species::Horse => "horse",
+            Species::Goat => "goat",
+            Species::Wolf => "wolf",
+            Species::Bear => "bear",
+            Species::Squirrel => "squirrel",
+            Species::Duck => "duck",
+            Species::Frog => "frog",
+            Species::Turtle => "turtle",
+            Species::Crab => "crab",
+            Species::Penguin => "penguin",
+            Species::Camel => "camel",
+            Species::Scorpion => "scorpion",
+            Species::Lizard => "lizard",
+            Species::Butterfly => "butterfly",
+            Species::Crow => "crow",
+            Species::Bat => "bat",
+            Species::Fish => "fish",
+            Species::Salamander => "salamander",
+        }
+    }
+    /// wings on the front bones (flap instead of walking)
+    pub fn winged(self) -> bool {
+        matches!(self, Species::Hen | Species::Duck | Species::Penguin | Species::Crow | Species::Butterfly | Species::Bat)
+    }
+    /// moves in hops
+    pub fn hops(self) -> bool {
+        matches!(self, Species::Rabbit | Species::Frog | Species::Squirrel)
     }
 }
 
@@ -1671,6 +1763,27 @@ fn rig(sp: Species) -> Rig {
         Species::Boar => Rig { back: [2.3, 5.0, 4.2], front: [2.3, 5.0, -4.2], head: [0.0, 8.5, -6.0], tail: [0.0, 10.0, 6.0], leg: 5.0 },
         Species::Fox => Rig { back: [1.3, 4.5, 3.6], front: [1.3, 4.5, -3.6], head: [0.0, 7.5, -5.0], tail: [0.0, 7.0, 5.0], leg: 4.5 },
         Species::Hen => Rig { back: [0.9, 2.5, 0.5], front: [2.0, 6.0, 0.0], head: [0.0, 6.0, -2.0], tail: [0.0, 5.5, 3.0], leg: 2.5 },
+        Species::Sheep => Rig { back: [2.0, 7.0, 3.8], front: [2.0, 7.0, -3.8], head: [0.0, 12.0, -5.5], tail: [0.0, 12.5, 6.0], leg: 7.0 },
+        Species::Cow => Rig { back: [2.6, 9.0, 5.0], front: [2.6, 9.0, -5.0], head: [0.0, 15.0, -7.0], tail: [0.0, 16.0, 7.0], leg: 9.0 },
+        Species::Pig => Rig { back: [2.0, 5.0, 3.6], front: [2.0, 5.0, -3.4], head: [0.0, 8.5, -5.2], tail: [0.0, 10.0, 5.5], leg: 5.0 },
+        Species::Horse => Rig { back: [2.0, 12.0, 5.5], front: [2.0, 12.0, -5.5], head: [0.0, 17.5, -7.0], tail: [0.0, 18.0, 7.5], leg: 12.0 },
+        Species::Goat => Rig { back: [1.6, 8.0, 3.4], front: [1.6, 8.0, -3.4], head: [0.0, 13.0, -4.8], tail: [0.0, 13.0, 5.0], leg: 8.0 },
+        Species::Wolf => Rig { back: [1.4, 7.0, 4.0], front: [1.4, 7.0, -4.0], head: [0.0, 11.0, -5.6], tail: [0.0, 11.0, 5.5], leg: 7.0 },
+        Species::Bear => Rig { back: [3.0, 8.0, 5.0], front: [3.0, 8.0, -5.0], head: [0.0, 15.0, -7.5], tail: [0.0, 14.0, 7.0], leg: 8.0 },
+        Species::Squirrel => Rig { back: [0.7, 1.5, 0.8], front: [0.6, 1.5, -0.9], head: [0.0, 3.6, -1.4], tail: [0.0, 2.8, 1.5], leg: 1.5 },
+        Species::Duck => Rig { back: [0.8, 2.0, 0.6], front: [1.8, 4.6, 0.2], head: [0.0, 5.2, -2.2], tail: [0.0, 4.4, 3.0], leg: 2.0 },
+        Species::Frog => Rig { back: [1.2, 1.0, 1.0], front: [1.1, 1.0, -1.0], head: [0.0, 2.0, -1.0], tail: [0.0, 1.5, 1.6], leg: 1.0 },
+        Species::Turtle => Rig { back: [2.2, 1.6, 2.4], front: [2.2, 1.6, -2.4], head: [0.0, 2.6, -3.4], tail: [0.0, 2.2, 3.5], leg: 1.6 },
+        Species::Crab => Rig { back: [2.0, 1.6, 0.6], front: [2.2, 2.2, -1.4], head: [0.0, 3.0, -1.3], tail: [0.0, 2.0, 1.4], leg: 1.6 },
+        Species::Penguin => Rig { back: [0.8, 1.5, 0.2], front: [1.9, 6.8, 0.1], head: [0.0, 8.0, -0.2], tail: [0.0, 2.0, 1.8], leg: 1.5 },
+        Species::Camel => Rig { back: [2.2, 13.0, 5.0], front: [2.2, 13.0, -5.0], head: [0.0, 18.0, -6.8], tail: [0.0, 18.0, 7.0], leg: 13.0 },
+        Species::Scorpion => Rig { back: [1.6, 0.9, 1.0], front: [1.9, 1.4, -2.0], head: [0.0, 1.5, -2.0], tail: [0.0, 1.6, 2.0], leg: 0.9 },
+        Species::Lizard => Rig { back: [1.3, 0.8, 1.6], front: [1.3, 0.8, -1.6], head: [0.0, 1.3, -2.5], tail: [0.0, 1.2, 2.5], leg: 0.8 },
+        Species::Butterfly => Rig { back: [0.2, 0.2, 0.0], front: [0.2, 0.3, 0.0], head: [0.0, 0.3, -0.7], tail: [0.0, 0.2, 0.7], leg: 0.2 },
+        Species::Crow => Rig { back: [0.6, 2.0, 0.4], front: [1.3, 4.0, 0.0], head: [0.0, 4.4, -2.0], tail: [0.0, 3.4, 2.4], leg: 2.0 },
+        Species::Bat => Rig { back: [0.4, 0.4, 0.4], front: [0.8, 1.2, 0.0], head: [0.0, 1.6, -0.5], tail: [0.0, 0.4, 0.8], leg: 0.4 },
+        Species::Fish => Rig { back: [0.0, 0.8, 0.0], front: [0.6, 0.8, -0.6], head: [0.0, 0.8, -2.0], tail: [0.0, 0.8, 2.0], leg: 0.0 },
+        Species::Salamander => Rig { back: [1.3, 0.8, 1.6], front: [1.3, 0.8, -1.6], head: [0.0, 1.3, -2.5], tail: [0.0, 1.2, 2.5], leg: 0.8 },
     }
 }
 
@@ -1771,6 +1884,322 @@ pub fn make_animal(sp: Species, variant: u8) -> Skin {
             b.bx(Tail, [-1.5, -1.5, 0.0], [1.5, 1.5, 6.5], Fur, fur, Dc::None);
             b.bx(Tail, [-1.5, -1.5, 6.5], [1.5, 1.5, 8.6], Fur, white, Dc::None);
         }
+        Species::Sheep => {
+            let wool = rgb([0xf0ece2, 0xd8d4cc, 0x5a5048, 0xe8dcc0][variant as usize % 4]);
+            let face = if variant == 2 { rgb(0x2a2420) } else { rgb([0x3a302a, 0xe8d8c4][variant as usize % 2]) };
+            b.bx(Body, [-3.6, 7.0, -5.6], [3.6, 14.2, 6.0], Fur, wool, Dc::None);
+            b.bx(Body, [-3.2, 13.6, -4.6], [3.2, 14.8, 5.0], Fur, shade(wool, 1.06), Dc::None);
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.9, -6.6, -0.9], [0.9, 0.6, 0.9], Fur, face, Dc::None);
+                b.bx(bone, [-1.4, -2.2, -1.4], [1.4, 0.8, 1.4], Fur, wool, Dc::None);
+            }
+            b.bx(Head, [-1.9, -2.6, -4.6], [1.9, 2.0, 0.4], Fur, face, eye(0.34, 0.3, 2));
+            b.bx(Head, [-2.3, 0.8, -3.4], [2.3, 3.0, 0.8], Fur, wool, Dc::None);
+            b.bx(Head, [-1.1, -2.6, -5.1], [1.1, -0.6, -4.5], Fur, shade(face, 0.85), Dc::Nose(0x1a1414));
+            for side in [-1.0f32, 1.0] {
+                let em = Mat4::from_translation(Vec3::new(side * 1.9, 0.6, -1.6)) * Mat4::from_rotation_z(side * 0.9);
+                let (a, c) = if side < 0.0 { ([-2.2, -0.4, -0.5], [0.0, 0.5, 0.8]) } else { ([0.0, -0.4, -0.5], [2.2, 0.5, 0.8]) };
+                b.part(Head, em, a, c, Fur, face, Dc::None);
+            }
+            b.bx(Tail, [-1.0, -2.0, -0.4], [1.0, 0.4, 1.2], Fur, wool, Dc::None);
+        }
+        Species::Cow => {
+            let (base, spot) = [(0xf2eee6, 0x2a2624), (0x8a5a34, 0xf0e8dc), (0x3a2c24, 0xe8e0d4), (0xb07a48, 0x6a4628)][variant as usize % 4];
+            b.bx(Body, [-4.0, 9.0, -7.2], [4.0, 17.0, 7.2], Fur, rgb(base), Dc::Belly(spot));
+            // patches
+            for (k, (x, z)) in [(-4.05, -3.0f32), (4.05, 2.0), (-4.05, 4.5)].iter().enumerate() {
+                let (x0, x1) = if *x < 0.0 { (-4.15, -3.95) } else { (3.95, 4.15) };
+                b.bx(Body, [x0, 11.0 + k as f32, z - 2.0], [x1, 15.0 + k as f32 * 0.5, z + 2.2], Fur, rgb(spot), Dc::None);
+            }
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-1.2, -8.2, -1.2], [1.2, 0.6, 1.2], Fur, rgb(base), Dc::None);
+                b.bx(bone, [-1.3, -9.0, -1.3], [1.3, -8.0, 1.3], Plain, rgb(0x2a2420), Dc::None);
+            }
+            b.bx(Head, [-2.8, -3.0, -5.2], [2.8, 3.0, 0.6], Fur, rgb(base), eye(0.3, 0.3, 2));
+            b.bx(Head, [-2.0, -3.2, -6.4], [2.0, -0.4, -5.0], Fur, rgb(0xe8b8a8), Dc::Nose(0x6a4a44));
+            for side in [-1.0f32, 1.0] {
+                let hm = Mat4::from_translation(Vec3::new(side * 2.6, 2.4, -2.2)) * Mat4::from_rotation_z(side * -1.1);
+                b.part(Head, hm, [-0.4, 0.0, -0.4], [0.4, 2.4, 0.4], Plain, rgb(0xe8e0c8), Dc::None);
+                let em = Mat4::from_translation(Vec3::new(side * 2.8, 1.2, -1.0)) * Mat4::from_rotation_z(side * 1.2);
+                let (a, c) = if side < 0.0 { ([-1.8, -0.4, -0.5], [0.0, 0.6, 0.6]) } else { ([0.0, -0.4, -0.5], [1.8, 0.6, 0.6]) };
+                b.part(Head, em, a, c, Fur, rgb(base), Dc::None);
+            }
+            b.bx(Tail, [-0.4, -7.0, -0.2], [0.4, 0.2, 0.6], Fur, rgb(base), Dc::None);
+            b.bx(Tail, [-0.7, -8.6, -0.4], [0.7, -6.8, 0.8], Hair, rgb(spot), Dc::None);
+        }
+        Species::Pig => {
+            let skin = rgb([0xf0a8a0, 0xe89a8e, 0x6a4a3e][variant as usize % 3]);
+            b.bx(Body, [-3.2, 5.0, -5.2], [3.2, 11.2, 5.6], Flesh, skin, Dc::Belly(0xf8c0b8));
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-1.0, -5.0, -1.0], [1.0, 0.6, 1.0], Flesh, shade(skin, 0.95), Dc::None);
+            }
+            b.bx(Head, [-2.8, -2.8, -4.4], [2.8, 2.6, 0.5], Flesh, skin, eye(0.3, 0.3, 2));
+            b.bx(Head, [-1.4, -2.0, -5.4], [1.4, 0.0, -4.4], Flesh, shade(skin, 0.85), Dc::Nose(0x9a5a5a));
+            for side in [-1.0f32, 1.0] {
+                let em = Mat4::from_translation(Vec3::new(side * 1.8, 2.4, -2.6)) * Mat4::from_rotation_x(-0.6);
+                b.part(Head, em, [-0.9, 0.0, -0.3], [0.9, 1.8, 0.3], Flesh, shade(skin, 0.95), Dc::None);
+            }
+            let tm = Mat4::from_rotation_x(0.8);
+            b.part(Tail, tm, [-0.3, -0.3, 0.0], [0.3, 0.3, 1.6], Flesh, skin, Dc::None);
+        }
+        Species::Horse => {
+            let coat = rgb([0x7a4e2c, 0x2a2220, 0xe8e2d8, 0xa8602c][variant as usize % 4]);
+            let mane = rgb([0x2a1c14, 0x141010, 0xc8c0b4, 0x4a2a18][variant as usize % 4]);
+            b.bx(Body, [-3.0, 12.0, -7.6], [3.0, 19.0, 7.6], Fur, coat, Dc::None);
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-1.0, -11.2, -1.0], [1.0, 0.6, 1.0], Fur, coat, Dc::None);
+                b.bx(bone, [-1.2, -12.0, -1.2], [1.2, -10.6, 1.2], Plain, rgb(0x2a2420), Dc::None);
+            }
+            let neck = Mat4::from_rotation_x(-0.55);
+            b.part(Head, neck, [-1.5, -2.0, -2.0], [1.5, 7.0, 1.8], Fur, coat, Dc::None);
+            b.part(Head, neck, [-0.6, -1.0, 1.6], [0.6, 7.6, 2.6], Hair, mane, Dc::Bangs);
+            let hm = Mat4::from_translation(Vec3::new(0.0, 6.4, -3.2)) * Mat4::from_rotation_x(0.75);
+            b.part(Head, hm, [-1.7, -1.4, -6.4], [1.7, 1.6, 0.4], Fur, coat, eye(0.2, 0.25, 2));
+            b.part(Head, hm, [-1.3, -1.5, -7.2], [1.3, 0.6, -6.2], Fur, shade(coat, 0.8), Dc::Nose(0x1a1414));
+            for side in [-1.0f32, 1.0] {
+                let em = hm * Mat4::from_translation(Vec3::new(side * 0.9, 1.4, -0.4));
+                b.part(Head, em, [-0.4, 0.0, -0.3], [0.4, 1.8, 0.4], Fur, coat, Dc::None);
+            }
+            let tm = Mat4::from_rotation_x(0.35);
+            b.part(Tail, tm, [-0.8, -9.0, -0.2], [0.8, 0.4, 1.4], Hair, mane, Dc::Bangs);
+        }
+        Species::Goat => {
+            let coat = rgb([0xeeeae2, 0x8a7a68, 0x4a3a30][variant as usize % 3]);
+            b.bx(Body, [-2.5, 8.0, -4.6], [2.5, 13.6, 5.0], Fur, coat, Dc::Belly(0xd8d0c4));
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.7, -7.4, -0.7], [0.7, 0.6, 0.7], Fur, coat, Dc::None);
+                b.bx(bone, [-0.8, -8.0, -0.8], [0.8, -7.2, 0.8], Plain, rgb(0x3a3430), Dc::None);
+            }
+            b.bx(Head, [-1.6, -2.2, -4.6], [1.6, 2.2, 0.4], Fur, coat, eye(0.3, 0.3, 2));
+            b.bx(Head, [-1.0, -2.2, -5.4], [1.0, -0.2, -4.6], Fur, shade(coat, 0.9), Dc::Nose(0x3a2a2a));
+            b.bx(Head, [-0.5, -4.4, -4.6], [0.5, -2.2, -3.6], Hair, shade(coat, 0.85), Dc::Bangs); // beard
+            for side in [-1.0f32, 1.0] {
+                let hm = Mat4::from_translation(Vec3::new(side * 0.9, 2.0, -1.8)) * Mat4::from_rotation_x(0.9);
+                b.part(Head, hm, [-0.4, 0.0, -0.4], [0.4, 3.6, 0.5], Plain, rgb(0x8a7e6a), Dc::None);
+                let em = Mat4::from_translation(Vec3::new(side * 1.6, 1.0, -1.2)) * Mat4::from_rotation_z(side * 1.3);
+                let (a, c) = if side < 0.0 { ([-1.6, -0.3, -0.4], [0.0, 0.5, 0.5]) } else { ([0.0, -0.3, -0.4], [1.6, 0.5, 0.5]) };
+                b.part(Head, em, a, c, Fur, coat, Dc::None);
+            }
+            b.bx(Tail, [-0.5, -0.4, -0.2], [0.5, 1.8, 0.8], Fur, coat, Dc::None);
+        }
+        Species::Wolf => {
+            let (fur, light) = [(0x7a7a80, 0xd8d4cc), (0xeeeeec, 0xffffff), (0x3a3634, 0x7a706a)][variant as usize % 3];
+            let (fur, light) = (rgb(fur), rgb(light));
+            b.bx(Body, [-2.2, 7.0, -5.6], [2.2, 11.8, 5.4], Fur, fur, Dc::Belly(0xd8d4cc));
+            b.bx(Body, [-2.6, 8.2, -5.8], [2.6, 12.6, -1.6], Fur, shade(fur, 1.08), Dc::None); // ruff
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.8, -7.0, -0.8], [0.8, 0.6, 0.8], Fur, fur, Dc::None);
+            }
+            b.bx(Head, [-2.0, -1.6, -3.8], [2.0, 2.2, 0.4], Fur, fur, Dc::AnimalEye { u: 0.14, v: 0.3, size: 2, front: true });
+            b.bx(Head, [-1.0, -1.6, -6.4], [1.0, 0.4, -3.8], Fur, light, Dc::Nose(0x141010));
+            for side in [-1.0f32, 1.0] {
+                let em = Mat4::from_translation(Vec3::new(side * 1.2, 2.2, -1.2));
+                b.part(Head, em, [-0.7, 0.0, -0.4], [0.7, 2.0, 0.4], Fur, fur, Dc::None);
+            }
+            let tm = Mat4::from_rotation_x(-0.9);
+            b.part(Tail, tm, [-0.9, -0.9, 0.0], [0.9, 0.9, 6.0], Fur, fur, Dc::None);
+            b.part(Tail, tm, [-0.9, -0.9, 5.8], [0.9, 0.9, 7.0], Fur, light, Dc::None);
+        }
+        Species::Bear => {
+            let fur = rgb([0x5a3a22, 0xf2f0ea, 0x2a201c][variant as usize % 3]);
+            b.bx(Body, [-4.4, 8.0, -7.0], [4.4, 17.0, 7.0], Fur, fur, Dc::None);
+            b.bx(Body, [-4.0, 15.0, -5.6], [4.0, 18.2, 0.0], Fur, shade(fur, 1.05), Dc::None); // hump
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-1.6, -8.0, -1.6], [1.6, 1.0, 1.6], Fur, shade(fur, 0.92), Dc::None);
+                b.bx(bone, [-1.7, -8.0, -2.4], [1.7, -7.0, 1.0], Plain, rgb(0x2a2420), Dc::None);
+            }
+            b.bx(Head, [-3.0, -2.6, -4.6], [3.0, 2.8, 0.6], Fur, fur, Dc::AnimalEye { u: 0.18, v: 0.35, size: 2, front: true });
+            b.bx(Head, [-1.6, -2.6, -6.8], [1.6, 0.0, -4.6], Fur, shade(fur, if variant == 1 { 0.9 } else { 1.25 }), Dc::Nose(0x141010));
+            for side in [-1.0f32, 1.0] {
+                b.bx(Head, [side * 2.2 - 0.9, 2.4, -2.4], [side * 2.2 + 0.9, 3.8, -1.2], Fur, fur, Dc::None);
+            }
+            b.bx(Tail, [-0.8, -0.8, -0.2], [0.8, 0.8, 1.2], Fur, fur, Dc::None);
+        }
+        Species::Squirrel => {
+            let fur = rgb([0xb0582a, 0x7a7678][variant as usize % 2]);
+            b.bx(Body, [-1.0, 1.4, -1.6], [1.0, 3.8, 1.6], Fur, fur, Dc::Belly(0xf0e4d0));
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.4, -1.5, -0.5], [0.4, 0.2, 0.4], Fur, fur, Dc::None);
+            }
+            b.bx(Head, [-1.0, -0.6, -1.6], [1.0, 1.4, 0.4], Fur, fur, eye(0.3, 0.3, 1));
+            for side in [-1.0f32, 1.0] {
+                b.bx(Head, [side * 0.6 - 0.25, 1.4, -0.4], [side * 0.6 + 0.25, 2.2, 0.0], Fur, fur, Dc::None);
+            }
+            let tm = Mat4::from_rotation_x(-1.0);
+            b.part(Tail, tm, [-0.9, -0.6, 0.0], [0.9, 0.9, 4.2], Fur, shade(fur, 1.1), Dc::None);
+            let tm2 = Mat4::from_rotation_x(-2.2) * Mat4::from_translation(Vec3::new(0.0, 0.0, -1.0));
+            b.part(Tail, tm2, [-0.9, -3.4, -0.9], [0.9, -0.6, 0.9], Fur, shade(fur, 1.15), Dc::None);
+        }
+        Species::Duck => {
+            let (bodyc, headc) = if variant == 1 { (0xc8b08a, 0xa8906a) } else { (0x9a8a78, 0x2a6a3a) };
+            b.bx(Body, [-1.8, 2.0, -2.6], [1.8, 4.8, 3.2], Fur, rgb(bodyc), Dc::Belly(0xe8e0d4));
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.4, -2.4, -1.8], [0.4, 0.2, 2.4], Fur, shade(rgb(bodyc), 0.85), Dc::Bangs);
+            }
+            for bone in [LegL, LegR] {
+                b.bx(bone, [-0.25, -2.0, -0.25], [0.25, 0.2, 0.25], Plain, rgb(0xf09030), Dc::None);
+                b.bx(bone, [-0.6, -2.0, -1.0], [0.6, -1.8, 0.3], Plain, rgb(0xf09030), Dc::None);
+            }
+            b.bx(Head, [-1.0, -0.4, -1.6], [1.0, 2.0, 0.6], Fur, rgb(headc), eye(0.32, 0.3, 1));
+            b.bx(Head, [-0.6, 0.0, -2.8], [0.6, 0.6, -1.6], Plain, rgb(0xf0b030), Dc::None);
+            b.bx(Tail, [-0.8, -0.2, 0.0], [0.8, 0.8, 1.2], Fur, rgb(bodyc), Dc::None);
+        }
+        Species::Frog => {
+            let skin = rgb([0x4a9a3a, 0x6a8a2a, 0x3a7a8a][variant as usize % 3]);
+            b.bx(Body, [-1.5, 0.4, -1.4], [1.5, 2.2, 1.8], Flesh, skin, Dc::Belly(0xe8e0a0));
+            for bone in [LegL, LegR] {
+                b.bx(bone, [-0.6, -1.0, -1.6], [0.6, 0.4, 0.6], Flesh, shade(skin, 0.9), Dc::None);
+            }
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.3, -1.0, -0.3], [0.3, 0.2, 0.3], Flesh, skin, Dc::None);
+            }
+            b.bx(Head, [-1.4, -0.2, -1.6], [1.4, 1.0, 0.4], Flesh, skin, Dc::None);
+            for side in [-1.0f32, 1.0] {
+                b.bx(Head, [side * 0.8 - 0.5, 0.8, -1.2], [side * 0.8 + 0.5, 1.7, -0.3], Flesh, skin, Dc::AnimalEye { u: 0.15, v: 0.1, size: 2, front: true });
+            }
+        }
+        Species::Turtle => {
+            let shell = rgb([0x3a5a2a, 0x5a4a2a][variant as usize % 2]);
+            let skin = rgb(0x6a8a4a);
+            b.bx(Body, [-3.0, 1.4, -3.4], [3.0, 3.2, 3.4], Leather, shell, Dc::None);
+            b.bx(Body, [-2.4, 3.2, -2.6], [2.4, 4.6, 2.6], Leather, shade(shell, 1.1), Dc::None);
+            b.bx(Body, [-2.8, 0.9, -3.0], [2.8, 1.5, 3.0], Plain, rgb(0xc8b87a), Dc::None);
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.8, -1.6, -0.8], [0.8, 0.4, 0.8], Flesh, skin, Dc::None);
+            }
+            b.bx(Head, [-0.9, -0.6, -2.2], [0.9, 1.0, 0.2], Flesh, skin, eye(0.3, 0.35, 1));
+            b.bx(Tail, [-0.3, -0.3, 0.0], [0.3, 0.3, 1.0], Flesh, skin, Dc::None);
+        }
+        Species::Crab => {
+            let c = rgb([0xd8482a, 0xc87a3a][variant as usize % 2]);
+            b.bx(Body, [-2.2, 1.4, -1.6], [2.2, 3.0, 1.6], Leather, c, Dc::None);
+            for bone in [LegL, LegR] {
+                for k in 0..3 {
+                    let z = -1.0 + k as f32;
+                    b.bx(bone, [-0.25, -1.6, z - 0.2], [0.25, 0.2, z + 0.2], Leather, shade(c, 0.9), Dc::None);
+                }
+            }
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.4, -0.4, -1.8], [0.4, 0.4, 0.2], Leather, c, Dc::None);
+                b.bx(bone, [-0.8, -0.6, -3.2], [0.8, 0.8, -1.6], Leather, shade(c, 1.1), Dc::None);
+            }
+            for side in [-1.0f32, 1.0] {
+                b.bx(Head, [side * 0.8 - 0.2, 0.0, -0.2], [side * 0.8 + 0.2, 1.2, 0.2], Leather, c, Dc::None);
+                b.bx(Head, [side * 0.8 - 0.4, 1.0, -0.4], [side * 0.8 + 0.4, 1.8, 0.4], Plain, rgb(0x141010), Dc::None);
+            }
+        }
+        Species::Penguin => {
+            b.bx(Body, [-1.9, 1.5, -1.6], [1.9, 8.0, 1.9], Fur, rgb(0x1e2228), Dc::Belly(0xf4f2ee));
+            b.bx(Body, [-1.5, 1.6, -1.75], [1.5, 7.0, -1.5], Fur, rgb(0xf4f2ee), Dc::None);
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.3, -4.6, -0.8], [0.3, 0.2, 0.8], Fur, rgb(0x1e2228), Dc::None);
+            }
+            for bone in [LegL, LegR] {
+                b.bx(bone, [-0.6, -1.5, -1.0], [0.6, -1.1, 0.4], Plain, rgb(0xf0a030), Dc::None);
+            }
+            b.bx(Head, [-1.5, 0.0, -1.5], [1.5, 2.6, 1.4], Fur, rgb(0x1e2228), Dc::AnimalEye { u: 0.15, v: 0.35, size: 1, front: true });
+            b.bx(Head, [-1.1, 0.2, -1.6], [1.1, 1.4, -1.45], Fur, rgb(0xf4f2ee), Dc::None);
+            b.bx(Head, [-0.4, 0.6, -2.4], [0.4, 1.2, -1.5], Plain, rgb(0xf0a030), Dc::None);
+        }
+        Species::Camel => {
+            let coat = rgb([0xc8a068, 0xa8804a][variant as usize % 2]);
+            b.bx(Body, [-3.0, 13.0, -7.0], [3.0, 19.0, 7.0], Fur, coat, Dc::None);
+            b.bx(Body, [-2.4, 18.5, -2.6], [2.4, 22.5, 3.0], Fur, shade(coat, 1.05), Dc::None); // hump
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.9, -12.4, -0.9], [0.9, 0.6, 0.9], Fur, coat, Dc::None);
+                b.bx(bone, [-1.2, -13.0, -1.4], [1.2, -12.2, 1.2], Plain, rgb(0x6a5a4a), Dc::None);
+            }
+            let neck = Mat4::from_rotation_x(-0.9);
+            b.part(Head, neck, [-1.1, -1.0, -1.2], [1.1, 7.0, 1.2], Fur, coat, Dc::None);
+            let hm = Mat4::from_translation(Vec3::new(0.0, 5.6, -4.6)) * Mat4::from_rotation_x(0.2);
+            b.part(Head, hm, [-1.4, -1.0, -4.8], [1.4, 1.8, 0.6], Fur, coat, eye(0.25, 0.25, 2));
+            b.part(Head, hm, [-1.0, -1.1, -5.6], [1.0, 0.6, -4.6], Fur, shade(coat, 0.85), Dc::Nose(0x3a2a20));
+            b.bx(Tail, [-0.4, -5.0, -0.2], [0.4, 0.3, 0.6], Fur, coat, Dc::None);
+        }
+        Species::Scorpion => {
+            let c = rgb([0x2a2420, 0xc8a050][variant as usize % 2]);
+            b.bx(Body, [-1.4, 0.7, -2.2], [1.4, 1.9, 2.0], Leather, c, Dc::None);
+            for bone in [LegL, LegR] {
+                for k in 0..3 {
+                    let z = -1.4 + k as f32 * 1.1;
+                    b.bx(bone, [-0.15, -0.9, z - 0.15], [1.2, -0.6, z + 0.15], Leather, shade(c, 0.9), Dc::None);
+                }
+            }
+            for bone in [ArmL, ArmR] {
+                b.bx(bone, [-0.3, -0.3, -1.6], [0.3, 0.3, 0.2], Leather, c, Dc::None);
+                b.bx(bone, [-0.6, -0.4, -2.8], [0.6, 0.4, -1.4], Leather, shade(c, 1.15), Dc::None);
+            }
+            b.bx(Head, [-0.9, -0.3, -0.8], [0.9, 0.5, 0.2], Leather, c, Dc::AnimalEye { u: 0.2, v: 0.2, size: 1, front: true });
+            // the tail curls up over the back, sting at the tip
+            for k in 0..4 {
+                let m = Mat4::from_rotation_x(-0.55 * k as f32) * Mat4::from_translation(Vec3::new(0.0, 0.0, 1.1 * k as f32));
+                b.part(Tail, m, [-0.4, -0.3, 0.0], [0.4, 0.5, 1.2], Leather, shade(c, 1.0 + k as f32 * 0.05), Dc::None);
+            }
+            let sm = Mat4::from_rotation_x(-2.2) * Mat4::from_translation(Vec3::new(0.0, 0.0, 4.2));
+            b.part(Tail, sm, [-0.3, -0.2, 0.0], [0.3, 0.4, 1.2], Plain, rgb(0x8a2a1a), Dc::None);
+        }
+        Species::Lizard | Species::Salamander => {
+            let (c, spot) = if sp == Species::Salamander { (rgb(0x1e1a1a), rgb(0xf06018)) } else { [(rgb(0x5a8a3a), rgb(0x3a6a2a)), (rgb(0xc8a868), rgb(0x8a6a3a))][variant as usize % 2] };
+            b.bx(Body, [-1.0, 0.5, -2.6], [1.0, 1.7, 2.6], Flesh, c, Dc::None);
+            for (k, z) in [-1.6f32, 0.0, 1.4].iter().enumerate() {
+                let x = if k % 2 == 0 { -0.6 } else { 0.2 };
+                b.bx(Body, [x, 1.65, z - 0.4], [x + 0.6, 1.8, z + 0.4], Plain, spot, Dc::None);
+            }
+            for bone in [LegL, LegR, ArmL, ArmR] {
+                b.bx(bone, [-0.3, -0.8, -0.3], [0.9, 0.0, 0.3], Flesh, c, Dc::None);
+            }
+            b.bx(Head, [-0.8, -0.6, -1.8], [0.8, 0.5, 0.2], Flesh, c, eye(0.3, 0.3, 1));
+            let tm = Mat4::from_rotation_x(0.1);
+            b.part(Tail, tm, [-0.5, -0.5, 0.0], [0.5, 0.3, 4.0], Flesh, c, Dc::None);
+            b.part(Tail, tm, [-0.3, -0.4, 3.8], [0.3, 0.1, 5.6], Flesh, shade(c, 0.9), Dc::None);
+        }
+        Species::Butterfly => {
+            let (w1, w2) = [(0xf09020, 0x2a1a14), (0x3a8af0, 0x141a2a), (0xf0e050, 0x3a2a14), (0xe85aa8, 0x2a142a), (0xf4f4ee, 0x6a6a7a)][variant as usize % 5];
+            b.bx(Body, [-0.2, 0.0, -0.8], [0.2, 0.4, 0.8], Plain, rgb(0x1a1414), Dc::None);
+            for (bone, side) in [(ArmL, -1.0f32), (ArmR, 1.0)] {
+                let (a, c) = if side < 0.0 { ([-2.6, -0.05, -1.4], [0.0, 0.05, 1.0]) } else { ([0.0, -0.05, -1.4], [2.6, 0.05, 1.0]) };
+                b.bx(bone, a, c, Plain, rgb(w1), Dc::None);
+                let (a2, c2) = if side < 0.0 { ([-2.7, -0.07, -1.5], [-2.0, 0.07, -0.6]) } else { ([2.0, -0.07, -1.5], [2.7, 0.07, -0.6]) };
+                b.bx(bone, a2, c2, Plain, rgb(w2), Dc::None);
+                let (a3, c3) = if side < 0.0 { ([-1.8, -0.06, 0.4], [-0.2, 0.06, 1.6]) } else { ([0.2, -0.06, 0.4], [1.8, 0.06, 1.6]) };
+                b.bx(bone, a3, c3, Plain, shade(rgb(w1), 0.85), Dc::None);
+            }
+            for side in [-1.0f32, 1.0] {
+                b.bx(Head, [side * 0.2 - 0.05, 0.1, -0.8], [side * 0.2 + 0.05, 0.9, -0.7], Plain, rgb(0x1a1414), Dc::None);
+            }
+        }
+        Species::Crow => {
+            let black = rgb(0x1a1a22);
+            b.bx(Body, [-1.2, 2.0, -2.0], [1.2, 4.4, 2.4], Fur, black, Dc::None);
+            for (bone, side) in [(ArmL, -1.0f32), (ArmR, 1.0)] {
+                let (a, c) = if side < 0.0 { ([-0.4, -2.2, -1.6], [0.2, 0.2, 2.6]) } else { ([-0.2, -2.2, -1.6], [0.4, 0.2, 2.6]) };
+                b.bx(bone, a, c, Fur, shade(black, 1.2), Dc::Bangs);
+            }
+            for bone in [LegL, LegR] {
+                b.bx(bone, [-0.2, -2.0, -0.2], [0.2, 0.2, 0.2], Plain, rgb(0x2a2a2a), Dc::None);
+            }
+            b.bx(Head, [-0.9, -0.2, -1.4], [0.9, 1.6, 0.4], Fur, black, eye(0.3, 0.3, 1));
+            b.bx(Head, [-0.3, 0.2, -2.6], [0.3, 0.8, -1.4], Plain, rgb(0x2a2a30), Dc::None);
+            b.bx(Tail, [-0.8, -0.2, 0.0], [0.8, 0.3, 2.2], Fur, black, Dc::None);
+        }
+        Species::Bat => {
+            let c = rgb(0x3a2e2a);
+            b.bx(Body, [-0.7, 0.0, -0.8], [0.7, 1.4, 0.8], Fur, c, Dc::None);
+            for (bone, side) in [(ArmL, -1.0f32), (ArmR, 1.0)] {
+                let (a, cc) = if side < 0.0 { ([-3.0, -0.05, -1.0], [0.0, 0.08, 1.0]) } else { ([0.0, -0.05, -1.0], [3.0, 0.08, 1.0]) };
+                b.bx(bone, a, cc, Leather, rgb(0x2a201e), Dc::None);
+            }
+            b.bx(Head, [-0.6, -0.2, -0.9], [0.6, 0.8, 0.3], Fur, c, Dc::AnimalEye { u: 0.15, v: 0.3, size: 1, front: true });
+            for side in [-1.0f32, 1.0] {
+                b.bx(Head, [side * 0.35 - 0.2, 0.8, -0.4], [side * 0.35 + 0.2, 1.5, -0.1], Fur, c, Dc::None);
+            }
+        }
+        Species::Fish => {
+            let (c, fin) = [(0x8a9aa8, 0xc86a4a), (0x3a7ad0, 0xf0d040), (0xf0a030, 0xf0f0f0), (0x6a8a5a, 0x3a5a3a)][variant as usize % 4];
+            b.bx(Body, [-0.6, 0.2, -2.0], [0.6, 1.6, 1.8], Fur, rgb(c), Dc::AnimalEye { u: 0.12, v: 0.3, size: 1, front: false });
+            b.bx(Body, [-0.1, 1.6, -0.8], [0.1, 2.2, 0.8], Plain, rgb(fin), Dc::None);
+            b.bx(Tail, [-0.1, -0.7, 0.0], [0.1, 0.7, 1.4], Plain, rgb(fin), Dc::None);
+        }
         Species::Hen => {
             let feather = rgb(if variant == 1 { 0xa8683a } else { 0xf2eee4 });
             b.bx(Body, [-2.0, 2.5, -2.5], [2.0, 6.5, 3.0], Fur, feather, Dc::None);
@@ -1809,23 +2238,43 @@ fn animal_mats(sp: Species, pose: &Pose, root: Mat4) -> [Mat4; 9] {
     let lie = pose.lie;
     let mut body = root * Mat4::from_translation(Vec3::new(0.0, -lie * r.leg * 0.75, 0.0));
     let stride = pose.walk.sin() * amt;
-    if sp == Species::Rabbit {
+    if sp == Species::Penguin {
+        // waddle
+        body = body * Mat4::from_rotation_z(pose.walk.sin() * 0.18 * amt);
+    }
+    if sp == Species::Fish {
+        body = body * Mat4::from_rotation_y((t * 6.0).sin() * 0.12);
+    }
+    if sp.hops() {
         // hopping: the whole body arcs
         let hop = pose.walk.sin().abs() * amt;
         body = body * Mat4::from_translation(Vec3::new(0.0, hop * 3.0, 0.0)) * Mat4::from_rotation_x(pose.walk.cos() * 0.3 * amt);
     }
     let fold = lie * 1.35;
     let leg = |p: [f32; 3], side: f32, phase: f32, front: bool| {
-        let swing = if sp == Species::Rabbit { -pose.walk.cos() * amt * 0.9 } else { stride * phase * 0.75 };
+        let swing = if sp.hops() { -pose.walk.cos() * amt * 0.9 } else { stride * phase * 0.75 };
         let f = if front { -fold } else { fold };
         body * Mat4::from_translation(Vec3::new(side * p[0], p[1], p[2])) * Mat4::from_rotation_x(swing + f)
     };
     let (bl, br, fl, fr);
-    if sp == Species::Hen {
+    if sp.winged() {
         bl = leg(r.back, -1.0, 1.0, false);
         br = leg(r.back, 1.0, -1.0, false);
-        // wings flap when scared
-        let flap = pose.alert * (t * 22.0).sin().abs() * 0.9;
+        // wings flap when flying (wave) or when scared
+        let flying = pose.wave > 0.5;
+        let flap = if flying {
+            match sp {
+                Species::Butterfly => (t * 11.0).sin() * 1.1,
+                Species::Bat => (t * 18.0).sin() * 0.9,
+                _ => (t * 14.0).sin() * 0.8 + 0.1,
+            }
+        } else if sp == Species::Penguin {
+            0.25 + pose.walk.sin().abs() * 0.4 * amt + pose.alert * (t * 16.0).sin().abs() * 0.6
+        } else if matches!(sp, Species::Butterfly | Species::Bat) {
+            -1.3 // resting: wings folded up
+        } else {
+            pose.alert * (t * 22.0).sin().abs() * 0.9
+        };
         fl = body * Mat4::from_translation(Vec3::new(-r.front[0], r.front[1], r.front[2])) * Mat4::from_rotation_z(-flap);
         fr = body * Mat4::from_translation(Vec3::new(r.front[0], r.front[1], r.front[2])) * Mat4::from_rotation_z(flap);
     } else {
@@ -1839,9 +2288,20 @@ fn animal_mats(sp: Species, pose: &Pose, root: Mat4) -> [Mat4; 9] {
     let wag = match sp {
         Species::Fox => (t * 7.0).sin() * (0.15 + 0.25 * pose.alert) - 0.5 + pose.alert * 0.4,
         Species::Deer => -pose.alert * 1.1 + (t * 5.0).sin() * 0.06,
+        Species::Wolf => (t * 6.0).sin() * (0.12 + 0.3 * pose.alert) - pose.alert * 0.4,
+        Species::Cow | Species::Horse | Species::Camel => (t * 1.7).sin() * 0.25,
+        Species::Fish => 0.0,
+        Species::Scorpion => -pose.alert * 0.5 + (t * 3.0).sin() * 0.05,
+        Species::Squirrel => (t * 5.0).sin() * 0.12 - pose.alert * 0.3,
         _ => (t * 4.0).sin() * 0.08,
     };
-    let tail = body * Mat4::from_translation(Vec3::from(r.tail)) * Mat4::from_rotation_x(wag);
+    let tail = if sp == Species::Fish || matches!(sp, Species::Lizard | Species::Salamander) {
+        // side-to-side swish
+        let k = if sp == Species::Fish { 0.6 + 0.6 * amt } else { 0.25 + 0.4 * amt };
+        body * Mat4::from_translation(Vec3::from(r.tail)) * Mat4::from_rotation_y((t * if sp == Species::Fish { 9.0 } else { 6.0 } + pose.walk).sin() * k)
+    } else {
+        body * Mat4::from_translation(Vec3::from(r.tail)) * Mat4::from_rotation_x(wag)
+    };
     // Body, LegL, LegR, ArmL, ArmR, Head, Cape, Tail, FpExt
     [body, bl, br, fl, fr, head, Mat4::ZERO, tail, Mat4::ZERO]
 }

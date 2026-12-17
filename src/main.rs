@@ -2122,6 +2122,22 @@ impl EventHandler for Stage {
                             }
                         }
                     }
+                    if let Ok(v) = std::env::var("AETHER_ZOO") {
+                        // a line-up of animals in front of the camera: AETHER_ZOO=first,count
+                        let f: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                        let (first, count) = (f.first().copied().unwrap_or(0.0) as usize, f.get(1).copied().unwrap_or(6.0) as usize);
+                        let (sp_x, dist) = (f.get(2).copied().unwrap_or(2.2), f.get(3).copied().unwrap_or(5.5));
+                        self.player.flying = true;
+                        self.player.yaw = 0.0;
+                        self.player.pitch = -0.25;
+                        let base = self.player.pos;
+                        for (k, sp) in character::Species::ALL.iter().skip(first).take(count).enumerate() {
+                            let x = base.x - 2.0 - (count as f32 - 1.0) * sp_x * 0.5 + k as f32 * sp_x;
+                            let z = base.z - dist;
+                            let g = (0..20).rev().map(|d| base.y as i32 + 6 - d).find(|y| crate::blocks::def(self.world.block(x as i32, *y - 1, z as i32)).solid && !crate::blocks::def(self.world.block(x as i32, *y, z as i32)).solid).unwrap_or(base.y as i32);
+                            self.ents.spawn_test(entities::Kind::Animal(*sp), 0, Vec3::new(x, g as f32, z), std::f32::consts::PI * 0.5 + 0.35);
+                        }
+                    }
                     if let Ok(v) = std::env::var("AETHER_DECOR") {
                         // put a decoration in front of the player to test selection
                         let id: BlockId = v.parse().unwrap_or(FLOWER_RED);
