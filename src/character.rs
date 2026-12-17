@@ -1622,7 +1622,7 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
         }
         let mut rz = airk * side * 0.06;
         // riding: thighs forward and apart around the saddle
-        rx = rx * (1.0 - pose.sit) - pose.sit * 1.3;
+        rx = rx * (1.0 - pose.sit) + pose.sit * 1.3;
         rz += pose.sit * side * 0.42;
         root * Mat4::from_translation(Vec3::new(side * 1.75, HIP + bob * 0.6, 0.0)) * Mat4::from_rotation_x(rx - swim * lean * 0.9) * Mat4::from_rotation_z(rz)
     };
@@ -1667,6 +1667,17 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
         rot -= pose.graze * 0.7;
         // holding the reins
         rot = rot * (1.0 - pose.sit * 0.7) - pose.sit * 0.55;
+        // the poses above were written with "negative = forward / up", but on this rig a positive
+        // turn about X moves the arm forward: keep the walking swing (it is matched to the legs)
+        // and mirror everything else so swings, reaches, waves and the reins go to the front
+        let mut walk = -arm_sw * side * (1.0 - swim) * (1.0 - i_stretch) * (1.0 - pose.sit * 0.7);
+        if side > 0.0 {
+            walk *= (1.0 - i_scratch) * (1.0 - i_sky);
+            if pose.wave > 0.0 {
+                walk = 0.0;
+            }
+        }
+        let rot = 2.0 * walk - rot;
         chest * at(side * 5.75, 18.6, 0.0) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(0.88, 1.28, 0.88))
     };
     // the head keeps looking where it looks: it cancels the torso's twist and lean
@@ -2870,7 +2881,7 @@ fn animal_mats(sp: Species, pose: &Pose, root: Mat4) -> [Mat4; 9] {
         let mut swing = if sp.hops() { -w.cos() * amt * 0.9 } else { (w + ph).sin() * amt * (0.6 + 0.35 * run) };
         if biped && front {
             // arms reach out for you when hunting, sway a little when idle
-            swing = swing * 0.6 - pose.alert * (1.25 + (t * 5.0 + side).sin() * 0.12) + (t * 1.3 + side).sin() * 0.05;
+            swing = swing * 0.6 + pose.alert * (1.25 + (t * 5.0 + side).sin() * 0.12) + (t * 1.3 + side).sin() * 0.05;
         }
         let f = if front { -fold } else { fold };
         // sitting: hind legs fold forward under the body, front legs stay upright

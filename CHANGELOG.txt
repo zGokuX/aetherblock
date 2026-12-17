@@ -1,3 +1,9 @@
+v0.19.2 - Arms and legs the right way round
+- Riding: your legs now go forward around the saddle instead of sticking out behind
+- Breaking blocks and hitting: in third person (and for friends) the arm swings forward, not backwards over the shoulder
+- Waving, holding the reins, swimming strokes, stretching, scratching the head, shading the eyes and talking with the hands all move to the front now, for you, your friends and the villagers
+- Monsters reach out for you with their arms in front instead of behind their back
+
 v0.19.1 - Text that fits
 - Menus pick a size that fits the window: on screens like 1600x900 everything used to be too big and ran off the panels
 - Every button, slider, switch and line of text now shrinks to fit inside its box or the window instead of spilling out

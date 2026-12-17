@@ -104,6 +104,10 @@ impl Stage {
 
     pub fn gear_tick(&mut self, dt: f32) {
         self.gear_test_hooks();
+        // test hook: keep swinging the arm (AETHER_SWING=<phase 0..1> freezes it there)
+        if let Ok(v) = std::env::var("AETHER_SWING") {
+            self.swing = v.parse::<f32>().unwrap_or(0.5);
+        }
         let playing = self.screen == crate::Screen::Playing && self.grabbed && !self.vit.dead;
         let held = self.held_item();
         self.gear.blocking = playing && self.rmb && held == survival::SHIELD;
