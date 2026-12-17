@@ -227,6 +227,26 @@ impl Stage {
         let t = self.time;
         // a herd shouldn't sound like a choir: idle calls keep a little gap between them
         let mut gap = self.voices.get(&u32::MAX).map(|g| g.0).unwrap_or(0.0) - dt;
+        // sleeping villagers snore softly
+        let mut snores: Vec<(u8, f32)> = Vec::new();
+        for e in self.ents.list.iter() {
+            if !e.sleeping || e.kind != Kind::Villager {
+                continue;
+            }
+            let d = (e.pos - eye).length();
+            if d > 14.0 {
+                continue;
+            }
+            let st = self.voices.entry(e.id ^ 0x4000_0000).or_insert((((e.id % 7) as f32) * 0.45, false, false));
+            st.0 -= dt;
+            if st.0 <= 0.0 {
+                st.0 = 3.0 + ((e.id % 5) as f32) * 0.25;
+                snores.push(((e.seed % 2) as u8, (1.0 - d / 14.0).powf(1.5) * 0.45));
+            }
+        }
+        for (h, vol) in snores {
+            self.audio.play(Sfx::Snore(h), vol);
+        }
         for e in self.ents.list.iter_mut() {
             e.call = (e.call - dt * 1.3).max(0.0);
             let Kind::Animal(sp) = e.kind else { continue };

@@ -27,6 +27,8 @@ pub enum Sfx {
     Call(u8),
     /// villager babble, 0 = low voice, 1 = high voice
     Babble(u8),
+    /// a sleeper snoring: 0 = deep, 1 = light (variants: different breaths)
+    Snore(u8),
 }
 
 /// animal voices
@@ -596,6 +598,50 @@ fn whoosh() -> Vec<f32> {
         o[i] = b.run(x) + b2.run(x) * 0.5;
     }
     normalize(&mut o, 0.3);
+    o
+}
+
+/// one snore: a rattling breath in through the nose (a slow buzz of the soft palate),
+/// a pause, then a soft "pfff" breathing out
+fn snore(light: bool, seed: u32) -> Vec<f32> {
+    let mut r = Rng(seed * 7 + 31);
+    let len = 2.9;
+    let mut o = buf(len);
+    let inhale = 1.05 + r.f() * 0.35;
+    let base = if light { 52.0 } else { 34.0 } * (0.9 + r.f() * 0.2);
+    let mut ph = 0.0f32;
+    for i in 0..o.len() {
+        let t = i as f32 / SR;
+        if t < inhale {
+            // the buzz grows and fades with the breath, wobbling a little
+            let k = t / inhale;
+            let amp = (k * std::f32::consts::PI).sin().powf(0.8);
+            let f = base * (1.0 + 0.25 * k + 0.06 * (t * 9.0).sin());
+            ph += f / SR;
+            // a pulse train (each flap of the palate) with breathy noise
+            let flap = (ph.fract() * std::f32::consts::TAU).cos().max(0.0).powi(6);
+            o[i] = (flap * 0.9 + r.n() * 0.35) * amp;
+        }
+    }
+    filt(&mut o, 0, if light { 900.0 } else { 600.0 }, 0.8);
+    filt(&mut o, 0, 1400.0, 0.7);
+    filt(&mut o, 1, 22.0, 0.7);
+    // breathing out through the lips
+    let mut ex = buf(len);
+    let start = inhale + 0.35;
+    for i in 0..ex.len() {
+        let t = i as f32 / SR - start;
+        if t > 0.0 && t < 1.0 {
+            let amp = (t / 0.15).min(1.0) * (1.0 - t).powi(2);
+            ex[i] = r.n() * amp * 0.9;
+        }
+    }
+    filt(&mut ex, 1, 500.0, 0.7);
+    filt(&mut ex, 0, if light { 2600.0 } else { 1800.0 }, 0.9);
+    for i in 0..o.len() {
+        o[i] += ex[i];
+    }
+    normalize(&mut o, 0.5);
     o
 }
 
@@ -1222,6 +1268,11 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
     for v in 0..3u8 {
         send(Key::Sfx(Sfx::Thunder, v), thunder(v as u32));
     }
+    for h in 0..2u8 {
+        for k in 0..2u8 {
+            send(Key::Sfx(Sfx::Snore(h), k), snore(h == 1, k as u32 + 3 * h as u32 + 1));
+        }
+    }
     send(Key::Amb(Amb::Rain), amb_rain());
     send(Key::Amb(Amb::RainIndoor), amb_rain_indoor());
     send(Key::Amb(Amb::Wind), amb_wind());
@@ -1337,6 +1388,7 @@ impl Audio {
             Sfx::Break(_) | Sfx::Place(_) => 4,
             Sfx::Swim | Sfx::Drip | Sfx::Thunder => 3,
             Sfx::Babble(_) => 4,
+            Sfx::Snore(_) => 2,
             _ => 1,
         };
         let v = (self.rng.f() * variants as f32) as u8 % variants;
@@ -1456,6 +1508,9 @@ mod export {
         }
         for h in 0..2 {
             std::fs::write(format!("{}/babble_{}.wav", dir, h), wav(&babble(h == 1, 1))).unwrap();
+            let s = snore(h == 1, 1);
+            nan += s.iter().filter(|x| !x.is_finite()).count();
+            std::fs::write(format!("{}/snore_{}.wav", dir, h), wav(&s)).unwrap();
         }
         assert_eq!(nan, 0);
     }

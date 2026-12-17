@@ -1,3 +1,9 @@
+v0.19.5 - Sweet dreams
+- Sleeping is a real moment now: right click a bed at night, you lie down, the screen slowly darkens while you snore, and after a few seconds the morning comes (Shift gets you up early; a monster coming close wakes you)
+- Friends can sleep too: when a player in the world sleeps through the night, the morning comes for everyone and the chat says who slept
+- Villagers asleep in their beds snore softly
+- In creative you can sleep even with monsters around
+
 v0.19.4 - More faces
 - New face options in the character editor: Eyes (Round, Almond, Big, Sleepy, Narrow, Cat, Lashes, Fierce), Eyebrows (Soft, Thick, Thin, Arched, Straight, Bushy, Raised, None), Nose (Button, Small, Long, Wide, Pointed, Freckles, Rosy) and Mouth (Smile, Neutral, Grin, Smirk, Full Lips, Small, Fangs, Pout)
 - Faces still change with the mood (laughing, talking, surprise, blinking...) and your friends see your new face too

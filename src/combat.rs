@@ -47,6 +47,7 @@ pub mod fx {
     pub const WAYPOINT: u8 = 4;
     pub const SPLASH: u8 = 5;
     pub const BOAT: u8 = 6;
+    pub const SLEEP: u8 = 7;
 }
 
 pub const BOSS_DOWN: &str = "The Magma Warden has been defeated!";
@@ -398,6 +399,12 @@ impl Stage {
                 }
             }
             fx::SPLASH => self.splash_at(pos),
+            fx::SLEEP => {
+                if self.mp_role() != Some(Role::Client) {
+                    let who = self.mp.as_ref().and_then(|m| m.players.get(&origin)).map(|p| p.name.clone()).unwrap_or_else(|| "Someone".into());
+                    self.pass_night(Some(who));
+                }
+            }
             fx::BOAT => {
                 if self.mp_role() != Some(Role::Client) {
                     self.spawn_boat(pos, vel.x);

@@ -30,6 +30,8 @@ mod farming;
 mod riding;
 mod trade;
 mod map;
+/// seconds asleep before the morning comes
+const SLEEP_TIME: f32 = 5.5;
 mod friends;
 mod combat;
 mod quests;
@@ -279,6 +281,8 @@ struct Stage {
     /// boats from the save, put back once the ground around them is loaded
     pub boats_pending: Option<String>,
     pub portal: aether::Portal,
+    /// asleep in a bed: (seconds asleep, where we lie, seconds to the next snore)
+    pub sleep: Option<(f32, Vec3, f32)>,
     pub trade_open_t: f32,
     pub monster_t: f32,
     pub map: map::MapState,
@@ -543,6 +547,7 @@ impl Stage {
             fx_queue: Vec::new(),
             boats_pending: None,
             portal: Default::default(),
+            sleep: None,
             trade_open_t: 0.0,
             monster_t: 2.0,
             map: map::MapState { avg: map_avg, zoom: 1.0, ..Default::default() },
@@ -1476,9 +1481,11 @@ impl Stage {
             self.swing = 0.6;
             return;
         }
-        if place && matches!(hit.block, BED_HEAD | BED_FOOT) && !self.keys.contains(&KeyCode::LeftShift) && self.try_sleep() {
-            self.achieve(quests::ach::SLEEP);
-            return;
+        if place && matches!(hit.block, BED_HEAD | BED_FOOT) && !self.keys.contains(&KeyCode::LeftShift) {
+            self.target = Some(hit);
+            if self.try_sleep() {
+                return;
+            }
         }
         if place && is_door(hit.block) && !self.keys.contains(&KeyCode::LeftShift) {
             self.toggle_door(hit.pos, None);
@@ -1810,18 +1817,77 @@ impl Stage {
             self.say("You can only sleep at night");
             return true;
         }
-        if self.mp_role() == Some(mp::Role::Client) {
-            self.say("Only the host can sleep the night away");
-            return true;
-        }
-        if self.ents.monsters_near(self.player.pos, 10.0) > 0 {
+        if self.survival && self.ents.monsters_near(self.player.pos, 10.0) > 0 {
             self.say("You can't sleep now, there are monsters nearby");
             return true;
         }
-        self.tod = 0.02;
-        self.vit.health = (self.vit.health + 6.0).min(survival::MAX_HEALTH);
-        self.say("Good morning!");
+        if self.sleep.is_some() {
+            return true;
+        }
+        // lie down on the bed: the night fades away while you snore
+        let Some(hit) = self.target else { return false };
+        let p = hit.pos;
+        self.sleep = Some((0.0, Vec3::new(p[0] as f32 + 0.5, p[1] as f32 + 0.6, p[2] as f32 + 0.5), 0.6));
+        self.player.vel = Vec3::ZERO;
+        self.say("Sleeping... (Shift to get up)");
         true
+    }
+
+    /// in bed: hold still, snore, and wake up in the morning
+    fn sleep_tick(&mut self, dt: f32) {
+        let Some((t, at, snore)) = self.sleep else { return };
+        let t = t + dt;
+        let mut snore = snore - dt;
+        self.player.pos = at;
+        self.player.vel = Vec3::ZERO;
+        if snore <= 0.0 {
+            snore = 2.9 + self.rand() * 0.4;
+            self.audio.play(audio::Sfx::Snore(0), 0.55);
+        }
+        // a monster comes close or you get up
+        let woken = self.survival && self.ents.monsters_near(self.player.pos, 8.0) > 0;
+        if self.keys.contains(&KeyCode::LeftShift) || woken || self.vit.dead {
+            self.sleep = None;
+            self.player.pos = at + Vec3::new(0.0, 0.1, 0.0);
+            self.say(if woken { "A monster woke you up!" } else { "You got out of bed" });
+            return;
+        }
+        if t >= SLEEP_TIME {
+            self.sleep = None;
+            self.player.pos = at + Vec3::new(0.0, 0.1, 0.0);
+            match self.mp_role() {
+                // the host decides the time: ask it to pass the night
+                Some(mp::Role::Client) => self.fx_send(combat::fx::SLEEP, at, Vec3::ZERO, ""),
+                _ => self.pass_night(None),
+            }
+            self.vit.health = (self.vit.health + 6.0).min(survival::MAX_HEALTH);
+            self.achieve(quests::ach::SLEEP);
+            return;
+        }
+        self.sleep = Some((t, at, snore));
+    }
+
+    /// morning comes (host / single player); `who` slept, if it was another player
+    pub fn pass_night(&mut self, who: Option<String>) {
+        if !entities::is_night(self.tod) {
+            return;
+        }
+        self.tod = 0.02;
+        let msg = match &who {
+            Some(n) => format!("{} slept through the night. Good morning!", n),
+            None => {
+                self.say("Good morning!");
+                format!("{} slept through the night. Good morning!", self.session.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "The host".into()))
+            }
+        };
+        if who.is_some() {
+            self.chat_add(msg.clone(), [1.0, 0.95, 0.6, 1.0]);
+        }
+        if let Some(m) = &self.mp {
+            let mut w = net::W::new();
+            w.u32(0).u8(net::M_CHAT).str("").str(&msg);
+            m.conn.send(w.b);
+        }
     }
 
     /// no body to show (not spawned yet, or dead)
@@ -2617,6 +2683,7 @@ impl EventHandler for Stage {
         self.riding_tick();
         self.gear_tick(dt);
         self.portal_tick(dt);
+        self.sleep_tick(real_dt);
         self.goals_tick(real_dt);
         self.trade_tick(real_dt);
         self.friends_test_hook();
@@ -2731,7 +2798,7 @@ impl EventHandler for Stage {
         let proj = Mat4::perspective_rh_gl(fov.to_radians(), aspect, 0.06, 1200.0);
         // third person (F5): camera pulled back behind (or in front of) the head, stopped by blocks
         let preview_cam = self.screen == Screen::Character;
-        let (eye, dir) = if self.cam_mode > 0 && !preview_cam {
+        let (eye, dir) = if self.cam_mode > 0 && !preview_cam && self.sleep.is_none() {
             let head = self.player.eye() + Vec3::new(0.0, self.player.step_smooth, 0.0);
             let back = if self.cam_mode == 1 { -dir } else { dir };
             let want = 4.0;
@@ -2951,7 +3018,7 @@ impl EventHandler for Stage {
         if !title {
             self.title_char = None;
         }
-        let third = self.cam_mode > 0 && !preview && !self.player_hidden();
+        let third = self.cam_mode > 0 && !preview && !self.player_hidden() && self.sleep.is_none();
         if third || preview || title || !self.ents.list.is_empty() || !self.gear.shots.is_empty() || self.bobber.is_some() || self.mp.as_ref().map(|m| !m.players.is_empty()).unwrap_or(false) {
             let mut v: Vec<f32> = Vec::new();
             let mut ix: Vec<u32> = Vec::new();
@@ -3376,6 +3443,16 @@ impl EventHandler for Stage {
         self.hud_extras(&mut top);
         if self.screen == Screen::Playing {
             self.portal_overlay(&mut top);
+            // falling asleep: the screen darkens
+            if let Some((t, _, _)) = self.sleep {
+                let (w, h) = self.screen_size;
+                let k = (t / (SLEEP_TIME * 0.7)).min(1.0);
+                top.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.03, 0.95 * k]);
+                let sc = menu::ui_scale(self);
+                let z = ["Z", "Zz", "Zzz"][((t * 1.5) as usize) % 3];
+                menu::centered(&mut top, z, w * 0.5, h * 0.42, sc * 2.0, [0.8, 0.85, 1.0, 0.4 + 0.5 * k]);
+                menu::centered(&mut top, "Shift: get up", w * 0.5, h * 0.42 + 30.0 * sc, sc, [0.8, 0.85, 1.0, 0.6]);
+            }
         }
         let n = self.ui_buf.upload(&mut *self.ctx, &top.v, &top.i, 8);
         if n > 0 {
