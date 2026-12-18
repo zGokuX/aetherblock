@@ -74,9 +74,20 @@ impl Stage {
                 self.inv.armor[k as usize] = Some(Stack { item, count: 1, dur: survival::max_durability(item) });
             }
         }
-        if std::env::var("AETHER_GO").is_ok() {
+        if let Ok(v) = std::env::var("AETHER_GO") {
             let p = self.player.pos;
-            self.portal.pending = Some((Vec3::new(p.x + crate::terrain::AETHER_X as f32, p.y, p.z), true, 0.0));
+            if v == "big" {
+                // hover beside the nearest great island
+                if let Some(is) = self.tgen.big_isle_near(crate::terrain::AETHER_X + p.x as i32, p.z as i32) {
+                    self.portal.pending = Some((Vec3::new(is.x as f32 - is.r * 1.4, is.y as f32 + 35.0, is.z as f32), true, 0.0));
+                    self.portal.exact = true;
+                    self.player.flying = true;
+                    self.player.yaw = std::f32::consts::FRAC_PI_2;
+                    self.player.pitch = -0.35;
+                }
+            } else {
+                self.portal.pending = Some((Vec3::new(p.x + crate::terrain::AETHER_X as f32, p.y, p.z), true, 0.0));
+            }
         }
         if std::env::var("AETHER_BOSS").is_ok() {
             let me = self.player.pos;

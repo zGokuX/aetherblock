@@ -1,3 +1,7 @@
+v0.20.5 - Great islands
+- The Aether now has great islands too: whole lands in the sky up to 170 blocks across, with rolling hills, woods of aetherwood, ruins in the middle and deep roots of skystone; the small islets float around them
+- Fixed dark holes in the grass of the islands (cloud blocks were mixed into the ground)
+
 v0.20.4 - Calmer Aether
 - Aetherwood trees no longer glow neon: soft sage-teal leaves with a silvery sheen and silver-violet bark
 - The Aether grass is a gentler green-teal, with less of the bright tall grass on the islands

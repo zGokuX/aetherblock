@@ -247,6 +247,8 @@ pub const AETHER_X: i32 = 60_000;
 pub const AETHER_START: i32 = 52_000;
 /// the size of one island cell
 const ISLE: i32 = 56;
+/// the cell of the great islands
+const BIG_ISLE: i32 = 300;
 
 pub fn in_aether(x: f32) -> bool {
     x >= AETHER_START as f32
@@ -579,25 +581,91 @@ impl Generator {
     }
 
     /// top and bottom of the island ground at a column (None = open sky)
-    pub fn isle_column(&self, x: i32, z: i32) -> Option<(i32, i32, Isle)> {
-        let (gx, gz) = (x.div_euclid(ISLE), z.div_euclid(ISLE));
-        let mut best: Option<(i32, i32, Isle)> = None;
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let is = self.isle_in(gx + dx, gz + dz);
-                let (fx, fz) = ((x - is.x) as f32, (z - is.z) as f32);
-                let ang = fz.atan2(fx);
-                let wob = 1.0 + 0.18 * self.detail.n2(ang * 1.7 + is.seed as f32 * 0.001, 5.1) + 0.06 * (ang * 5.0 + (is.seed % 7) as f32).sin();
-                let rr = is.r * wob;
-                let d = (fx * fx + fz * fz).sqrt();
-                if d >= rr {
-                    continue;
+    /// the great islands: whole lands in the sky, some cells have one
+    pub fn big_isle_in(&self, gx: i32, gz: i32) -> Option<Isle> {
+        let s = self.seed as u32;
+        let h = hash2(gx, gz, s + 7500);
+        if rnd(h) > 0.75 {
+            return None;
+        }
+        let r = |k: u32| rnd(hash2(gx * 7 + k as i32, gz * 11 - k as i32, s + 7501));
+        let m = 95;
+        Some(Isle {
+            x: gx * BIG_ISLE + m + (r(1) * (BIG_ISLE - 2 * m) as f32) as i32,
+            z: gz * BIG_ISLE + m + (r(2) * (BIG_ISLE - 2 * m) as f32) as i32,
+            y: 165 + (r(3) * 35.0) as i32,
+            r: 45.0 + r(4) * 40.0,
+            seed: h | 1,
+        })
+    }
+
+    pub fn big_isle_near(&self, x: i32, z: i32) -> Option<Isle> {
+        let (gx, gz) = (x.div_euclid(BIG_ISLE), z.div_euclid(BIG_ISLE));
+        let mut best: Option<Isle> = None;
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                if let Some(is) = self.big_isle_in(gx + dx, gz + dz) {
+                    let d = |i: &Isle| (i.x - x).pow(2) + (i.z - z).pow(2);
+                    if best.map(|b| d(&is) < d(&b)).unwrap_or(true) {
+                        best = Some(is);
+                    }
                 }
-                let f = 1.0 - d / rr;
-                let top = is.y + (f.sqrt() * 3.0 + self.detail.n2(x as f32 / 9.0, z as f32 / 9.0) * 1.5 * f) as i32;
-                let bottom = is.y - (f.powf(0.7) * rr * 0.9 + self.detail.n2(x as f32 / 5.0 + 30.0, z as f32 / 5.0) * 2.0) as i32;
+            }
+        }
+        best
+    }
+
+    /// the islands that may reach a spot (small and great)
+    fn isles_around(&self, x: i32, z: i32, pad: i32) -> Vec<Isle> {
+        let mut v = Vec::new();
+        let (g0x, g0z) = ((x - pad).div_euclid(ISLE) - 1, (z - pad).div_euclid(ISLE) - 1);
+        let (g1x, g1z) = ((x + pad).div_euclid(ISLE) + 1, (z + pad).div_euclid(ISLE) + 1);
+        for gz in g0z..=g1z {
+            for gx in g0x..=g1x {
+                v.push(self.isle_in(gx, gz));
+            }
+        }
+        let (b0x, b0z) = ((x - pad).div_euclid(BIG_ISLE) - 1, (z - pad).div_euclid(BIG_ISLE) - 1);
+        let (b1x, b1z) = ((x + pad).div_euclid(BIG_ISLE) + 1, (z + pad).div_euclid(BIG_ISLE) + 1);
+        for gz in b0z..=b1z {
+            for gx in b0x..=b1x {
+                if let Some(is) = self.big_isle_in(gx, gz) {
+                    v.push(is);
+                }
+            }
+        }
+        v
+    }
+
+    /// top and bottom of one island at a column
+    fn isle_shape(&self, is: &Isle, x: i32, z: i32) -> Option<(i32, i32)> {
+        let (fx, fz) = ((x - is.x) as f32, (z - is.z) as f32);
+        if fx.abs() > is.r * 1.3 || fz.abs() > is.r * 1.3 {
+            return None;
+        }
+        let ang = fz.atan2(fx);
+        let wob = 1.0 + 0.18 * self.detail.n2(ang * 1.7 + is.seed as f32 * 0.001, 5.1) + 0.06 * (ang * 5.0 + (is.seed % 7) as f32).sin();
+        let rr = is.r * wob;
+        let d = (fx * fx + fz * fz).sqrt();
+        if d >= rr {
+            return None;
+        }
+        let f = 1.0 - d / rr;
+        let big = is.r > 40.0;
+        // great islands have rolling hills on top
+        let hills = if big { (self.cont.n2(x as f32 / 45.0 + 300.0, z as f32 / 45.0) * 9.0 + self.detail.n2(x as f32 / 15.0, z as f32 / 15.0) * 3.0) * f.min(0.3) / 0.3 } else { 0.0 };
+        let top = is.y + (f.sqrt() * if big { 6.0 } else { 3.0 } + self.detail.n2(x as f32 / 9.0, z as f32 / 9.0) * 1.5 * f + hills) as i32;
+        let depth = if big { rr * 0.55 } else { rr * 0.9 };
+        let bottom = is.y - (f.powf(0.7) * depth + self.detail.n2(x as f32 / 5.0 + 30.0, z as f32 / 5.0) * 2.0) as i32;
+        Some((top, bottom))
+    }
+
+    pub fn isle_column(&self, x: i32, z: i32) -> Option<(i32, i32, Isle)> {
+        let mut best: Option<(i32, i32, Isle)> = None;
+        for is in self.isles_around(x, z, 0) {
+            if let Some((top, bottom)) = self.isle_shape(&is, x, z) {
                 if best.map(|b| top > b.0).unwrap_or(true) {
-                    best = Some((top, bottom, is));
+                    best = Some((top, bottom.min(best.map(|b| b.1).unwrap_or(bottom)), is));
                 }
             }
         }
@@ -623,8 +691,6 @@ impl Generator {
                             SKY_ORE
                         } else if y < top - 3 && r < 0.04 {
                             AETHER_ORE
-                        } else if y >= top - 2 && r < 0.3 {
-                            CLOUD
                         } else {
                             SKYSTONE
                         };
@@ -655,17 +721,20 @@ impl Generator {
             }
         }
         // trees and ruins of the islands whose centre is in or near this chunk
-        let (g0x, g0z) = ((bx - 24).div_euclid(ISLE), (bz - 24).div_euclid(ISLE));
-        let (g1x, g1z) = ((bx + CW as i32 + 24).div_euclid(ISLE), (bz + CW as i32 + 24).div_euclid(ISLE));
-        for gz in g0z..=g1z {
-            for gx in g0x..=g1x {
-                let is = self.isle_in(gx, gz);
-                // aether trees around the island
-                let n = (is.r / 4.0) as i32;
+        {
+            for is in self.isles_around(bx + 8, bz + 8, 8) {
+                if (is.x - (bx + 8)).abs() as f32 > is.r + 24.0 || (is.z - (bz + 8)).abs() as f32 > is.r + 24.0 {
+                    continue;
+                }
+                // aether trees around the island (whole woods on the great islands)
+                let n = if is.r > 40.0 { (is.r * is.r / 110.0) as i32 } else { (is.r / 4.0) as i32 };
                 for k in 0..n {
                     let a = rnd(hash2(is.x + k, is.z, s + 7300)) * std::f32::consts::TAU;
-                    let d = rnd(hash2(is.x, is.z + k, s + 7301)) * is.r * 0.65;
+                    let d = rnd(hash2(is.x, is.z + k, s + 7301)).sqrt() * is.r * 0.75;
                     let (tx, tz) = (is.x + (a.cos() * d) as i32, is.z + (a.sin() * d) as i32);
+                    if tx < bx - 4 || tz < bz - 4 || tx > bx + CW as i32 + 4 || tz > bz + CW as i32 + 4 {
+                        continue;
+                    }
                     let Some((top, _, _)) = self.isle_column(tx, tz) else { continue };
                     self.aether_tree(&mut b, bx, bz, tx, top + 1, tz, is.seed.wrapping_add(k as u32));
                 }
