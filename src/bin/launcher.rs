@@ -1026,7 +1026,7 @@ impl EventHandler for Launcher {
                 Auth::LoggedOut => {
                     let s = "Sign in to play";
                     fg.text_s(s, w * 0.5 - Batch::text_width(s, u * 2.0) * 0.5, cy + 14.0 * u, u * 2.0, [0.6, 0.95, 1.0, 1.0]);
-                    let s2 = "Use your Google account. You'll stay signed in for 7 days.";
+                    let s2 = "Use your Google account. You'll stay signed in for 90 days.";
                     fg.text_s(s2, w * 0.5 - Batch::text_width(s2, u * 0.8) * 0.5, cy + 36.0 * u, u * 0.8, [0.85, 0.85, 1.0, 0.9]);
                     self.button(&mut fg, w * 0.5 - 90.0 * u, cy + 54.0 * u, 180.0 * u, 26.0 * u, "Sign in with Google", self.api.is_some(), [0.18, 0.45, 0.85, 0.95], u * 1.2, Act::SignIn);
                     if self.offline_allowed() {
@@ -1311,7 +1311,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 7;
+const LAUNCHER_BUILD: u32 = 8;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.

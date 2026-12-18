@@ -1,7 +1,7 @@
 // AetherBlock online services: accounts (Google sign-in), unique names,
 // friends, presence, invites and relay rooms for multiplayer.
 
-const SESSION_DAYS = 7;
+const SESSION_DAYS = 90;
 const ONLINE_SECS = 75;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
