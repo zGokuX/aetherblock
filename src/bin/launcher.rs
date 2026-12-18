@@ -227,24 +227,9 @@ fn read_latest() -> Option<Latest> {
     parse_latest(&txt, false)
 }
 
-/// download a URL to a file using the curl.exe that ships with Windows 10/11
+/// download a URL to a file (curl on Windows, the built-in client on Linux)
 fn download(url: &str, dest: &std::path::Path) -> Result<(), String> {
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args(["-sSfL", "--max-time", "300"]);
-    if let Ok(r) = std::env::var("AETHER_DL_LIMIT") {
-        cmd.args(["--limit-rate", &r]); // test hook: slow download to see the progress bar
-    }
-    cmd.arg("-o").arg(dest).arg(url);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // no console window
-    }
-    match cmd.status() {
-        Ok(st) if st.success() => Ok(()),
-        Ok(st) => Err(format!("download failed ({})", st)),
-        Err(e) => Err(format!("curl not available: {}", e)),
-    }
+    http::download(url, dest, &[], 300)
 }
 
 /// the newest latest.txt. GitHub's raw file server caches files for ~5 minutes (query strings
@@ -252,14 +237,8 @@ fn download(url: &str, dest: &std::path::Path) -> Result<(), String> {
 fn fetch_latest_txt(dest: &std::path::Path, timeout: &str) -> bool {
     let _ = std::fs::remove_file(dest);
     let api = "https://api.github.com/repos/zGokuX/aetherblock/contents/release/latest.txt";
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args(["-sSfL", "--max-time", timeout, "-H", "Accept: application/vnd.github.raw", "-H", "User-Agent: AetherBlock-Launcher", "-o"]).arg(dest).arg(api);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let ok = cmd.status().map(|s| s.success()).unwrap_or(false) && std::fs::read_to_string(dest).map(|t| t.starts_with("version=")).unwrap_or(false);
+    let secs: u64 = timeout.parse().unwrap_or(20);
+    let ok = http::download(api, dest, &[("Accept", "application/vnd.github.raw"), ("User-Agent", "AetherBlock-Launcher")], secs).is_ok() && std::fs::read_to_string(dest).map(|t| t.starts_with("version=")).unwrap_or(false);
     if ok {
         return true;
     }
@@ -1354,7 +1333,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 10;
+const LAUNCHER_BUILD: u32 = 11;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.

@@ -1,3 +1,8 @@
+v0.21.1 - Linux fixes
+- Linux: the launcher and the game no longer need curl (many distributions don't install it): they download and talk to the server with their own built-in secure connection, which also respects the system proxy (HTTPS_PROXY) and extra certificates (SSL_CERT_FILE)
+- Linux: on a computer without a working sound device the game now plays silently instead of filling the log with "Audio thread died" for every sound
+- Checked on Linux: install from GitHub, launcher self-update, starting the game, mouse look, quitting back to the launcher, Google sign-in opening the browser, saving the character to the account
+
 v0.21.0 - AetherBlock on Linux
 - AetherBlock now runs on Linux too: a Linux launcher and a Linux game, built to work on 64-bit distributions from 2018 on, with sound, multiplayer with Windows players, Google sign-in and self-updates
 - The downloads now say which system they are for: "AetherBlock Launcher-Windows.exe", "AetherBlock Launcher-Linux" (and a .tar.gz that keeps it runnable)

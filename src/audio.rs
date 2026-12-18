@@ -1382,6 +1382,25 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
 }
 
 // ------------------------------------------------------------------ playback backend
+#[cfg(target_os = "linux")]
+fn alsa_ok() -> bool {
+    use std::os::raw::{c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn snd_pcm_open(pcm: *mut *mut c_void, name: *const c_char, stream: c_int, mode: c_int) -> c_int;
+        fn snd_pcm_close(pcm: *mut c_void) -> c_int;
+    }
+    // the same devices quad-snd tries; playback stream, don't wait if it is busy
+    for dev in [&b"default\0"[..], &b"pipewire\0"[..]] {
+        let mut h: *mut c_void = std::ptr::null_mut();
+        let r = unsafe { snd_pcm_open(&mut h, dev.as_ptr() as *const c_char, 0, 1) };
+        if r >= 0 && !h.is_null() {
+            unsafe { snd_pcm_close(h) };
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 mod backend {
     use quad_snd::{AudioContext, Playback, PlaySoundParams, Sound};
@@ -1392,6 +1411,13 @@ mod backend {
     pub struct P(pub Playback);
     impl B {
         pub fn new() -> Option<B> {
+            // Linux: only start the sound thread if an ALSA device opens (otherwise it dies
+            // quietly and every sound would print an error)
+            #[cfg(target_os = "linux")]
+            if !super::alsa_ok() {
+                eprintln!("no sound device: playing without sound");
+                return None;
+            }
             std::panic::catch_unwind(AudioContext::new).ok().map(|ctx| B { ctx })
         }
         pub fn load(&self, wav: &[u8]) -> S {

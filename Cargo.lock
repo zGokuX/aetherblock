@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aetherblock"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "glam",
  "miniquad",
@@ -12,6 +12,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "tungstenite",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
