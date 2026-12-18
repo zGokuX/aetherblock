@@ -230,7 +230,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
             btn(&mut v, y, &friends_label(st), Act::OpenFriends, st.session.is_some());
             y += bh + gap;
             if st.title_char.is_none() {
-                btn(&mut v, y, "Character", Act::Character, true);
+                btn(&mut v, y, if st.online() { "Character" } else { "Character (offline)" }, Act::Character, st.online());
                 y += bh + gap;
             }
             btn(&mut v, y, "Options", Act::OpenSettings, true);
@@ -238,7 +238,12 @@ pub fn items(st: &Stage) -> Vec<Item> {
             // the button under the turning character on the right
             if let Some([x, ty, cw, ch]) = st.title_char {
                 let w2 = bw * 0.6;
-                v.push(Item { x: x + cw * 0.5 - w2 * 0.5, y: ty + ch + 8.0 * u, w: w2, h: bh, kind: Kind::Button("Character".into(), Act::Character, true) });
+                let on = st.online();
+                v.push(Item { x: x + cw * 0.5 - w2 * 0.5, y: ty + ch + 8.0 * u, w: w2, h: bh, kind: Kind::Button("Character".into(), Act::Character, on) });
+                if !on {
+                    let msg = if st.session.is_none() { "Sign in to change your look" } else { "Connect to the internet to change your look" };
+                    v.push(Item { x: x + cw * 0.5, y: ty + ch + 12.0 * u + bh, w: 0.0, h: 0.0, kind: Kind::Label(msg.into(), (u * 0.75).max(1.0), [1.0, 0.75, 0.6, 0.95]) });
+                }
             }
             btn(&mut v, y, "Quit Game", Act::Quit, true);
         }
@@ -715,7 +720,7 @@ pub fn click(st: &mut Stage, x: f32, y: f32) {
     // clicking the character on the title screen opens the editor
     if st.screen == Screen::Title {
         if let Some([cx, cy, cw, ch]) = st.title_char {
-            if x >= cx && x < cx + cw && y >= cy && y < cy + ch {
+            if x >= cx && x < cx + cw && y >= cy && y < cy + ch && st.online() {
                 st.click_sound();
                 do_act(st, Act::Character);
                 return;
@@ -883,7 +888,11 @@ fn do_act(st: &mut Stage, a: Act) {
             st.mp_refresh_social();
         }
         Act::BackToPause => st.screen = Screen::Paused,
-        Act::Character => st.screen = Screen::Character,
+        Act::Character => {
+            if st.online() {
+                st.screen = Screen::Character;
+            }
+        }
         Act::Kick(id) => st.mp_kick(id, false),
         Act::Ban(id) => st.mp_kick(id, true),
         Act::LookStep(f, d) => {

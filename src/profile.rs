@@ -11,6 +11,10 @@ pub struct ProfileSync {
     pub ready: bool,
     /// something changed that the server does not know yet
     pub dirty: bool,
+    /// a request is on its way
+    pub waiting: bool,
+    /// when to ask again after a failure (seconds of game time)
+    pub retry_at: f64,
 }
 
 fn look_text(l: &crate::character::Look) -> String {
@@ -18,12 +22,20 @@ fn look_text(l: &crate::character::Look) -> String {
 }
 
 impl Stage {
+    /// signed in and the server answers: needed to change the character
+    pub fn online(&self) -> bool {
+        self.session.is_some() && self.profile.ready
+    }
+
     pub fn profile_tick(&mut self) {
         if self.session.is_none() {
             return;
         }
-        if !self.profile.asked {
+        // offline: keep trying every few seconds so the editor opens as soon as we are back
+        if !self.profile.ready && !self.profile.waiting && self.time >= self.profile.retry_at {
             self.profile.asked = true;
+            self.profile.waiting = true;
+            self.profile.retry_at = self.time + 8.0;
             self.spawn_http(|s| match crate::http::api(&s.api, &s.token, "GET", "/profile", None) {
                 Ok(r) if r.ok() => {
                     let j = r.json();
@@ -42,8 +54,9 @@ impl Stage {
 
     /// the server answered: its profile wins, local things it does not have are sent up
     pub fn profile_loaded(&mut self, r: Result<(Option<String>, Option<String>), String>) {
+        self.profile.waiting = false;
         let Ok((look, ach)) = r else {
-            // offline or server trouble: keep the local profile and try again next run
+            // offline or server trouble: keep the local profile, ask again soon
             return;
         };
         self.profile.ready = true;

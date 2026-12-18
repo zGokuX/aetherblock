@@ -377,7 +377,11 @@ impl Stage {
                     }
                 }
                 MpMsg::Profile(r) => self.profile_loaded(r),
-                MpMsg::ProfileFailed => self.profile.dirty = true,
+                MpMsg::ProfileFailed => {
+                    // the connection is gone: lock the editor until the server answers again
+                    self.profile.dirty = true;
+                    self.profile.ready = false;
+                }
             }
         }
         let wall = miniquad::date::now();

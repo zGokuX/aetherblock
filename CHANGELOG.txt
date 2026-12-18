@@ -1,3 +1,7 @@
+v0.20.3 - Changing your look needs a connection
+- The character editor only opens when you are signed in and the server answers, so your look is always saved to your account
+- Offline the Character button is greyed out, with a note under it ("Connect to the internet to change your look"); it turns back on by itself a few seconds after the connection returns
+
 v0.20.2 - Your character follows you
 - Your character's look and your achievements are now saved with your account on the server, like your name and friends: sign in on another computer and you get your own character and achievements back
 - The first time you sign in after this update, the look and achievements on your PC are sent to your account; after that the account always wins
