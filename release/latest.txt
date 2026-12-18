@@ -1,8 +1,8 @@
 version=0.20.5
 file=AetherBlock-0.20.5.exe
 size=4859392
-launcher=8
-launcher_file=AetherBlock-Launcher-8.exe
+launcher=9
+launcher_file=AetherBlock-Launcher-9.exe
 ---
 v0.20.5 - Great islands
 - The Aether now has great islands too: whole lands in the sky up to 170 blocks across, with rolling hills, woods of aetherwood, ruins in the middle and deep roots of skystone; the small islets float around them

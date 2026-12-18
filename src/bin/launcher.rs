@@ -930,6 +930,10 @@ impl EventHandler for Launcher {
                     self.focus = if has { 0 } else { 1 };
                     self.auth_err.clear();
                     self.social_t = -1000.0;
+                    match self.account.as_ref().and_then(|a| a.name.clone()) {
+                        Some(n) => self.set_status(&format!("Signed in as {}", n), [0.5, 1.0, 0.7, 1.0]),
+                        None => self.set_status("Signed in - choose your player name", [1.0, 1.0, 1.0, 1.0]),
+                    }
                 }
                 Msg::AuthError(e) => {
                     self.auth = if self.account.is_some() { Auth::ChooseName } else { Auth::LoggedOut };
@@ -1311,7 +1315,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 8;
+const LAUNCHER_BUILD: u32 = 9;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.
