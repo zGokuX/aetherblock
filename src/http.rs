@@ -110,6 +110,15 @@ pub fn copy_to_clipboard(text: &str) {
     }
     #[cfg(not(windows))]
     {
-        let _ = text;
+        // Wayland, then X11 tools, whichever is installed
+        for (cmd, args) in [("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..]), ("xsel", &["-b", "-i"][..])] {
+            if let Ok(mut c) = Command::new(cmd).args(args).stdin(Stdio::piped()).spawn() {
+                if let Some(mut si) = c.stdin.take() {
+                    let _ = si.write_all(text.as_bytes());
+                }
+                let _ = c.wait();
+                return;
+            }
+        }
     }
 }

@@ -1,3 +1,8 @@
+v0.21.0 - AetherBlock on Linux
+- AetherBlock now runs on Linux too: a Linux launcher and a Linux game, built to work on 64-bit distributions from 2018 on, with sound, multiplayer with Windows players, Google sign-in and self-updates
+- The downloads now say which system they are for: "AetherBlock Launcher-Windows.exe", "AetherBlock Launcher-Linux" (and a .tar.gz that keeps it runnable)
+- On Linux, "Open folder" opens your file manager, and codes can be copied to the clipboard (wl-copy, xclip or xsel)
+
 v0.20.5 - Great islands
 - The Aether now has great islands too: whole lands in the sky up to 170 blocks across, with rolling hills, woods of aetherwood, ruins in the middle and deep roots of skystone; the small islets float around them
 - Fixed dark holes in the grass of the islands (cloud blocks were mixed into the ground)

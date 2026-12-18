@@ -1382,7 +1382,7 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
 }
 
 // ------------------------------------------------------------------ playback backend
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod backend {
     use quad_snd::{AudioContext, Playback, PlaySoundParams, Sound};
     pub struct B {
@@ -1409,7 +1409,7 @@ mod backend {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod backend {
     pub struct B;
     pub struct S;

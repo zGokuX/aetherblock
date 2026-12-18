@@ -155,6 +155,42 @@ fn parse_ver(v: &str) -> (u32, u32, u32) {
     (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))
 }
 
+/// the game program inside game/, per system
+#[cfg(windows)]
+const GAME_EXE: &str = "AetherBlock.exe";
+#[cfg(not(windows))]
+const GAME_EXE: &str = "AetherBlock";
+const GAME_NEW: &str = "AetherBlock.new";
+const GAME_OLD: &str = "AetherBlock.old";
+/// which builds in latest.txt are ours ("" = the original Windows keys)
+#[cfg(windows)]
+const OS_KEY: &str = "";
+#[cfg(not(windows))]
+const OS_KEY: &str = "_linux";
+
+/// is this a program for our system? (Windows: MZ header, Linux: ELF)
+fn is_program(head: &[u8]) -> bool {
+    if cfg!(windows) {
+        head.starts_with(b"MZ")
+    } else {
+        head.starts_with(b"\x7fELF")
+    }
+}
+
+/// downloaded programs need the "may run" permission on Linux
+fn make_runnable(_p: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(_p, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// a file name we may download (no paths)
+fn safe_name(f: &str) -> bool {
+    !f.is_empty() && !f.contains('/') && !f.contains('\\') && !f.contains("..")
+}
+
 /// where online updates are published (GitHub repository, "release" folder)
 const REMOTE_BASE: &str = "https://raw.githubusercontent.com/zGokuX/aetherblock/main/release/";
 
@@ -170,15 +206,17 @@ fn parse_latest(txt: &str, remote: bool) -> Option<Latest> {
         } else if line.trim() == "---" {
             in_notes = true;
         } else if let Some((k, v)) = line.split_once('=') {
-            match k.trim() {
-                "version" => version = v.trim().to_string(),
-                "file" => file = v.trim().to_string(),
-                "size" => size = v.trim().parse().unwrap_or(0),
-                _ => {}
+            let k = k.trim();
+            if k == "version" {
+                version = v.trim().to_string();
+            } else if k == format!("file{}", OS_KEY) {
+                file = v.trim().to_string();
+            } else if k == format!("size{}", OS_KEY) {
+                size = v.trim().parse().unwrap_or(0);
             }
         }
     }
-    if version.is_empty() || file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
+    if version.is_empty() || !safe_name(&file) {
         return None;
     }
     Some(Latest { version, file, notes, size, remote })
@@ -243,7 +281,7 @@ fn fetch_remote() -> Option<Latest> {
 
 fn installed() -> Option<String> {
     let g = base_dir().join("game");
-    if !g.join("AetherBlock.exe").exists() {
+    if !g.join(GAME_EXE).exists() {
         return None;
     }
     Some(std::fs::read_to_string(g.join("version.txt")).map(|s| s.trim().to_string()).unwrap_or_else(|_| "0.0.0".into()))
@@ -608,8 +646,8 @@ impl Launcher {
                 let part = src.with_extension("part");
                 let res = download(&format!("{}{}", REMOTE_BASE, l.file), &part).and_then(|_| {
                     let len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-                    let mut head = [0u8; 2];
-                    let ok_mz = std::fs::File::open(&part).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && &head == b"MZ";
+                    let mut head = [0u8; 4];
+                    let ok_mz = std::fs::File::open(&part).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && is_program(&head);
                     if !ok_mz || (l.size > 0 && len != l.size) {
                         let _ = std::fs::remove_file(&part);
                         return Err("downloaded file is damaged, try again".into());
@@ -629,14 +667,14 @@ impl Launcher {
         let src = base.join("updates").join(&l.file);
         let game = base.join("game");
         let _ = std::fs::create_dir_all(&game);
-        let tmp = game.join("AetherBlock.exe.new");
-        let dst = game.join("AetherBlock.exe");
+        let tmp = game.join(GAME_NEW);
+        let dst = game.join(GAME_EXE);
         if let Err(e) = std::fs::copy(&src, &tmp) {
             self.set_status(&format!("Update failed: {}", e), [1.0, 0.5, 0.5, 1.0]);
             return;
         }
         if dst.exists() {
-            let old = game.join("AetherBlock.exe.old");
+            let old = game.join(GAME_OLD);
             let _ = std::fs::remove_file(&old);
             if std::fs::rename(&dst, &old).is_err() {
                 let _ = std::fs::remove_file(&tmp);
@@ -648,9 +686,10 @@ impl Launcher {
             self.set_status(&format!("Update failed: {}", e), [1.0, 0.5, 0.5, 1.0]);
             return;
         }
+        make_runnable(&dst);
         let _ = std::fs::write(game.join("version.txt"), &l.version);
         let _ = std::fs::write(game.join("changelog.txt"), l.notes.join("\n"));
-        let _ = std::fs::remove_file(game.join("AetherBlock.exe.old"));
+        let _ = std::fs::remove_file(game.join(GAME_OLD));
         self.rescan();
         self.set_status(&format!("Updated to v{} - ready to play!", l.version), [0.5, 1.0, 0.7, 1.0]);
     }
@@ -664,7 +703,7 @@ impl Launcher {
     fn play(&mut self, join: Option<String>) {
         if join.is_none() && !self.logged_in() && self.offline_allowed() {
             let game = base_dir().join("game");
-            let exe = game.join("AetherBlock.exe");
+            let exe = game.join(GAME_EXE);
             if !exe.exists() {
                 self.set_status("Game not installed yet - click Install", [1.0, 0.7, 0.4, 1.0]);
                 return;
@@ -684,7 +723,7 @@ impl Launcher {
             return;
         }
         let game = base_dir().join("game");
-        let exe = game.join("AetherBlock.exe");
+        let exe = game.join(GAME_EXE);
         if !exe.exists() {
             self.set_status("Game not installed yet - click Install", [1.0, 0.7, 0.4, 1.0]);
             return;
@@ -796,7 +835,7 @@ impl Launcher {
             Act::Folder => {
                 let g = base_dir().join("game");
                 let _ = std::fs::create_dir_all(&g);
-                let _ = std::process::Command::new("explorer").arg(g).spawn();
+                let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(g).spawn();
             }
             Act::SignIn => {
                 if let Ok(id) = std::env::var("AETHER_DEV_LOGIN") {
@@ -1315,14 +1354,14 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 9;
+const LAUNCHER_BUILD: u32 = 10;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.
 /// Returns true when the new launcher was started and this one should quit.
 fn self_update() -> bool {
     let Ok(me) = std::env::current_exe() else { return false };
-    let old = me.with_extension("old.exe");
+    let old = if cfg!(windows) { me.with_extension("old.exe") } else { me.with_extension("old") };
     let _ = std::fs::remove_file(&old); // left over from the last update
     if std::env::var("AETHER_LAUNCHER_UPDATED").is_ok() {
         return false;
@@ -1338,17 +1377,21 @@ fn self_update() -> bool {
     let head: Vec<&str> = txt.lines().take_while(|l| l.trim() != "---").collect();
     let remote: u32 = head.iter().find_map(|l| l.strip_prefix("launcher=")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     // each launcher build also has its own file name, which no cache can mix up
-    let file = head.iter().find_map(|l| l.strip_prefix("launcher_file=")).map(|v| v.trim().to_string()).filter(|f| !f.contains('/') && !f.contains('\\') && !f.contains("..") && f.ends_with(".exe"));
+    let lkey = format!("launcher_file{}=", OS_KEY);
+    let file = head.iter().find_map(|l| l.strip_prefix(lkey.as_str())).map(|v| v.trim().to_string()).filter(|f| safe_name(f) && (!cfg!(windows) || f.ends_with(".exe")));
+    let bkey = format!("launcher{}=", OS_KEY);
+    let remote: u32 = head.iter().find_map(|l| l.strip_prefix(bkey.as_str())).and_then(|v| v.trim().parse().ok()).unwrap_or(remote);
     if remote <= LAUNCHER_BUILD {
         return false;
     }
-    let new = dir.join("launcher_new.exe");
+    let new = dir.join(if cfg!(windows) { "launcher_new.exe" } else { "launcher_new" });
     let _ = std::fs::remove_file(&new);
     // cache-buster: GitHub's CDN may otherwise hand out the previous launcher for a few minutes
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let url = match &file {
         Some(f) => format!("{}{}", REMOTE_BASE, f),
-        None => format!("{}AetherBlock%20Launcher.exe?t={}", REMOTE_BASE, stamp),
+        None if cfg!(windows) => format!("{}AetherBlock%20Launcher.exe?t={}", REMOTE_BASE, stamp),
+        None => return false,
     };
     if download(&url, &new).is_err() {
         return false;
@@ -1359,7 +1402,7 @@ fn self_update() -> bool {
         return false;
     }
     // sanity check: a real Windows program of a sensible size
-    let ok = std::fs::read(&new).map(|b| b.len() > 200_000 && b.starts_with(b"MZ")).unwrap_or(false);
+    let ok = std::fs::read(&new).map(|b| b.len() > 200_000 && is_program(&b)).unwrap_or(false);
     if !ok {
         let _ = std::fs::remove_file(&new);
         return false;
@@ -1371,6 +1414,7 @@ fn self_update() -> bool {
         let _ = std::fs::rename(&old, &me); // put the old one back
         return false;
     }
+    make_runnable(&me);
     let args: Vec<String> = std::env::args().skip(1).collect();
     std::process::Command::new(&me).args(args).env("AETHER_LAUNCHER_UPDATED", "1").spawn().is_ok()
 }
