@@ -634,7 +634,7 @@ impl Generator {
                     if (top as usize) + 1 < CH {
                         if r < 0.025 {
                             b[idx(lx, top as usize + 1, lz)] = CRYSTAL_SHARD;
-                        } else if r < 0.2 {
+                        } else if r < 0.07 {
                             b[idx(lx, top as usize + 1, lz)] = TALL_GRASS;
                         }
                     }

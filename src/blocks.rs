@@ -472,7 +472,7 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Ice", Cube, [t::ICE; 3], true, false, 0, 1, false),
     d("Gravel", Cube, [t::GRAVEL; 3], true, true, 0, 0, false),
     d("Aetherwood Log", Cube, [t::AETHER_LOG_TOP, t::AETHER_LOG, t::AETHER_LOG_TOP], true, true, 0, 0, false),
-    d("Aetherwood Leaves", Cube, [t::AETHER_LEAVES; 3], true, false, 9, 1, true),
+    d("Aetherwood Leaves", Cube, [t::AETHER_LEAVES; 3], true, false, 0, 1, true),
     d("Dry Shrub", Cross, [t::DEAD_BUSH; 3], false, false, 0, 0, true),
     d("Glowshroom", Model, [t::GLOW_SHROOM; 3], false, false, 7, 0, false),
     d("Mossy Stone", Cube, [t::MOSSY_STONE; 3], true, true, 0, 0, false),
@@ -744,7 +744,7 @@ pub fn def(id: BlockId) -> &'static BlockDef {
 
 /// Tiles whose pixels glow by themselves (fullbright in the shader)
 pub fn tile_emissive(tile: u8) -> bool {
-    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::AETHER_LEAVES | t::AETHER_TUFT | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL | t::CAP0 | 218 | 219 | t::BLOOM0 | 221 | 222 | t::MOSS_PINK | t::MOSS_TEAL)
+    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL | t::CAP0 | 218 | 219 | t::BLOOM0 | 221 | 222 | t::MOSS_PINK | t::MOSS_TEAL)
 }
 
 /// Default hotbar

@@ -524,19 +524,22 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         g
     };
     tiles[t::AETHER_LOG as usize] = {
-        let mut l = log_side(0x3b2a52, 0x251a38, 251);
+        // dusky silver-violet bark with a few faint pale streaks
+        let mut l = log_side(0x7a7280, 0x4e4858, 251);
         for y in 0..TILE {
-            if hash(0, y as i32, 252) < 0.3 {
+            if hash(0, y as i32, 252) < 0.15 {
                 let x = (hash(1, y as i32, 252) * 15.0) as usize;
-                l[y][x] = px(rgb(0x6ef3ff), 255);
+                l[y][x] = px(rgb(0x8a8898), 255);
             }
         }
         l
     };
-    tiles[t::AETHER_LOG_TOP as usize] = log_top(0x2d2040, 0x6a4f9a, 253);
+    tiles[t::AETHER_LOG_TOP as usize] = log_top(0x4e4858, 0x9a90a6, 253);
     tiles[t::AETHER_LEAVES as usize] = {
-        let mut l = leaves(0x3fc9d8, 261, 0.08);
-        speckle(&mut l, 0xd8fbff, 0.05, 262, false);
+        // soft sage-teal foliage with a silvery sheen, not glowing
+        let mut l = leaves(0x5a8a84, 261, 0.1);
+        speckle(&mut l, 0x9fbdb6, 0.04, 262, false);
+        speckle(&mut l, 0x3e6662, 0.08, 263, true);
         l
     };
     tiles[t::MOSSY_STONE as usize] = {
@@ -560,7 +563,7 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
     tiles[t::OAK_TUFT as usize] = tuft(0x3a8a26, 0x7cc84d, 301, false, None);
     tiles[t::BIRCH_TUFT as usize] = tuft(0x6aa83a, 0xb8e070, 302, false, None);
     tiles[t::PINE_TUFT as usize] = tuft(0x22502f, 0x3f7a4a, 303, true, None);
-    tiles[t::AETHER_TUFT as usize] = tuft(0x34b8cc, 0x9af6ff, 304, false, Some(0xeaffff));
+    tiles[t::AETHER_TUFT as usize] = tuft(0x4f8a84, 0x8fb8b0, 304, false, Some(0xd8ece6));
     tiles[t::TORCH as usize] = {
         let mut m = [[[0u8; 4]; TILE]; TILE];
         for y in 6..16 {
@@ -1312,9 +1315,9 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         g
     };
     tiles[t::SKYGRASS_TOP as usize] = {
-        let mut g = noisy(0x58c8b0, 0.1, 891);
-        speckle(&mut g, 0x8ae8d0, 0.12, 892, false);
-        speckle(&mut g, 0x3a9a8a, 0.12, 893, true);
+        let mut g = noisy(0x6a9e8c, 0.1, 891);
+        speckle(&mut g, 0x8cbca8, 0.1, 892, false);
+        speckle(&mut g, 0x4e7e6e, 0.12, 893, true);
         g
     };
     tiles[t::SKYGRASS_SIDE as usize] = {
@@ -1322,7 +1325,7 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         for y in 0..4 {
             for x in 0..TILE {
                 if y < 3 || hash(x as i32, 0, 894) > 0.4 {
-                    g[y][x] = px(mul(rgb(0x58c8b0), 0.9 + hash(x as i32, y as i32, 895) * 0.2), 255);
+                    g[y][x] = px(mul(rgb(0x6a9e8c), 0.9 + hash(x as i32, y as i32, 895) * 0.2), 255);
                 }
             }
         }
