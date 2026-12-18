@@ -1,2 +1,4 @@
-[target.x86_64-pc-windows-gnu]
-linker = "x86_64-w64-mingw32-gcc"
+# Linux builds link ALSA against a stub of its function names (built by scripts/publish.sh
+# into target/linux-stubs); the real libasound.so.2 is loaded when the game starts.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-L", "target/linux-stubs"]
