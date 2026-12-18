@@ -42,6 +42,7 @@ mod combat;
 mod quests;
 mod outdoors;
 mod aether;
+mod profile;
 
 use audio::{Amb, Audio, Sfx};
 use blocks::*;
@@ -292,6 +293,7 @@ struct Stage {
     pub sleep_bed: Option<(Vec3, f32)>,
     /// standing in an underground oasis (checked once a second)
     pub in_oasis: bool,
+    pub profile: profile::ProfileSync,
     pub oasis_t: f32,
     /// seconds until the next eerie sound in the dark caves
     pub cave_sfx_t: f32,
@@ -562,6 +564,7 @@ impl Stage {
             sleep: None,
             sleep_bed: None,
             in_oasis: false,
+            profile: Default::default(),
             oasis_t: 0.0,
             cave_sfx_t: 20.0,
             trade_open_t: 0.0,
@@ -2775,6 +2778,7 @@ impl EventHandler for Stage {
 
         // flowing liquids
         self.mp_update(dt);
+        self.profile_tick();
         if self.spawned && self.boats_pending.is_some() && self.time > 1.0 {
             let t = self.boats_pending.take().unwrap_or_default();
             self.boats_from(&t);

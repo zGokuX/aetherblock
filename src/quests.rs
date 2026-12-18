@@ -166,8 +166,23 @@ impl Stage {
         self.audio.play(Sfx::Call(crate::audio::voice::CROW), 0.0);
         self.audio.play(Sfx::Pop, 1.0);
         self.goals_save();
+        self.profile.dirty = true;
         if self.mp.is_some() {
             self.mp_chat(format!("earned the achievement [{}]", ACHIEVEMENTS[a as usize].0));
+        }
+    }
+
+    /// achievements earned on another computer
+    pub fn goals_merge(&mut self, other: &HashSet<u8>) {
+        self.goals_load();
+        let n = self.goals.got.len();
+        for a in other {
+            if (*a as usize) < ACHIEVEMENTS.len() {
+                self.goals.got.insert(*a);
+            }
+        }
+        if self.goals.got.len() != n {
+            self.goals_save();
         }
     }
 

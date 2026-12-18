@@ -1,9 +1,14 @@
-version=0.20.1
-file=AetherBlock-0.20.1.exe
-size=4830720
+version=0.20.2
+file=AetherBlock-0.20.2.exe
+size=4839424
 launcher=7
 launcher_file=AetherBlock-Launcher-7.exe
 ---
+v0.20.2 - Your character follows you
+- Your character's look and your achievements are now saved with your account on the server, like your name and friends: sign in on another computer and you get your own character and achievements back
+- The first time you sign in after this update, the look and achievements on your PC are sent to your account; after that the account always wins
+- Changes in the character editor are saved to your account when you leave the editor; offline you keep playing with the copy on your PC and it is sent next time
+
 v0.20.1 - Tidier oases
 - The oasis walls, ceiling and lake bed no longer look like scattered random blocks: glowing moss grows in large patches, amethyst in clusters, and the rest is mossy stone
 - Lumen moss shines brighter and lights the rock around it, so the cavern reads as one big glowing cave instead of bright squares floating in the dark

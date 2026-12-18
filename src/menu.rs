@@ -890,11 +890,13 @@ fn do_act(st: &mut Stage, a: Act) {
             st.look.step(f, d);
             st.look.save();
             st.mp_send_look();
+            st.profile.dirty = true;
         }
         Act::LookRandom => {
             st.look = crate::character::Look::random((miniquad::date::now() * 1e6) as u64);
             st.look.save();
             st.mp_send_look();
+            st.profile.dirty = true;
         }
         Act::LookDone => st.screen = Screen::Title,
         Act::PlaySelected => {

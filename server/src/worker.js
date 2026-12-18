@@ -90,7 +90,12 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, host TEXT NOT NULL, world TEXT, created INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)",
   "CREATE INDEX IF NOT EXISTS messages_to ON messages (to_user, seen)",
+  "CREATE TABLE IF NOT EXISTS profiles (user TEXT PRIMARY KEY, look TEXT, ach TEXT, updated INTEGER NOT NULL)",
 ];
+
+// a player's look: up to 64 numbers 0-255; achievements: up to 64 numbers 0-63
+const LOOK_RE = /^\d{1,3}(,\d{1,3}){0,63}$/;
+const ACH_RE = /^(\d{1,2}(,\d{1,2}){0,63})?$/;
 let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
@@ -133,7 +138,7 @@ const PAGES = {
 <p>Download the game and its source code on <a href="https://github.com/zGokuX/aetherblock">GitHub</a>.</p>
 <p><a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a></p>`],
   "/privacy": ["Privacy Policy", `<p>When you sign in with Google, AetherBlock receives only a unique account identifier from Google. We do not store your email address, name, photo or any other Google data.</p>
-<p>We store: the player name you choose, your friends list, pending invites, your online status (last seen time and the world you are playing) and the private messages you send to friends (deleted after 30 days). This data is used only to run multiplayer and friends features.</p>
+<p>We store: the player name you choose, your character's look and your achievements, your friends list, pending invites, your online status (last seen time and the world you are playing) and the private messages you send to friends (deleted after 30 days). This data is used only to run multiplayer and friends features.</p>
 <p>Game traffic between players is relayed through this server and is not stored. Data is not sold or shared with anyone.</p>
 <p>To delete your account and data, open an issue on <a href="https://github.com/zGokuX/aetherblock/issues">GitHub</a> or write to gbuono814@gmail.com.</p>`],
   "/terms": ["Terms of Service", `<p>AetherBlock is provided free of charge and "as is", without warranty of any kind.</p>
@@ -216,6 +221,22 @@ export default {
       if (!me) return err("not signed in", 401);
 
       if (p === "/me") return json({ name: me.name, expires: me.expires });
+
+      // the player's profile (character look, achievements), the same on every computer
+      if (p === "/profile" && req.method === "GET") {
+        const r = await env.DB.prepare("SELECT look, ach, updated FROM profiles WHERE user = ?").bind(me.id).first();
+        return json({ look: r ? r.look : null, ach: r ? r.ach : null, updated: r ? r.updated : 0 });
+      }
+      if (p === "/profile" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const look = typeof b.look === "string" && LOOK_RE.test(b.look) && b.look.split(",").every((x) => +x <= 255) ? b.look : null;
+        const ach = typeof b.ach === "string" && ACH_RE.test(b.ach) ? b.ach : null;
+        if (look === null && ach === null) return err("nothing to save");
+        await env.DB.prepare(
+          "INSERT INTO profiles (user, look, ach, updated) VALUES (?, ?, ?, ?) ON CONFLICT(user) DO UPDATE SET look = COALESCE(excluded.look, profiles.look), ach = COALESCE(excluded.ach, profiles.ach), updated = excluded.updated"
+        ).bind(me.id, look, ach, now()).run();
+        return json({ ok: true });
+      }
 
       if (p === "/name" && req.method === "POST") {
         const { name } = await req.json();

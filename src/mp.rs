@@ -86,6 +86,10 @@ pub enum MpMsg {
     /// conversation with a friend: (name, [(mine, text)]) or an error
     Chat(String, Result<Vec<(bool, String)>, String>),
     Info(String),
+    /// the profile on the server: (look, achievements)
+    Profile(Result<(Option<String>, Option<String>), String>),
+    /// saving the profile failed: try again later
+    ProfileFailed,
 }
 
 /// friends, requests and invites from the server
@@ -372,6 +376,8 @@ impl Stage {
                         self.say(&s);
                     }
                 }
+                MpMsg::Profile(r) => self.profile_loaded(r),
+                MpMsg::ProfileFailed => self.profile.dirty = true,
             }
         }
         let wall = miniquad::date::now();
