@@ -285,7 +285,7 @@ impl Stage {
             _ => ("In the main menu".to_string(), None, None),
         };
         self.spawn_http(move |s| {
-            let _ = crate::http::api(&s.api, &s.token, "POST", "/presence", Some(serde_json::json!({ "status": status, "room": room, "world": world })));
+            let _ = crate::http::api(&s.api, &s.token, "POST", "/presence", Some(serde_json::json!({ "status": status, "room": room, "world": world, "game": env!("CARGO_PKG_VERSION"), "os": if cfg!(windows) { "Windows" } else { "Linux" } })));
             MpMsg::Info(String::new())
         });
     }

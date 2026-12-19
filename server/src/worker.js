@@ -91,6 +91,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)",
   "CREATE INDEX IF NOT EXISTS messages_to ON messages (to_user, seen)",
   "CREATE TABLE IF NOT EXISTS profiles (user TEXT PRIMARY KEY, look TEXT, ach TEXT, updated INTEGER NOT NULL)",
+  // which game / launcher version each player last used (for the owner's player list)
+  "CREATE TABLE IF NOT EXISTS clients (user TEXT PRIMARY KEY, game TEXT, launcher INTEGER, os TEXT, updated INTEGER NOT NULL)",
 ];
 
 // a player's look: up to 64 numbers 0-255; achievements: up to 64 numbers 0-63
@@ -259,7 +261,41 @@ export default {
         await env.DB.prepare("INSERT INTO presence (user, last_seen, status, room, world) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user) DO UPDATE SET last_seen = excluded.last_seen, status = excluded.status, room = excluded.room, world = excluded.world")
           .bind(me.id, now(), String(b.status || "online").slice(0, 40), b.room ? String(b.room).slice(0, 12) : null, b.world ? String(b.world).slice(0, 40) : null)
           .run();
+        const game = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(String(b.game || "")) ? String(b.game) : null;
+        const launcher = Number.isInteger(b.launcher) && b.launcher > 0 && b.launcher < 10000 ? b.launcher : null;
+        const os = ["Windows", "Linux"].includes(b.os) ? b.os : null;
+        if (game || launcher || os) {
+          await env.DB.prepare("INSERT INTO clients (user, game, launcher, os, updated) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user) DO UPDATE SET game = COALESCE(excluded.game, game), launcher = COALESCE(excluded.launcher, launcher), os = COALESCE(excluded.os, os), updated = excluded.updated")
+            .bind(me.id, game, launcher, os, now())
+            .run();
+        }
         return json({ ok: true });
+      }
+
+      // ---- the owner's view of every player (only for the accounts named in ADMIN_NAMES)
+      if (p === "/admin/players" && req.method === "GET") {
+        const admins = String(env.ADMIN_NAMES || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+        if (!admins.includes(String(me.name).toLowerCase())) return err("not allowed", 403);
+        const rows = await env.DB.prepare(
+          `SELECT u.name, u.created, p.last_seen, p.status, p.world, p.room, c.game, c.launcher, c.os
+           FROM users u LEFT JOIN presence p ON p.user = u.id LEFT JOIN clients c ON c.user = u.id
+           WHERE u.name IS NOT NULL ORDER BY p.last_seen DESC`
+        ).all();
+        const t = now();
+        const players = rows.results.map((r) => ({
+          name: r.name,
+          online: !!(r.last_seen && r.last_seen > t - ONLINE_SECS),
+          seen: r.last_seen ? t - r.last_seen : null,
+          since: t - r.created,
+          status: r.status || null,
+          world: r.world || null,
+          hosting: !!r.room,
+          game: r.game || null,
+          launcher: r.launcher || null,
+          os: r.os || null,
+        }));
+        const unnamed = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE name IS NULL").first();
+        return json({ now: t, players, unnamed: unnamed ? unnamed.n : 0 });
       }
 
       if (p === "/friends" && req.method === "GET") {

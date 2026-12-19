@@ -563,7 +563,7 @@ impl Launcher {
         let (Some(api), Some(acc)) = (self.api.clone(), self.account.clone()) else { return };
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let _ = http::api(&api, &acc.token, "POST", "/presence", Some(serde_json::json!({ "status": "In the launcher" })));
+            let _ = http::api(&api, &acc.token, "POST", "/presence", Some(serde_json::json!({ "status": "In the launcher", "launcher": LAUNCHER_BUILD, "game": installed(), "os": if cfg!(windows) { "Windows" } else { "Linux" } })));
             let Ok(r) = http::api(&api, &acc.token, "GET", "/friends", None) else { return };
             if r.status == 401 {
                 let _ = tx.send(Msg::MeCheck(None));
@@ -1339,7 +1339,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 14;
+const LAUNCHER_BUILD: u32 = 15;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.

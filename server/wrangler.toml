@@ -9,6 +9,8 @@ keep_vars = true
 # The client secret is stored as the encrypted Cloudflare secret GOOGLE_CLIENT_SECRET.
 GOOGLE_CLIENT_ID = "375367886419-rmbkr63p2458k5p0q9ba8e7iu66bvq5p.apps.googleusercontent.com"
 DEV_LOGIN = "0"
+# accounts that may see the list of all players (/admin/players)
+ADMIN_NAMES = "zGqku"
 
 [[d1_databases]]
 binding = "DB"

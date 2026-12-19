@@ -1,3 +1,7 @@
+v0.28.4 - Versions in the status
+- The game and the launcher now tell the AetherBlock server which version they are and on which system they run, so the owner can see who needs to update
+- Launcher build 15
+
 v0.28.3 - Checked addresses
 - The join field now checks what you typed: a 6-letter code, "localhost", an IP address or a full name like myserver.org (each with an optional :port). Anything else (like a single letter) shows "... is not a code or an address" instead of trying to connect
 
