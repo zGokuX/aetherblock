@@ -395,7 +395,8 @@ export default {
 // One relay room per hosted world. The host is authoritative; this object only
 // forwards messages: client -> host is prefixed with the client's id (u32 LE),
 // host -> clients starts with the target id (0 = everyone).
-const MAX_CLIENTS = 8;
+// 24 players in a world: the host and 23 friends
+const MAX_CLIENTS = 23;
 const CLIENT_MAX_BYTES = 8 * 1024; // a client never needs to send more than this at once
 const HOST_MAX_BYTES = 1024 * 1024;
 const CLIENT_RATE = 80; // messages per second (burst bucket)

@@ -539,21 +539,43 @@ pub fn items(st: &Stage) -> Vec<Item> {
             // players currently in the world: kick / ban
             let mut here_list: Vec<(u32, String)> = st.mp.as_ref().map(|m| m.players.iter().map(|(id, p)| (*id, p.name.clone())).collect()).unwrap_or_default();
             here_list.sort();
+            // test hook: AETHER_FAKE_HERE=n shows n made-up players in the list
+            if let Some(n) = std::env::var("AETHER_FAKE_HERE").ok().and_then(|v| v.parse::<u32>().ok()) {
+                here_list = (1..=n).map(|i| (i, format!("Player{:02}LongName", i))).collect();
+            }
             if !here_list.is_empty() {
                 v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label("In your world".into(), u, [0.6, 0.95, 1.0, 1.0]) });
                 y += 14.0 * u;
-                for (id, name) in here_list.iter().take(8) {
-                    v.push(Item { x: cx - lw * 0.5, y: y + 5.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(name.clone(), u * 1.1, [1.0, 1.0, 1.0, 1.0]) });
-                    v.push(Item { x: cx + lw * 0.5 - 104.0 * u, y, w: 50.0 * u, h: rh, kind: Kind::Button("Kick".into(), Act::Kick(*id), true) });
-                    v.push(Item { x: cx + lw * 0.5 - 50.0 * u, y, w: 50.0 * u, h: rh, kind: Kind::Button("Ban".into(), Act::Ban(*id), true) });
-                    y += rh + gap;
+                if here_list.len() <= 6 {
+                    for (id, name) in here_list.iter() {
+                        v.push(Item { x: cx - lw * 0.5, y: y + 5.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(name.clone(), u * 1.1, [1.0, 1.0, 1.0, 1.0]) });
+                        v.push(Item { x: cx + lw * 0.5 - 104.0 * u, y, w: 50.0 * u, h: rh, kind: Kind::Button("Kick".into(), Act::Kick(*id), true) });
+                        v.push(Item { x: cx + lw * 0.5 - 50.0 * u, y, w: 50.0 * u, h: rh, kind: Kind::Button("Ban".into(), Act::Ban(*id), true) });
+                        y += rh + gap;
+                    }
+                } else {
+                    // up to 23 players: two compact columns
+                    let ch = 11.0 * u;
+                    let cw = (lw - 6.0 * u) * 0.5;
+                    let rows = here_list.len().div_ceil(2);
+                    for (i, (id, name)) in here_list.iter().enumerate() {
+                        let x0 = cx - lw * 0.5 + if i < rows { 0.0 } else { cw + 6.0 * u };
+                        let ry = y + (i % rows) as f32 * (ch + 1.5 * u);
+                        let short: String = if name.chars().count() > 9 { name.chars().take(8).chain(std::iter::once('.')).collect() } else { name.clone() };
+                        v.push(Item { x: x0, y: ry + 2.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(short, u * 0.85, [1.0, 1.0, 1.0, 1.0]) });
+                        v.push(Item { x: x0 + cw - 62.0 * u, y: ry, w: 32.0 * u, h: ch, kind: Kind::Button("Kick".into(), Act::Kick(*id), true) });
+                        v.push(Item { x: x0 + cw - 28.0 * u, y: ry, w: 28.0 * u, h: ch, kind: Kind::Button("Ban".into(), Act::Ban(*id), true) });
+                    }
+                    y += rows as f32 * (ch + 1.5 * u);
                 }
                 y += 6.0 * u;
                 v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label("Friends".into(), u, [0.6, 0.95, 1.0, 1.0]) });
                 y += 14.0 * u;
             }
             let inside: Vec<String> = here_list.iter().map(|p| p.1.to_lowercase()).collect();
-            for (i, f) in st.social.friends.iter().enumerate().take(10) {
+            // as many friends as fit above the Back button
+            let room = ((h - 40.0 * u - y) / (rh + gap)).floor().max(0.0) as usize;
+            for (i, f) in st.social.friends.iter().enumerate().take(10.min(room)) {
                 let here = inside.contains(&f.name.to_lowercase());
                 let status = if here { "In your world".to_string() } else if f.online { f.status.clone() } else { crate::ui::offline_text(f.seen) };
                 v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label(f.name.clone(), u * 1.2, if f.online { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 0.9] }) });

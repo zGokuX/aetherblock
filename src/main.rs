@@ -2767,6 +2767,7 @@ impl EventHandler for Stage {
                             "video" => Screen::Settings(menu::Tab::Video),
                             "audio" => Screen::Settings(menu::Tab::Audio),
                             "controls" => Screen::Settings(menu::Tab::Controls),
+                            "invite" => Screen::Invite,
                             "inv" => Screen::Inventory,
                             "chest" => {
                                 let p = [self.player.pos.x as i32, self.player.pos.y as i32 + 40, self.player.pos.z as i32];

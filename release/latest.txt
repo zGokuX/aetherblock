@@ -1,13 +1,17 @@
-version=0.26.2
-file=AetherBlock-0.26.2-Windows.exe
-size=4953600
+version=0.26.3
+file=AetherBlock-0.26.3-Windows.exe
+size=4956672
 launcher=13
 launcher_file=AetherBlock-Launcher-13-Windows.exe
-file_linux=AetherBlock-0.26.2-Linux
-size_linux=5149512
+file_linux=AetherBlock-0.26.3-Linux
+size_linux=5167600
 launcher_linux=13
 launcher_file_linux=AetherBlock-Launcher-13-Linux
 ---
+v0.26.3 - 24 players
+- A world can now hold up to 24 players (the host and 23 friends, it was 9). Anyone beyond that is told "This world is full"
+- The "In your world" list (Invite Friends) switches to two compact columns when more than 6 players are in, so all 23 fit with their Kick and Ban buttons
+
 v0.26.2 - Joining at the world spawn
 - Friends who join your world now appear at the world's spawn (where the world's first player appeared when it was created), not next to the host
 - If something was built on the spawn, they are placed on top of it
