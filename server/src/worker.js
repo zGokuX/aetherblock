@@ -163,6 +163,8 @@ export default {
       if (p === "/" || p === "/privacy" || p === "/terms") return page(p);
       await ensureSchema(env);
       if (p === "/config") return json({ google: googleReady(env), session_days: SESSION_DAYS });
+      // the address the internet sees for the caller (for direct connections to a hosted world)
+      if (p === "/myip") return json({ ip: req.headers.get("cf-connecting-ip") || "" });
 
       // Google sign-in ("TV and limited input" device flow). The client secret stays on the server.
       if (p === "/auth/google/start" && req.method === "POST") {
@@ -374,6 +376,21 @@ export default {
         return json({ ok: true });
       }
 
+      // direct connections: the host checks the ticket a player brought (it never sees their session)
+      const rm = p.match(/^\/rooms\/([A-Z0-9]{6})\/redeem$/);
+      if (rm && req.method === "POST") {
+        const room = await env.DB.prepare("SELECT host FROM rooms WHERE code = ?").bind(rm[1]).first();
+        if (!room || room.host !== me.id) return err("Not your world", 403);
+        const b = await req.json().catch(() => ({}));
+        const t = await readTicket(env, String(b.ticket || ""));
+        if (!t || t.room !== rm[1] || t.uid === me.id) return err("invalid or expired ticket", 401);
+        const stub = env.ROOMS.get(env.ROOMS.idFromName(rm[1]));
+        const r = await stub.fetch(new Request("https://room.internal/banned?uid=" + encodeURIComponent(t.uid)));
+        const banned = (await r.json()).banned;
+        if (banned) return err("You were removed from this world", 403);
+        return json({ uid: t.uid, name: t.name });
+      }
+
       const tm = p.match(/^\/rooms\/([A-Z0-9]{6})\/ticket$/);
       if (tm && req.method === "POST") {
         const room = await env.DB.prepare("SELECT host FROM rooms WHERE code = ?").bind(tm[1]).first();
@@ -433,6 +450,11 @@ export class Room {
   }
 
   async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === "/banned") {
+      const banned = (await this.state.storage.get("banned")) || [];
+      return new Response(JSON.stringify({ banned: banned.includes(u.searchParams.get("uid")) }), { headers: { "content-type": "application/json" } });
+    }
     const role = req.headers.get("x-role");
     const name = req.headers.get("x-name");
     const uid = req.headers.get("x-uid");
@@ -480,6 +502,13 @@ export class Room {
       } catch (e) {
         return;
       }
+      // a player banned on a direct connection: remember them here too
+      if (m.t === "ban" && typeof m.uid === "string") {
+        const banned = (await this.state.storage.get("banned")) || [];
+        if (!banned.includes(m.uid)) banned.push(m.uid);
+        await this.state.storage.put("banned", banned.slice(-100));
+        return;
+      }
       if (m.t === "kick") {
         for (const c of this.sockets("client")) {
           const ca = c.deserializeAttachment();
@@ -490,7 +519,7 @@ export class Room {
               await this.state.storage.put("banned", banned.slice(-100));
             }
             try {
-              c.send(JSON.stringify({ t: "error", msg: m.ban ? "You were banned from this world" : "You were kicked from this world" }));
+              c.send(JSON.stringify({ t: "error", msg: m.full ? "This world is full" : m.ban ? "You were banned from this world" : "You were kicked from this world" }));
             } catch (e) {}
             c.close(4003, "kicked");
           }

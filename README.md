@@ -18,6 +18,20 @@ Pick the launcher for your system from the `release/` folder, put it in its own 
 Click **INSTALL**, then **PLAY**. The launcher checks this repository for new versions
 and updates the game (and itself) with one click (worlds and settings are kept).
 
+## Hosting with port forwarding (optional)
+
+Friends normally join your world through the AetherBlock server: nothing to set up, works on every
+connection. If you can open ports on your router you can also let them connect straight to your PC:
+
+1. Open your world to friends, then in the pause menu go to **Invite Friends** and turn on
+   **Direct connections (port 25570)**. Allow AetherBlock through the firewall if Windows asks.
+2. On your router, forward **TCP port 25570** to your PC.
+3. The game shows your address in the chat ("Friends can also join at ..."). Friends type it in
+   **Multiplayer > Join with a code or an IP address**.
+
+Only your friends (or people you invited) can join, as always. This does not work if your internet
+provider uses CGNAT (common on FWA and some mobile/fibre lines): then keep using the normal way.
+
 ## System requirements
 
 |                  | Minimum | Recommended |

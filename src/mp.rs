@@ -88,6 +88,8 @@ pub enum MpMsg {
     /// conversation with a friend: (name, [(mine, text)]) or an error
     Chat(String, Result<Vec<(bool, String)>, String>),
     Info(String),
+    /// the address the internet sees for this computer (for direct connections)
+    MyIp(String),
     /// the profile on the server: (look, achievements)
     Profile(Result<(Option<String>, Option<String>), String>),
     /// saving the profile failed: try again later
@@ -178,7 +180,10 @@ impl Stage {
         let code = code.trim().to_uppercase();
         self.save_world_public();
         self.current_world = None;
-        let conn = net::connect(&s.api, &s.token, &code);
+        // a 6-letter code goes through the relay, anything else is an address (direct connection)
+        let is_code = code.len() == 6 && code.chars().all(|c| c.is_ascii_alphanumeric());
+        let code = if is_code { code } else { code.to_lowercase() };
+        let conn = if is_code { net::connect(&s.api, &s.token, &code) } else { net::connect_direct(&s.api, &s.token, &code) };
         self.mp = Some(Mp {
             role: Role::Client,
             conn,
@@ -196,6 +201,33 @@ impl Stage {
         self.mp_status = "Connecting...".into();
         self.screen = Screen::Loading;
         self.grab(false);
+    }
+
+    /// host: also accept players straight at this computer's address
+    pub fn direct_start(&mut self) {
+        let Some(s) = self.session.clone() else { return };
+        let port = self.cfg.direct_port;
+        let Some(m) = self.mp.as_mut().filter(|m| m.role == Role::Host) else { return };
+        let code = m.code.clone();
+        match m.conn.start_hub(port, &s.api, &s.token, &code) {
+            Ok(()) => {
+                self.spawn_http(|s| {
+                    let ip = crate::http::request("GET", &format!("{}/myip", s.api.trim_end_matches('/')), None, &[]).ok().map(|r| serde_json::from_str::<serde_json::Value>(&r.body).unwrap_or_default()["ip"].as_str().unwrap_or("").to_string()).unwrap_or_default();
+                    MpMsg::MyIp(if ip.is_empty() { "your public IP".into() } else { ip })
+                });
+            }
+            Err(e) => self.chat_add(format!("Direct connections are off: {}", e), [1.0, 0.6, 0.5, 1.0]),
+        }
+    }
+
+    /// host: stop accepting direct connections (players already in are disconnected)
+    pub fn direct_stop(&mut self) {
+        if let Some(m) = self.mp.as_mut() {
+            if m.conn.hub.take().is_some() {
+                self.direct_addr.clear();
+                self.chat_add("Direct connections are off".into(), [1.0, 0.9, 0.5, 1.0]);
+            }
+        }
     }
 
     pub fn mp_close(&mut self) {
@@ -360,9 +392,20 @@ impl Stage {
                     self.world.logging = true;
                     self.world.log.clear();
                     self.chat_add(format!("Your world is open to friends! (code {})", code), [0.5, 1.0, 0.7, 1.0]);
+                    if self.cfg.direct_host {
+                        self.direct_start();
+                    }
                     self.presence();
                 }
                 MpMsg::Room(Err(e)) => self.say(&e),
+                MpMsg::MyIp(ip) => {
+                    if let Some(port) = self.mp.as_ref().and_then(|m| m.conn.hub.as_ref()).map(|h| h.port) {
+                        let addr = if ip.contains(':') { format!("[{}]:{}", ip, port) } else if port == net::DIRECT_PORT { ip.clone() } else { format!("{}:{}", ip, port) };
+                        self.direct_addr = addr.clone();
+                        self.chat_add(format!("Friends can also join at {}", addr), [0.6, 0.9, 1.0, 1.0]);
+                        self.chat_add(format!("(port {} must be open on your router)", port), [0.6, 0.9, 1.0, 0.8]);
+                    }
+                }
                 MpMsg::Social(d) => self.set_social(d),
                 MpMsg::SocialInfo(d, msg) => {
                     self.set_social(d);
@@ -590,6 +633,11 @@ impl Stage {
             Some("join") if m.role == Role::Host => {
                 let id = v["id"].as_u64().unwrap_or(0) as u32;
                 let name = v["name"].as_str().unwrap_or("?").to_string();
+                // 24 players at most, counting everyone (relay and direct connections)
+                if m.players.len() >= 23 {
+                    m.conn.send_text(serde_json::json!({ "t": "kick", "id": id, "ban": false, "full": true }).to_string());
+                    return;
+                }
                 // welcome + world data
                 let mut w = W::new();
                 w.u32(id).u8(net::M_WELCOME).u32(id).u64(self.world.seed).f32(self.tod).f32(self.rain_target).u8(self.storm as u8).str(&m.world_name);

@@ -14,6 +14,9 @@ pub struct Settings {
     pub view_bob: bool,
     /// walk up one-block steps without pressing jump
     pub auto_jump: bool,
+    /// hosting: also accept players straight at this computer's address (port forwarding)
+    pub direct_host: bool,
+    pub direct_port: u16,
     pub fullscreen: bool,
     pub show_fps: bool,
     pub vsync_hint: bool,
@@ -42,6 +45,8 @@ impl Default for Settings {
             particles: true,
             view_bob: true,
             auto_jump: true,
+            direct_host: false,
+            direct_port: crate::net::DIRECT_PORT,
             fullscreen: false,
             show_fps: true,
             vsync_hint: true,
@@ -127,6 +132,8 @@ impl Settings {
                 "particles" => s.particles = b,
                 "view_bob" => s.view_bob = b,
                 "auto_jump" => s.auto_jump = b,
+                "direct_host" => s.direct_host = b,
+                "direct_port" => s.direct_port = f.map(|x| x as u16).filter(|p| *p >= 1024).unwrap_or(crate::net::DIRECT_PORT),
                 "fullscreen" => s.fullscreen = b,
                 "show_fps" => s.show_fps = b,
                 "master" => s.master = f.unwrap_or(s.master).clamp(0.0, 1.0),
@@ -144,9 +151,9 @@ impl Settings {
 
     pub fn save(&self) {
         let txt = format!(
-            "render_distance={}\nfov={}\nsensitivity={}\ninvert_y={}\nshadows={}\nshadow_quality={}\nbloom={}\ngod_rays={}\nparticles={}\nview_bob={}\nfullscreen={}\nshow_fps={}\nmaster={}\nsfx={}\nambient={}\nmusic={}\nquality={}\nauto_done={}\nmax_fps={}\nauto_jump={}\n",
+            "render_distance={}\nfov={}\nsensitivity={}\ninvert_y={}\nshadows={}\nshadow_quality={}\nbloom={}\ngod_rays={}\nparticles={}\nview_bob={}\nfullscreen={}\nshow_fps={}\nmaster={}\nsfx={}\nambient={}\nmusic={}\nquality={}\nauto_done={}\nmax_fps={}\nauto_jump={}\ndirect_host={}\ndirect_port={}\n",
             self.render_distance, self.fov, self.sensitivity, self.invert_y, self.shadows, self.shadow_quality, self.bloom, self.god_rays,
-            self.particles, self.view_bob, self.fullscreen, self.show_fps, self.master, self.sfx, self.ambient, self.music, self.quality, self.auto_done, self.max_fps, self.auto_jump
+            self.particles, self.view_bob, self.fullscreen, self.show_fps, self.master, self.sfx, self.ambient, self.music, self.quality, self.auto_done, self.max_fps, self.auto_jump, self.direct_host, self.direct_port
         );
         let _ = std::fs::write(path(), txt);
     }

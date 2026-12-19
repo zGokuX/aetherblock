@@ -1,3 +1,10 @@
+v0.27.0 - Direct connections (port forwarding)
+- Hosts can now also let friends connect straight to their computer, like a Minecraft server: in Invite Friends (pause menu) turn on "Direct connections (port 25570)". Open TCP port 25570 on your router (port forwarding) and allow AetherBlock through the firewall when Windows asks
+- The game then shows the address friends can use; they type it in Multiplayer > "Join with a code or an IP address" (e.g. 93.41.2.7 or 93.41.2.7:25570)
+- The usual way through the AetherBlock server keeps working at the same time, so friends who can't connect directly still join with the code or the Join button
+- Same rules as always: only friends (or people you invited) can join, kicks and bans work for both, 24 players at most in total
+- Direct connections save the trip through the server, so they are faster when the host's connection allows it
+
 v0.26.3 - 24 players
 - A world can now hold up to 24 players (the host and 23 friends, it was 9). Anyone beyond that is told "This world is full"
 - The "In your world" list (Invite Friends) switches to two compact columns when more than 6 players are in, so all 23 fit with their Kick and Ban buttons

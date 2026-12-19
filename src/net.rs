@@ -45,15 +45,409 @@ enum Outgoing {
 pub struct Conn {
     tx: Sender<Outgoing>,
     pub rx: Receiver<NetIn>,
+    /// for the direct-connection listener: it feeds its players into the same stream
+    in_tx: Sender<NetIn>,
+    /// host: players connected directly (by IP address) instead of through the relay
+    pub hub: Option<Hub>,
 }
 
 impl Conn {
+    /// host: data starts with the target id (0 = everyone); clients: just the data
     pub fn send(&self, data: Vec<u8>) {
+        if let Some(h) = &self.hub {
+            if data.len() >= 4 {
+                let target = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                if target != 0 && h.has(target) {
+                    h.send(target, &data[4..]);
+                    return;
+                }
+                if target == 0 {
+                    h.send_all(&data[4..]);
+                }
+            }
+        }
         let _ = self.tx.send(Outgoing::Bin(data));
     }
     /// control message to the relay (host only: kick / ban)
     pub fn send_text(&self, text: String) {
+        if let Some(h) = &self.hub {
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            let id = v["id"].as_u64().unwrap_or(0) as u32;
+            if v["t"] == "kick" && h.has(id) {
+                if let Some(uid) = h.kick(id, v["ban"].as_bool().unwrap_or(false), v["full"].as_bool().unwrap_or(false)) {
+                    // remembered by the relay too, so they can't come back either way
+                    let _ = self.tx.send(Outgoing::Text(serde_json::json!({ "t": "ban", "uid": uid }).to_string()));
+                }
+                return;
+            }
+        }
         let _ = self.tx.send(Outgoing::Text(text));
+    }
+    /// host: start accepting players on a TCP port
+    pub fn start_hub(&mut self, port: u16, api: &str, token: &str, code: &str) -> Result<(), String> {
+        if self.hub.is_none() {
+            self.hub = Some(Hub::start(port, api, token, code, self.in_tx.clone())?);
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- direct connections
+// A host can also accept players straight over TCP (port forwarding on its router), next to
+// the relay. Frames: u32 length (LE), u8 kind (0 data, 1 JSON text), payload. The player proves
+// who they are with the same one-minute ticket the relay uses; the host checks it with the
+// server, so it never sees anyone's session.
+
+pub const DIRECT_PORT: u16 = 25570;
+const DIRECT_FIRST_ID: u32 = 1_000_000;
+const DIRECT_MAX_PLAYERS: usize = 23;
+const CLIENT_MAX_FRAME: usize = 8 * 1024;
+const HOST_MAX_FRAME: usize = 4 * 1024 * 1024;
+
+fn write_frame(s: &mut impl std::io::Write, kind: u8, data: &[u8]) -> std::io::Result<()> {
+    let mut b = Vec::with_capacity(data.len() + 5);
+    b.extend_from_slice(&(data.len() as u32 + 1).to_le_bytes());
+    b.push(kind);
+    b.extend_from_slice(data);
+    s.write_all(&b)
+}
+
+fn read_frame(s: &mut impl std::io::Read, max: usize) -> std::io::Result<(u8, Vec<u8>)> {
+    let mut l = [0u8; 4];
+    s.read_exact(&mut l)?;
+    let n = u32::from_le_bytes(l) as usize;
+    if n == 0 || n > max + 1 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "bad frame"));
+    }
+    let mut b = vec![0u8; n];
+    s.read_exact(&mut b)?;
+    let kind = b[0];
+    b.remove(0);
+    Ok((kind, b))
+}
+
+struct DirectPeer {
+    uid: String,
+    out: Sender<(u8, Vec<u8>)>,
+    sock: std::net::TcpStream,
+}
+
+pub struct Hub {
+    peers: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u32, DirectPeer>>>,
+    banned: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub port: u16,
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(p) = self.peers.lock() {
+            for d in p.values() {
+                let _ = d.out.send((1, serde_json::json!({ "t": "error", "msg": "The host closed the world" }).to_string().into_bytes()));
+                let _ = d.sock.shutdown(std::net::Shutdown::Read);
+            }
+        }
+    }
+}
+
+impl Hub {
+    fn has(&self, id: u32) -> bool {
+        self.peers.lock().map(|p| p.contains_key(&id)).unwrap_or(false)
+    }
+    fn send(&self, id: u32, data: &[u8]) {
+        if let Ok(p) = self.peers.lock() {
+            if let Some(d) = p.get(&id) {
+                let _ = d.out.send((0, data.to_vec()));
+            }
+        }
+    }
+    fn send_all(&self, data: &[u8]) {
+        if let Ok(p) = self.peers.lock() {
+            for d in p.values() {
+                let _ = d.out.send((0, data.to_vec()));
+            }
+        }
+    }
+    /// removes a direct player; returns their account id when banned
+    fn kick(&self, id: u32, ban: bool, full: bool) -> Option<String> {
+        let p = self.peers.lock().ok()?;
+        let d = p.get(&id)?;
+        let msg = if full { "This world is full" } else if ban { "You were banned from this world" } else { "You were kicked from this world" };
+        let _ = d.out.send((1, serde_json::json!({ "t": "error", "msg": msg }).to_string().into_bytes()));
+        let _ = d.sock.shutdown(std::net::Shutdown::Read);
+        if ban {
+            if let Ok(mut b) = self.banned.lock() {
+                b.insert(d.uid.clone());
+            }
+            return Some(d.uid.clone());
+        }
+        None
+    }
+
+    fn start(port: u16, api: &str, token: &str, code: &str, in_tx: Sender<NetIn>) -> Result<Hub, String> {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        use std::sync::{Arc, Mutex};
+        let listener = std::net::TcpListener::bind(("0.0.0.0", port)).map_err(|e| format!("Port {} is not free ({})", port, e))?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let hub = Hub { peers: Arc::new(Mutex::new(Default::default())), banned: Arc::new(Mutex::new(Default::default())), stop: Arc::new(AtomicBool::new(false)), port };
+        let (peers, banned, stop) = (hub.peers.clone(), hub.banned.clone(), hub.stop.clone());
+        let (api, token, code) = (api.to_string(), token.to_string(), code.to_string());
+        let next = Arc::new(AtomicU32::new(DIRECT_FIRST_ID));
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((sock, _)) => {
+                        let (peers, banned, stop, next, in_tx) = (peers.clone(), banned.clone(), stop.clone(), next.clone(), in_tx.clone());
+                        let (api, token, code) = (api.clone(), token.clone(), code.clone());
+                        std::thread::spawn(move || {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve_peer(sock, &api, &token, &code, peers, banned, stop, next, in_tx)));
+                        });
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                }
+            }
+        });
+        Ok(hub)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn serve_peer(
+    mut sock: std::net::TcpStream,
+    api: &str,
+    token: &str,
+    code: &str,
+    peers: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u32, DirectPeer>>>,
+    banned: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    next: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    in_tx: Sender<NetIn>,
+) {
+    let _ = sock.set_nonblocking(false);
+    let _ = sock.set_nodelay(true);
+    let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
+    let refuse = |s: &mut std::net::TcpStream, msg: &str| {
+        let _ = write_frame(s, 1, serde_json::json!({ "t": "error", "msg": msg }).to_string().as_bytes());
+    };
+    // 1) which world this is, 2) the player's ticket
+    if write_frame(&mut sock, 1, serde_json::json!({ "t": "hello", "room": code, "game": "aetherblock" }).to_string().as_bytes()).is_err() {
+        return;
+    }
+    let ticket = match read_frame(&mut sock, 4096) {
+        Ok((1, b)) => serde_json::from_slice::<serde_json::Value>(&b).ok().and_then(|v| v["ticket"].as_str().map(|s| s.to_string())).unwrap_or_default(),
+        _ => return,
+    };
+    let (uid, name) = match crate::http::api(api, token, "POST", &format!("/rooms/{}/redeem", code), Some(serde_json::json!({ "ticket": ticket }))) {
+        Ok(r) if r.ok() => {
+            let v = r.json();
+            (v["uid"].as_str().unwrap_or("").to_string(), v["name"].as_str().unwrap_or("?").to_string())
+        }
+        Ok(r) => return refuse(&mut sock, &r.error()),
+        Err(_) => return refuse(&mut sock, "The host could not check who you are - try again"),
+    };
+    if uid.is_empty() || banned.lock().map(|b| b.contains(&uid)).unwrap_or(false) {
+        return refuse(&mut sock, "You were removed from this world");
+    }
+    let id = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (out_tx, out_rx) = channel::<(u8, Vec<u8>)>();
+    {
+        let Ok(mut p) = peers.lock() else { return };
+        // one connection per account
+        let dup: Vec<u32> = p.iter().filter(|(_, d)| d.uid == uid).map(|(k, _)| *k).collect();
+        for k in dup {
+            if let Some(d) = p.get(&k) {
+                let _ = d.out.send((1, serde_json::json!({ "t": "error", "msg": "Joined from another place" }).to_string().into_bytes()));
+                let _ = d.sock.shutdown(std::net::Shutdown::Read);
+            }
+        }
+        if p.len() >= DIRECT_MAX_PLAYERS {
+            drop(p);
+            return refuse(&mut sock, "This world is full");
+        }
+        let Ok(s2) = sock.try_clone() else { return };
+        p.insert(id, DirectPeer { uid: uid.clone(), out: out_tx.clone(), sock: s2 });
+    }
+    // writer
+    if let Ok(mut w) = sock.try_clone() {
+        let _ = w.set_write_timeout(Some(Duration::from_secs(30)));
+        std::thread::spawn(move || {
+            while let Ok((k, b)) = out_rx.recv() {
+                let last = k == 1 && b.starts_with(br#"{"t":"error""#);
+                if write_frame(&mut w, k, &b).is_err() || last {
+                    let _ = w.shutdown(std::net::Shutdown::Both);
+                    break;
+                }
+            }
+        });
+    }
+    let _ = out_tx.send((1, serde_json::json!({ "t": "joined", "id": id }).to_string().into_bytes()));
+    let _ = in_tx.send(NetIn::Text(serde_json::json!({ "t": "join", "id": id, "name": name })));
+    // reader: everything the player sends goes to the game, tagged with their id
+    let _ = sock.set_read_timeout(Some(Duration::from_secs(60)));
+    let (mut tokens, mut t) = (80.0f32, Instant::now());
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        match read_frame(&mut sock, CLIENT_MAX_FRAME) {
+            Ok((0, b)) => {
+                tokens = (tokens + t.elapsed().as_secs_f32() * 80.0).min(80.0) - 1.0;
+                t = Instant::now();
+                if tokens < -80.0 {
+                    break; // flooding
+                }
+                if tokens >= 0.0 {
+                    let mut m = id.to_le_bytes().to_vec();
+                    m.extend_from_slice(&b);
+                    let _ = in_tx.send(NetIn::Bin(m));
+                }
+            }
+            Ok(_) => {} // keep-alive
+            Err(_) => break,
+        }
+    }
+    let gone = peers.lock().map(|mut p| p.remove(&id).is_some()).unwrap_or(false);
+    let _ = sock.shutdown(std::net::Shutdown::Both);
+    if gone {
+        let _ = in_tx.send(NetIn::Text(serde_json::json!({ "t": "leave", "id": id })));
+    }
+}
+
+/// client: join a world straight at the host's address ("1.2.3.4", "host.example.com:25570")
+pub fn connect_direct(api: &str, token: &str, addr: &str) -> Conn {
+    let (api, token, addr) = (api.to_string(), token.to_string(), addr.trim().to_string());
+    let (out_tx, out_rx) = channel::<Outgoing>();
+    let (in_tx, in_rx) = channel::<NetIn>();
+    let tx2 = in_tx.clone();
+    std::thread::spawn(move || {
+        let tx = in_tx.clone();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_direct(api, token, addr, out_rx, in_tx)));
+        if r.is_err() {
+            let _ = tx.send(NetIn::Closed("Connection error".into()));
+        }
+    });
+    Conn { tx: out_tx, rx: in_rx, in_tx: tx2, hub: None }
+}
+
+/// "1.2.3.4" / "1.2.3.4:25570" / "[::1]:25570" / "name.org" -> "host:port"
+pub fn direct_addr(s: &str) -> String {
+    let s = s.trim();
+    let has_port = if s.starts_with('[') { s.contains("]:") } else { s.matches(':').count() == 1 };
+    if has_port {
+        s.to_string()
+    } else if s.matches(':').count() > 1 && !s.starts_with('[') {
+        format!("[{}]:{}", s, DIRECT_PORT)
+    } else {
+        format!("{}:{}", s, DIRECT_PORT)
+    }
+}
+
+fn run_direct(api: String, token: String, addr: String, out_rx: Receiver<Outgoing>, in_tx: Sender<NetIn>) {
+    use std::net::ToSocketAddrs;
+    let target = direct_addr(&addr);
+    let addrs: Vec<_> = match target.to_socket_addrs() {
+        Ok(a) => a.collect(),
+        Err(_) => {
+            let _ = in_tx.send(NetIn::Closed(format!("Could not find {}", addr)));
+            return;
+        }
+    };
+    let mut sock = None;
+    for a in addrs {
+        if let Ok(s) = std::net::TcpStream::connect_timeout(&a, Duration::from_secs(8)) {
+            sock = Some(s);
+            break;
+        }
+    }
+    let Some(mut sock) = sock else {
+        let _ = in_tx.send(NetIn::Closed(format!("Could not reach {} - is the port open on the host's router?", target)));
+        return;
+    };
+    let _ = sock.set_nodelay(true);
+    let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
+    let room = match read_frame(&mut sock, 4096) {
+        Ok((1, b)) => {
+            let v: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+            if v["t"] == "error" {
+                let _ = in_tx.send(NetIn::Closed(v["msg"].as_str().unwrap_or("Refused").to_string()));
+                return;
+            }
+            if v["game"] != "aetherblock" {
+                let _ = in_tx.send(NetIn::Closed("That address is not an AetherBlock world".into()));
+                return;
+            }
+            v["room"].as_str().unwrap_or("").to_string()
+        }
+        _ => {
+            let _ = in_tx.send(NetIn::Closed("That address is not an AetherBlock world".into()));
+            return;
+        }
+    };
+    let ticket = match crate::http::api(&api, &token, "POST", &format!("/rooms/{}/ticket", room), Some(serde_json::json!({}))) {
+        Ok(r) if r.ok() => r.json()["ticket"].as_str().unwrap_or("").to_string(),
+        Ok(r) => {
+            let _ = in_tx.send(NetIn::Closed(if r.status == 401 { "Your session expired - restart from the launcher".to_string() } else { r.error() }));
+            return;
+        }
+        Err(e) => {
+            let _ = in_tx.send(NetIn::Closed(format!("Could not connect: {}", e)));
+            return;
+        }
+    };
+    if write_frame(&mut sock, 1, serde_json::json!({ "t": "auth", "ticket": ticket }).to_string().as_bytes()).is_err() {
+        let _ = in_tx.send(NetIn::Closed("Connection lost".into()));
+        return;
+    }
+    let _ = in_tx.send(NetIn::Open);
+    // writer: the game's messages, and a keep-alive every 20 s
+    let Ok(mut w) = sock.try_clone() else { return };
+    let _ = w.set_write_timeout(Some(Duration::from_secs(30)));
+    std::thread::spawn(move || {
+        loop {
+            match out_rx.recv_timeout(Duration::from_secs(20)) {
+                Ok(Outgoing::Bin(b)) => {
+                    if write_frame(&mut w, 0, &b).is_err() {
+                        break;
+                    }
+                }
+                Ok(Outgoing::Text(t)) => {
+                    if write_frame(&mut w, 1, t.as_bytes()).is_err() {
+                        break;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if write_frame(&mut w, 1, b"{}").is_err() {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    let _ = w.shutdown(std::net::Shutdown::Both);
+                    break;
+                }
+            }
+        }
+    });
+    let _ = sock.set_read_timeout(Some(Duration::from_secs(90)));
+    loop {
+        match read_frame(&mut sock, HOST_MAX_FRAME) {
+            Ok((0, b)) => {
+                let _ = in_tx.send(NetIn::Bin(b));
+            }
+            Ok((_, b)) => {
+                let v: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+                if v["t"] == "error" {
+                    let _ = in_tx.send(NetIn::Closed(v["msg"].as_str().unwrap_or("Disconnected").to_string()));
+                    return;
+                }
+                if v["t"].is_string() {
+                    let _ = in_tx.send(NetIn::Text(v));
+                }
+            }
+            Err(e) => {
+                let _ = in_tx.send(NetIn::Closed(format!("Connection lost ({})", e)));
+                return;
+            }
+        }
     }
 }
 
@@ -62,6 +456,7 @@ pub fn connect(api: &str, token: &str, code: &str) -> Conn {
     let (api, token, code) = (api.to_string(), token.to_string(), code.to_string());
     let (out_tx, out_rx) = channel::<Outgoing>();
     let (in_tx, in_rx) = channel::<NetIn>();
+    let in_tx2 = in_tx.clone();
     std::thread::spawn(move || {
         // a crash in here must never leave the game waiting forever on "Connecting..."
         let tx = in_tx.clone();
@@ -71,7 +466,7 @@ pub fn connect(api: &str, token: &str, code: &str) -> Conn {
             let _ = tx.send(NetIn::Closed(format!("Connection error: {}", why.lines().next().unwrap_or("unknown"))));
         }
     });
-    Conn { tx: out_tx, rx: in_rx }
+    Conn { tx: out_tx, rx: in_rx, in_tx: in_tx2, hub: None }
 }
 
 /// open a TCP connection with a time limit, trying every address of the host

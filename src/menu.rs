@@ -64,6 +64,8 @@ pub enum Act {
     DismissInvite(usize),
     InviteFriend(usize),
     JoinCode,
+    /// host: accept players straight at this computer's address (port forwarding)
+    ToggleDirect,
     OpenToFriends,
     InviteMenu,
     BackToPause,
@@ -531,7 +533,23 @@ pub fn items(st: &Stage) -> Vec<Item> {
             v.push(Item { x: cx, y: top, w: 0.0, h: 0.0, kind: Kind::Label("Invite Friends".into(), 2.5 * u, [0.6, 0.95, 1.0, 1.0]) });
             let lw = 240.0 * u;
             let rh = 20.0 * u;
-            let mut y = top + 28.0 * u;
+            let mut y = top + 24.0 * u;
+            // direct connections (port forwarding) next to the usual relay
+            let hosting = st.mp.as_ref().map(|m| m.role == crate::mp::Role::Host).unwrap_or(false);
+            let label = format!("Direct connections (port {}): {}", st.cfg.direct_port, if st.cfg.direct_host { "ON" } else { "OFF" });
+            v.push(Item { x: cx - lw * 0.5, y, w: lw, h: 16.0 * u, kind: Kind::Button(label, Act::ToggleDirect, true) });
+            y += 18.0 * u;
+            let note = if !st.cfg.direct_host {
+                "Off: friends join through the AetherBlock server (works everywhere)".to_string()
+            } else if !st.direct_addr.is_empty() {
+                format!("Friends can also join at {}", st.direct_addr)
+            } else if hosting {
+                "Starting...".to_string()
+            } else {
+                "Used when you open your world to friends".to_string()
+            };
+            v.push(Item { x: cx, y, w: 0.0, h: 0.0, kind: Kind::Label(note, (u * 0.75).max(1.0), [0.75, 0.85, 1.0, 0.9]) });
+            y += 14.0 * u;
             if st.social.friends.is_empty() {
                 v.push(Item { x: cx, y: y + 10.0 * u, w: 0.0, h: 0.0, kind: Kind::Label("No friends yet - add them in the launcher".into(), u, [0.85, 0.85, 1.0, 0.9]) });
                 y += 30.0 * u;
@@ -633,10 +651,12 @@ pub fn items(st: &Stage) -> Vec<Item> {
                     }
                     y += 6.0 * u;
                     let half = (lw - gap) * 0.5;
-                    v.push(Item { x: cx - lw * 0.5, y: y - 11.0 * u + 6.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("Join with a code".into(), (u * 0.8).max(1.0), [0.85, 0.85, 1.0, 1.0]) });
+                    v.push(Item { x: cx - lw * 0.5, y: y - 11.0 * u + 6.0 * u, w: 1.0, h: 0.0, kind: Kind::Label("Join with a code or an IP address".into(), (u * 0.8).max(1.0), [0.85, 0.85, 1.0, 1.0]) });
                     y += 6.0 * u;
-                    v.push(Item { x: cx - lw * 0.5, y, w: half, h: rh, kind: Kind::TextField(3, "ABC123".into(), st.join_code.clone(), st.focus == 3) });
-                    v.push(Item { x: cx + gap * 0.5, y, w: half, h: rh, kind: Kind::Button("Join".into(), Act::JoinCode, st.join_code.len() == 6) });
+                    let fw = lw - 70.0 * u - gap;
+                    v.push(Item { x: cx - lw * 0.5, y, w: fw, h: rh, kind: Kind::TextField(3, "ABC123 or 1.2.3.4".into(), st.join_code.clone(), st.focus == 3) });
+                    v.push(Item { x: cx + lw * 0.5 - 70.0 * u, y, w: 70.0 * u, h: rh, kind: Kind::Button("Join".into(), Act::JoinCode, joinable(&st.join_code)) });
+                    let _ = half;
                     y += rh + gap;
                 }
             }
@@ -910,7 +930,18 @@ fn do_act(st: &mut Stage, a: Act) {
         }
         Act::JoinCode => {
             let c = st.join_code.clone();
-            st.mp_join(&c);
+            if joinable(&c) {
+                st.mp_join(&c);
+            }
+        }
+        Act::ToggleDirect => {
+            st.cfg.direct_host = !st.cfg.direct_host;
+            st.cfg.save();
+            if st.cfg.direct_host {
+                st.direct_start();
+            } else {
+                st.direct_stop();
+            }
         }
         Act::OpenToFriends => {
             st.mp_open();
@@ -1938,4 +1969,10 @@ fn chest_overlay(st: &Stage, b: &mut Batch) {
             b.text_s(t, x, y + k as f32 * lh, ts, [1.0, 1.0, 1.0, 1.0]);
         }
     }
+}
+
+/// the join field holds a 6-letter room code or an address for a direct connection
+pub fn joinable(s: &str) -> bool {
+    let s = s.trim();
+    (s.len() == 6 && s.chars().all(|c| c.is_ascii_alphanumeric())) || (s.len() >= 3 && (s.contains('.') || s.contains(':')))
 }

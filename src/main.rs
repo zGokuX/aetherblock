@@ -268,6 +268,8 @@ struct Stage {
     social_t: f64,
     pending_edits: HashMap<(i32, i32), Vec<(usize, u8)>>,
     pub join_code: String,
+    /// host with direct connections on: the address friends type in
+    pub direct_addr: String,
     pub test_built: bool,
     pub look: character::Look,
     pub look_spin: f32,
@@ -551,6 +553,7 @@ impl Stage {
             social_t: -100.0,
             pending_edits: HashMap::new(),
             join_code: String::new(),
+            direct_addr: String::new(),
             test_built: false,
             look: std::env::var("AETHER_LOOKSEED").ok().and_then(|v| v.parse().ok()).map(character::Look::random).or_else(character::Look::load).unwrap_or_else(|| {
                 let l = character::Look::random((date::now() * 1000.0) as u64);
@@ -2750,6 +2753,10 @@ impl EventHandler for Stage {
                         self.hotbar[self.slot] = AIR;
                     }
                     if std::env::var("AETHER_HOST").is_ok() {
+                        // test hook: AETHER_DIRECT also accepts direct connections
+                        if std::env::var("AETHER_DIRECT").is_ok() {
+                            self.cfg.direct_host = true;
+                        }
                         self.mp_open();
                     }
                     // test hooks: AETHER_NOHUD hides the HUD (F1), AETHER_SHOT takes a screenshot (F2)
@@ -3972,8 +3979,9 @@ impl EventHandler for Stage {
             return;
         }
         if self.screen == Screen::Multiplayer && self.focus == 3 {
-            if self.join_code.len() < 6 && c.is_ascii_alphanumeric() {
-                self.join_code.push(c.to_ascii_uppercase());
+            // a 6-letter code, or an address for a direct connection ("1.2.3.4", "name.org:25570")
+            if self.join_code.len() < 60 && (c.is_ascii_alphanumeric() || ".:-[]".contains(c)) {
+                self.join_code.push(c);
             }
             return;
         }
@@ -4033,7 +4041,7 @@ impl EventHandler for Stage {
                 }
                 KeyCode::Enter | KeyCode::KpEnter => {
                     let c = self.join_code.clone();
-                    if c.len() == 6 {
+                    if menu::joinable(&c) {
                         self.mp_join(&c);
                     }
                     return;
