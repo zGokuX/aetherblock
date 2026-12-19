@@ -1,3 +1,8 @@
+v0.23.2 - Bent elbow
+- Characters now bend the right elbow when they hold something: the forearm comes up in front of the chest and the item is held high, gripped by the handle
+- Swords stand up and slightly forward with the guard just above the fist; torches stand upright with the stick in the fist; pickaxes, axes and shovels stand upright in front
+- The elbow straightens while chopping or slashing, while swimming, waving, raising the shield or drawing the bow
+
 v0.23.1 - Gripped by the handle
 - Seen from outside, swords, pickaxes, axes, shovels and hoes are now gripped by the handle: the handle goes through the fist instead of the item floating in front of the hand
 - Torches are held by the stick, with the flame just above the fist

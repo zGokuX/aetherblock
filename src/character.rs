@@ -1902,13 +1902,15 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
         let mut twist = 0.0;
         if side > 0.0 && pose.hold != hold::NONE {
             let calm = (1.0 - pose.sit * 0.5) * (1.0 - swim) * (1.0 - i_stretch) * (1.0 - i_scratch) * (1.0 - i_sky) * (1.0 - pose.wave.min(1.0));
-            let (hr, ho, ht) = match pose.hold {
-                hold::BLOCK => (0.42, 0.0, 0.0),
-                hold::TORCH => (0.55, 0.06, -0.1),
-                hold::SWORD => (0.5, 0.1, -0.15),
-                hold::TOOL => (0.35, 0.06, -0.1),
-                hold::BOW => (0.2, 0.0, 0.0),
-                _ => (0.25, 0.0, 0.0),
+            // the upper arm only comes forward a little: the elbow (see `elbow`) does the rest
+            let hr = hold_shoulder(pose.hold);
+            let (ho, ht) = match pose.hold {
+                hold::BLOCK => (0.04, 0.0),
+                hold::TORCH => (0.08, -0.1),
+                hold::SWORD => (0.1, -0.12),
+                hold::TOOL => (0.08, -0.1),
+                hold::BOW => (0.0, 0.0),
+                _ => (0.04, 0.0),
             };
             rot += hr * calm * (1.0 - walk.abs() * 0.5);
             out += ho * calm;
@@ -1995,6 +1997,57 @@ fn emit_part(p: &Part, m: &Mat4, light: (f32, f32), ex: u8, v: &mut Vec<f32>, ix
     }
 }
 
+/// how far the right upper arm comes forward at rest for what the hand holds
+pub fn hold_shoulder(hold: u8) -> f32 {
+    match hold {
+        hold::SWORD | hold::TORCH => 0.42,
+        hold::TOOL => 0.3,
+        hold::BLOCK => 0.35,
+        hold::BOW => 0.15,
+        hold::NONE | hold::SHIELD => 0.0,
+        _ => 0.3,
+    }
+}
+
+/// how far the right elbow bends at rest for what the hand holds (radians, forward)
+pub fn hold_elbow(hold: u8) -> f32 {
+    match hold {
+        hold::SWORD | hold::TORCH => 1.25,
+        hold::TOOL => 0.95,
+        hold::BLOCK => 1.05,
+        hold::ITEM => 0.9,
+        hold::BOW => 0.35,
+        _ => 0.0,
+    }
+}
+
+/// the right elbow bend now: the rest bend, eased off while swimming, sitting or shooting,
+/// and straightened by chops and slashes
+pub fn elbow(pose: &Pose) -> f32 {
+    let mut e = hold_elbow(pose.hold) * (1.0 - pose.swim.clamp(0.0, 1.0)) * (1.0 - pose.sit * 0.4) * (1.0 - pose.aim) * (1.0 - pose.guard) * (1.0 - pose.wave.min(1.0));
+    if pose.idle >= idle::P_LOOK {
+        e *= 1.0 - pose.idle_k.clamp(0.0, 1.0);
+    }
+    if pose.swing > 0.0 && (pose.hold == hold::SWORD || pose.hold == hold::TOOL) {
+        let s = ((1.0 - pose.swing).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
+        e *= 1.0 - s * 0.7;
+    }
+    e
+}
+
+/// the right forearm: the arm's frame bent at the elbow (arm units, the elbow 4.9 below the shoulder)
+fn forearm(arm: Mat4, bend: f32) -> Mat4 {
+    if bend == 0.0 {
+        return arm;
+    }
+    arm * Mat4::from_translation(Vec3::new(0.0, -4.9, 0.0)) * Mat4::from_rotation_x(bend) * Mat4::from_translation(Vec3::new(0.0, 4.9, 0.0))
+}
+
+/// parts of the right arm below the elbow
+fn below_elbow(p: &Part) -> bool {
+    p.bone == Bone::ArmR && p.local.transform_point3(Vec3::new(0.0, (p.mn[1] + p.mx[1]) * 0.5, 0.0)).y < -4.9
+}
+
 fn bone_index(b: Bone) -> usize {
     match b {
         Bone::Body => 0,
@@ -2012,11 +2065,14 @@ fn bone_index(b: Bone) -> usize {
 /// whole posed character. `base` maps model space (feet at origin, facing -Z, 1 unit = 1 block) into the world
 pub fn build(skin: &Skin, pose: &Pose, base: Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
     let mats = bone_mats(pose, base * Mat4::from_scale(Vec3::splat(1.0 / 16.0)));
+    let bend = elbow(pose);
+    let fore = forearm(mats[4], bend);
     for p in &skin.parts {
         if p.bone == Bone::FpExt {
             continue;
         }
-        emit_part(p, &mats[bone_index(p.bone)], light, pose.expr, v, ix);
+        let m = if bend != 0.0 && below_elbow(p) { &fore } else { &mats[bone_index(p.bone)] };
+        emit_part(p, m, light, pose.expr, v, ix);
     }
 }
 
@@ -2096,7 +2152,7 @@ pub fn armor_geom(code: u8, pose: &Pose, base: Mat4, light: (f32, f32), v: &mut 
 /// frame of the right fist in world space (block units): origin in the fist, -Z forward, +Y up
 /// when the arm hangs down, so held items follow every swing of the arm
 pub fn hand_frame(pose: &Pose, base: Mat4) -> Mat4 {
-    let m = bone_mats(pose, base * Mat4::from_scale(Vec3::splat(1.0 / 16.0)))[4];
+    let m = forearm(bone_mats(pose, base * Mat4::from_scale(Vec3::splat(1.0 / 16.0)))[4], elbow(pose));
     let p = m.transform_point3(Vec3::new(0.0, -10.2, -0.4));
     let k = base.x_axis.truncate().length();
     Mat4::from_cols(

@@ -4331,11 +4331,13 @@ pub fn held_item_3p(item: survival::Item, pose: &character::Pose, base: Mat4, li
     // how each kind of item sits in the fist: tilt forward, then a shift (in, along the arm,
     // back) that puts the handle through the fist
     let adj = match pose.hold {
-        character::hold::TORCH => [-0.55, 0.12, 0.12, -0.05], // upright, the stick in the fist
-        character::hold::SWORD => [-0.75, 0.18, 0.15, -0.1], // blade forward and up, grip in the fist
-        character::hold::TOOL => [-0.5, 0.18, 0.15, -0.1],   // head up in front, handle in the fist
+        character::hold::TORCH => [0.0, 0.18, -0.1, -0.05], // upright, the stick in the fist
+        character::hold::SWORD => [-0.1, 0.23, -0.23, -0.1], // blade up and a little forward, grip in the fist
+        character::hold::TOOL => [0.25, 0.23, -0.23, -0.1], // head up in front, handle in the fist
         _ => [0.0, 0.0, 0.0, 0.0],
     };
+    // undo the resting bend of shoulder and elbow so the item keeps its angle in the world
+    let adj = [adj[0] - character::hold_shoulder(pose.hold) - character::hold_elbow(pose.hold), adj[1], adj[2], adj[3]];
     let hand = hand * Mat4::from_translation(Vec3::new(adj[3], adj[1], adj[2])) * Mat4::from_rotation_x(adj[0]);
     let start = v.len();
     item_geom_any(item, light, v, ix);
