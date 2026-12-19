@@ -462,7 +462,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
                     break;
                 }
                 let sel = st.friend_sel.as_deref() == Some(f.name.as_str());
-                let status = if !f.online { "Offline".to_string() } else if let Some(w) = &f.world { if f.room.is_some() { format!("In {} - open", w) } else { f.status.clone() } } else { f.status.clone() };
+                let status = if !f.online { crate::ui::offline_text(f.seen) } else if let Some(w) = &f.world { if f.room.is_some() { format!("In {} - open", w) } else { f.status.clone() } } else { f.status.clone() };
                 let dot = if f.online { [0.35, 1.0, 0.45, 1.0] } else { [0.45, 0.45, 0.5, 1.0] };
                 v.push(Item { x, y: y + 2.0 * u, w: 5.0 * u, h: 5.0 * u, kind: Kind::Swatch(dot) });
                 v.push(Item { x: x + 8.0 * u, y, w: 1.0, h: 0.0, kind: Kind::Label(f.name.clone(), u, if sel { [0.5, 0.95, 1.0, 1.0] } else if f.online { [1.0, 1.0, 1.0, 1.0] } else { [0.65, 0.65, 0.75, 0.95] }) });
@@ -552,7 +552,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
             let inside: Vec<String> = here_list.iter().map(|p| p.1.to_lowercase()).collect();
             for (i, f) in st.social.friends.iter().enumerate().take(10) {
                 let here = inside.contains(&f.name.to_lowercase());
-                let status = if here { "In your world".to_string() } else if f.online { f.status.clone() } else { "Offline".to_string() };
+                let status = if here { "In your world".to_string() } else if f.online { f.status.clone() } else { crate::ui::offline_text(f.seen) };
                 v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label(f.name.clone(), u * 1.2, if f.online { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 0.9] }) });
                 v.push(Item { x: cx - lw * 0.5, y: y + 11.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(status, (u * 0.75).max(1.0), [0.7, 0.75, 0.9, 0.9]) });
                 v.push(Item { x: cx + lw * 0.5 - 70.0 * u, y, w: 70.0 * u, h: rh, kind: Kind::Button("Invite".into(), Act::InviteFriend(i), !here) });
@@ -598,7 +598,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
                         y += 20.0 * u;
                     }
                     for (i, f) in fr.into_iter().take(8 - rows.min(4)) {
-                        let status = if !f.online { "Offline".to_string() } else if let Some(w) = &f.world { if f.room.is_some() { format!("Playing {} - open to friends", w) } else { f.status.clone() } } else { f.status.clone() };
+                        let status = if !f.online { crate::ui::offline_text(f.seen) } else if let Some(w) = &f.world { if f.room.is_some() { format!("Playing {} - open to friends", w) } else { f.status.clone() } } else { f.status.clone() };
                         v.push(Item { x: cx - lw * 0.5, y, w: 1.0, h: 0.0, kind: Kind::Label(f.name.clone(), u * 1.2, if f.online { [1.0, 1.0, 1.0, 1.0] } else { [0.6, 0.6, 0.7, 0.9] }) });
                         v.push(Item { x: cx - lw * 0.5, y: y + 11.0 * u, w: 1.0, h: 0.0, kind: Kind::Label(status, (u * 0.75).max(1.0), [0.7, 0.75, 0.9, 0.9]) });
                         if f.online && f.room.is_some() {

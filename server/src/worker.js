@@ -275,7 +275,7 @@ export default {
           const other = r.a === me.id ? r.bn : r.an;
           if (r.status === "accepted") {
             const online = r.last_seen && r.last_seen > now() - ONLINE_SECS;
-            friends.push({ name: other, online: !!online, status: online ? r.pst : "offline", room: online ? r.room : null, world: online ? r.world : null, unread: unread[other] || 0 });
+            friends.push({ name: other, online: !!online, status: online ? r.pst : "offline", room: online ? r.room : null, world: online ? r.world : null, unread: unread[other] || 0, seen: r.last_seen ? Math.max(0, now() - r.last_seen) : null });
           } else if (r.b === me.id) incoming.push(other);
           else outgoing.push(other);
         }

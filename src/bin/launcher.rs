@@ -84,6 +84,8 @@ struct Friend {
     status: String,
     room: Option<String>,
     world: Option<String>,
+    /// when they were last online (None: never, or an old server)
+    seen: Option<std::time::Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -575,6 +577,7 @@ impl Launcher {
                     status: f["status"].as_str().unwrap_or("").into(),
                     room: f["room"].as_str().map(|x| x.to_string()),
                     world: f["world"].as_str().map(|x| x.to_string()),
+                    seen: ui::seen_instant(f["seen"].as_u64()),
                 });
             }
             s.incoming = j["incoming"].as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
@@ -1178,7 +1181,7 @@ impl EventHandler for Launcher {
                 let st = match (&f.world, f.online) {
                     (Some(wn), true) if f.room.is_some() => format!("Playing {} - open to friends", wn),
                     (_, true) => f.status.clone(),
-                    _ => "Offline".to_string(),
+                    _ => ui::offline_text(f.seen),
                 };
                 fg.text_s(&st, fxx + 8.0 * u, fy + 9.0 * u, u * 0.7, [0.7, 0.75, 0.9, 0.9]);
                 if let (Some(room), true) = (&f.room, f.online) {
@@ -1333,7 +1336,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 11;
+const LAUNCHER_BUILD: u32 = 12;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.

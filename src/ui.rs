@@ -140,3 +140,30 @@ impl Batch {
         s.chars().count() as f32 * 6.0 * scale - scale
     }
 }
+
+/// "Last online 5 minutes ago" for a friend who was last seen `secs` seconds ago
+pub fn last_online(secs: u64) -> String {
+    let (n, unit) = match secs {
+        s if s < 60 => return "Last online just now".to_string(),
+        s if s < 3600 => (s / 60, "minute"),
+        s if s < 86_400 => (s / 3600, "hour"),
+        s if s < 7 * 86_400 => (s / 86_400, "day"),
+        s if s < 30 * 86_400 => (s / (7 * 86_400), "week"),
+        s if s < 365 * 86_400 => (s / (30 * 86_400), "month"),
+        s => (s / (365 * 86_400), "year"),
+    };
+    format!("Last online {} {}{} ago", n, unit, if n == 1 { "" } else { "s" })
+}
+
+/// when a friend was last online, from the seconds the server reported, so it keeps counting
+pub fn seen_instant(ago: Option<u64>) -> Option<std::time::Instant> {
+    ago.and_then(|a| std::time::Instant::now().checked_sub(std::time::Duration::from_secs(a)))
+}
+
+/// status line for an offline friend
+pub fn offline_text(seen: Option<std::time::Instant>) -> String {
+    match seen {
+        Some(t) => last_online(t.elapsed().as_secs()),
+        None => "Offline".to_string(),
+    }
+}

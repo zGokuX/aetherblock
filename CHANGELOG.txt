@@ -1,3 +1,8 @@
+v0.24.0 - Last online
+- The friends list (in the game and in the launcher) now shows when an offline friend was last online: "Last online just now", "5 minutes ago", "3 hours ago", "2 days ago", "1 week ago", "4 months ago", "1 year ago"
+- The time keeps counting while the list is open
+- Launcher build 12 (it updates itself)
+
 v0.23.2 - Bent elbow
 - Characters now bend the right elbow when they hold something: the forearm comes up in front of the chest and the item is held high, gripped by the handle
 - Swords stand up and slightly forward with the guard just above the fist; torches stand upright with the stick in the fist; pickaxes, axes and shovels stand upright in front

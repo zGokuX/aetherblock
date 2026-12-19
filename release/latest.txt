@@ -1,13 +1,18 @@
-version=0.23.2
-file=AetherBlock-0.23.2-Windows.exe
-size=4870656
-launcher=11
-launcher_file=AetherBlock-Launcher-11-Windows.exe
-file_linux=AetherBlock-0.23.2-Linux
-size_linux=5065640
-launcher_linux=11
-launcher_file_linux=AetherBlock-Launcher-11-Linux
+version=0.24.0
+file=AetherBlock-0.24.0-Windows.exe
+size=4871168
+launcher=12
+launcher_file=AetherBlock-Launcher-12-Windows.exe
+file_linux=AetherBlock-0.24.0-Linux
+size_linux=5063992
+launcher_linux=12
+launcher_file_linux=AetherBlock-Launcher-12-Linux
 ---
+v0.24.0 - Last online
+- The friends list (in the game and in the launcher) now shows when an offline friend was last online: "Last online just now", "5 minutes ago", "3 hours ago", "2 days ago", "1 week ago", "4 months ago", "1 year ago"
+- The time keeps counting while the list is open
+- Launcher build 12 (it updates itself)
+
 v0.23.2 - Bent elbow
 - Characters now bend the right elbow when they hold something: the forearm comes up in front of the chest and the item is held high, gripped by the handle
 - Swords stand up and slightly forward with the guard just above the fist; torches stand upright with the stick in the fist; pickaxes, axes and shovels stand upright in front

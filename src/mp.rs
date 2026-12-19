@@ -61,6 +61,8 @@ pub struct FriendInfo {
     pub world: Option<String>,
     /// messages from them not read yet
     pub unread: u32,
+    /// when they were last online (None: never, or an old server)
+    pub seen: Option<std::time::Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -105,6 +107,7 @@ pub fn fetch_social(s: &net::Session) -> SocialData {
                 room: f["room"].as_str().map(|x| x.to_string()),
                 world: f["world"].as_str().map(|x| x.to_string()),
                 unread: f["unread"].as_u64().unwrap_or(0) as u32,
+                seen: crate::ui::seen_instant(f["seen"].as_u64()),
             });
         }
         d.incoming = j["incoming"].as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
