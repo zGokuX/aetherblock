@@ -346,6 +346,8 @@ pub struct ItemEnt {
     vel: Vec3,
     age: f32,
     spin: f32,
+    /// thrown away by the player: only picked up again by walking onto it
+    thrown: bool,
 }
 
 pub struct AutoTune {
@@ -2067,25 +2069,34 @@ impl Stage {
         }
     }
 
-    fn drop_item(&mut self) {
+    /// Q: throw what you hold (one, or the whole stack with Ctrl) - blocks, tools, food, anything
+    fn drop_item(&mut self, whole: bool) {
         let (item, count, dur) = if self.survival {
             let Some(s) = self.inv.slots[self.slot] else { return };
-            self.inv.consume(self.slot);
-            (s.item, 1, s.dur)
+            let n = if whole { s.count } else { 1 };
+            for _ in 0..n {
+                self.inv.consume(self.slot);
+            }
+            (s.item, n, s.dur)
         } else {
-            let id = self.hotbar[self.slot];
-            if id == AIR {
+            let it = self.held_item();
+            if it == 0 {
                 return;
             }
-            self.hotbar[self.slot] = AIR;
-            (id as survival::Item, 1, 0)
+            if self.hot_items[self.slot] != 0 {
+                self.hot_items[self.slot] = 0;
+            } else {
+                self.hotbar[self.slot] = AIR;
+            }
+            (it, 1, survival::max_durability(it))
         };
         self.sync_hotbar();
         let dir = self.player.look_dir();
         let pos = self.player.eye() + dir * 0.4 - Vec3::new(0.0, 0.3, 0.0);
-        let vel = dir * 5.5 + Vec3::new(0.0, 2.0, 0.0) + self.player.vel * 0.5;
+        let vel = dir * 7.5 + Vec3::new(0.0, 2.5, 0.0) + self.player.vel * 0.5;
         let spin = self.rand() * 6.0;
-        self.items.push(ItemEnt { id: item, count, dur, pos, vel, age: 0.0, spin });
+        // thrown things can't be picked up again for 2 seconds (age starts below zero)
+        self.items.push(ItemEnt { id: item, count, dur, pos, vel, age: -0.8, spin, thrown: true });
         self.swing = 1.0;
         self.audio.play(Sfx::Whoosh, 0.35);
         self.say("Dropped");
@@ -2099,7 +2110,7 @@ impl Stage {
         let vel = Vec3::new(self.rand() * 3.0 - 1.5, 3.0 + self.rand() * 1.5, self.rand() * 3.0 - 1.5);
         let spin = self.rand() * 6.0;
         let dur = survival::max_durability(item);
-        self.items.push(ItemEnt { id: item, count, dur, pos: at, vel, age: 0.6, spin });
+        self.items.push(ItemEnt { id: item, count, dur, pos: at, vel, age: 0.6, spin, thrown: false });
     }
 
     fn update_items(&mut self, dt: f32) {
@@ -2129,9 +2140,9 @@ impl Stage {
             let room = if self.survival {
                 self.inv.slots.iter().any(|s| s.is_none() || s.map(|s| s.item == it.id && s.count < survival::stack_max(it.id)).unwrap_or(false))
             } else {
-                self.hotbar.iter().any(|&h| h == AIR) && survival::is_block(it.id)
+                (0..9).any(|k| self.hotbar[k] == AIR && self.hot_items[k] == 0)
             };
-            if it.age > 1.2 && room && !dead && d < 2.6 {
+            if it.age > 1.2 && room && !dead && d < if it.thrown { 1.0 } else { 2.6 } {
                 // magnet toward the player
                 it.vel = it.vel * 0.85 + to.normalize_or_zero() * 9.0 * 0.15;
                 if d < 0.7 {
@@ -2193,8 +2204,12 @@ impl Stage {
                 }
                 self.say(&format!("+{} {}", it.count - left, survival::name(it.id)));
                 self.sync_hotbar();
-            } else if let Some(slot) = self.hotbar.iter().position(|&h| h == AIR) {
-                self.hotbar[slot] = it.id as BlockId;
+            } else if let Some(slot) = (0..9).find(|&k| self.hotbar[k] == AIR && self.hot_items[k] == 0) {
+                if survival::is_block(it.id) {
+                    self.hotbar[slot] = it.id as BlockId;
+                } else {
+                    self.hot_items[slot] = it.id;
+                }
                 self.audio.play(Sfx::Pop, 0.7);
                 self.say(survival::name(it.id));
             }
@@ -2386,7 +2401,7 @@ impl Stage {
         let dir = self.player.look_dir();
         let pos = self.player.eye() + dir * 0.4 - Vec3::new(0.0, 0.3, 0.0);
         let vel = dir * 4.0 + Vec3::new(0.0, 2.0, 0.0);
-        self.items.push(ItemEnt { id: c.item, count: c.count, dur: c.dur, pos, vel, age: 0.0, spin: 0.0 });
+        self.items.push(ItemEnt { id: c.item, count: c.count, dur: c.dur, pos, vel, age: -0.8, spin: 0.0, thrown: true });
     }
 
     /// the creative palette: every placeable block, then every item
@@ -2677,6 +2692,10 @@ impl EventHandler for Stage {
                     }
                     // test hooks: AETHER_NOHUD hides the HUD (F1), AETHER_SHOT takes a screenshot (F2)
                     self.hide_hud |= std::env::var("AETHER_NOHUD").is_ok();
+                    // test hook: AETHER_DROP=n throws what you hold n times (Q)
+                    for _ in 0..std::env::var("AETHER_DROP").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) {
+                        self.drop_item(false);
+                    }
                     self.shot_pending |= std::env::var("AETHER_SHOT").is_ok();
                     if let Ok(s) = std::env::var("AETHER_SCREEN") {
                         self.screen = match s.as_str() {
@@ -4049,7 +4068,8 @@ impl EventHandler for Stage {
             KeyCode::T => self.time_fast = self.mp_role() != Some(mp::Role::Client) && !self.survival,
             KeyCode::Q => {
                 if self.screen == Screen::Playing {
-                    self.drop_item();
+                    let ctrl = _m.ctrl;
+                    self.drop_item(ctrl);
                 }
             }
             KeyCode::Equal | KeyCode::KpAdd => {

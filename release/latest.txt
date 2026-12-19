@@ -1,13 +1,18 @@
-version=0.25.0
-file=AetherBlock-0.25.0-Windows.exe
+version=0.25.1
+file=AetherBlock-0.25.1-Windows.exe
 size=4901888
 launcher=12
 launcher_file=AetherBlock-Launcher-12-Windows.exe
-file_linux=AetherBlock-0.25.0-Linux
-size_linux=5135992
+file_linux=AetherBlock-0.25.1-Linux
+size_linux=5129224
 launcher_linux=12
 launcher_file_linux=AetherBlock-Launcher-12-Linux
 ---
+v0.25.1 - Drop anything
+- Q now throws anything you hold, in creative too: tools, swords, bows, food and every other item, not only blocks (in creative an item thrown away can be picked up again into a free hotbar slot)
+- Ctrl+Q throws the whole stack
+- Thrown things fly a bit further and are no longer pulled straight back into your hands: walk onto them to pick them up again (things dropped by mined blocks and creatures are still collected from a distance)
+
 v0.25.0 - Screenshots and hidden HUD
 - F1 hides the HUD while playing: hotbar, hearts, hand, crosshair, block outline, compass and name labels disappear, for clean views and screenshots. Press F1 again to bring it back
 - F2 takes a screenshot of the game window and saves it as a PNG in the "screenshots" folder of the game (next to the launcher), named with the date and time; a short message says where it went

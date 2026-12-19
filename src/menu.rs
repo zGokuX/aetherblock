@@ -691,7 +691,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
                         ("Middle Click", "Pick block"),
                         ("1-9 / Wheel", "Select hotbar slot"),
                         ("E", "Block menu"),
-                        ("Q", "Drop held block"),
+                        ("Q / Ctrl+Q", "Drop one / drop stack"),
                         ("F", "Toggle flight"),
                         ("T (hold)", "Fast time"),
                         ("F3/F6/F11", "Debug / Save / Fullscreen"),
