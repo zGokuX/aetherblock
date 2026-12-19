@@ -2649,6 +2649,7 @@ impl EventHandler for Stage {
                             "character" => Screen::Character,
                             "video" => Screen::Settings(menu::Tab::Video),
                             "audio" => Screen::Settings(menu::Tab::Audio),
+                            "controls" => Screen::Settings(menu::Tab::Controls),
                             "inv" => Screen::Inventory,
                             "chest" => {
                                 let p = [self.player.pos.x as i32, self.player.pos.y as i32 + 40, self.player.pos.z as i32];
@@ -2718,6 +2719,7 @@ impl EventHandler for Stage {
         }
         if self.spawned && (self.current_world.is_some() || self.mp.is_some() || std::env::var("AETHER_AUTOPLAY").is_ok()) {
             let before = self.player.pos;
+            self.player.auto_jump = self.cfg.auto_jump;
             let impact = self.player.update(&self.world, inp, dt);
             {
                 let pl = &self.player;

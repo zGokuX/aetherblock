@@ -12,6 +12,8 @@ pub struct Settings {
     pub god_rays: bool,
     pub particles: bool,
     pub view_bob: bool,
+    /// walk up one-block steps without pressing jump
+    pub auto_jump: bool,
     pub fullscreen: bool,
     pub show_fps: bool,
     pub vsync_hint: bool,
@@ -39,6 +41,7 @@ impl Default for Settings {
             god_rays: true,
             particles: true,
             view_bob: true,
+            auto_jump: true,
             fullscreen: false,
             show_fps: true,
             vsync_hint: true,
@@ -123,6 +126,7 @@ impl Settings {
                 "god_rays" => s.god_rays = b,
                 "particles" => s.particles = b,
                 "view_bob" => s.view_bob = b,
+                "auto_jump" => s.auto_jump = b,
                 "fullscreen" => s.fullscreen = b,
                 "show_fps" => s.show_fps = b,
                 "master" => s.master = f.unwrap_or(s.master).clamp(0.0, 1.0),
@@ -140,9 +144,9 @@ impl Settings {
 
     pub fn save(&self) {
         let txt = format!(
-            "render_distance={}\nfov={}\nsensitivity={}\ninvert_y={}\nshadows={}\nshadow_quality={}\nbloom={}\ngod_rays={}\nparticles={}\nview_bob={}\nfullscreen={}\nshow_fps={}\nmaster={}\nsfx={}\nambient={}\nmusic={}\nquality={}\nauto_done={}\nmax_fps={}\n",
+            "render_distance={}\nfov={}\nsensitivity={}\ninvert_y={}\nshadows={}\nshadow_quality={}\nbloom={}\ngod_rays={}\nparticles={}\nview_bob={}\nfullscreen={}\nshow_fps={}\nmaster={}\nsfx={}\nambient={}\nmusic={}\nquality={}\nauto_done={}\nmax_fps={}\nauto_jump={}\n",
             self.render_distance, self.fov, self.sensitivity, self.invert_y, self.shadows, self.shadow_quality, self.bloom, self.god_rays,
-            self.particles, self.view_bob, self.fullscreen, self.show_fps, self.master, self.sfx, self.ambient, self.music, self.quality, self.auto_done, self.max_fps
+            self.particles, self.view_bob, self.fullscreen, self.show_fps, self.master, self.sfx, self.ambient, self.music, self.quality, self.auto_done, self.max_fps, self.auto_jump
         );
         let _ = std::fs::write(path(), txt);
     }

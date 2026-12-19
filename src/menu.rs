@@ -34,6 +34,7 @@ pub enum ToggleId {
     Fullscreen,
     ShowFps,
     InvertY,
+    AutoJump,
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -189,6 +190,7 @@ fn toggle_value(st: &Stage, id: ToggleId) -> (bool, &'static str) {
         ToggleId::Fullscreen => (c.fullscreen, "Fullscreen"),
         ToggleId::ShowFps => (c.show_fps, "Show FPS"),
         ToggleId::InvertY => (c.invert_y, "Invert Mouse Y"),
+        ToggleId::AutoJump => (c.auto_jump, "Auto-Jump"),
     }
 }
 
@@ -206,6 +208,7 @@ fn flip_toggle(st: &mut Stage, id: ToggleId) {
         ToggleId::Fullscreen => c.fullscreen = !c.fullscreen,
         ToggleId::ShowFps => c.show_fps = !c.show_fps,
         ToggleId::InvertY => c.invert_y = !c.invert_y,
+        ToggleId::AutoJump => c.auto_jump = !c.auto_jump,
     }
 }
 
@@ -674,6 +677,8 @@ pub fn items(st: &Stage) -> Vec<Item> {
                 Tab::Controls => {
                     slider(&mut v, left, y, SliderId::Sens);
                     toggle(&mut v, rightx, y, ToggleId::InvertY);
+                    y += rh + gap;
+                    toggle(&mut v, left, y, ToggleId::AutoJump);
                     y += rh + gap * 2.0;
                     let lines = [
                         ("W A S D", "Move"),
@@ -690,18 +695,22 @@ pub fn items(st: &Stage) -> Vec<Item> {
                         ("F", "Toggle flight"),
                         ("T (hold)", "Fast time"),
                         ("F3 / F6 / F11", "Debug / Save / Fullscreen"),
-                        ("F5", "Camera: first / third person"),
+                        ("F5", "Camera: 1st / 3rd person"),
                         ("M", "Map"),
                         ("Shift", "Get off a horse"),
                         ("Right Click", "Trade / feed / ride / sleep"),
                         ("Esc", "Pause menu"),
                     ];
-                    for (k, d) in lines {
-                        v.push(Item { x: cx - 4.0 * u, y, w: -1.0, h: 0.0, kind: Kind::Label(k.to_string(), u, [0.6, 0.95, 1.0, 1.0]) });
-                        v.push(Item { x: cx + 4.0 * u, y, w: 1.0, h: 0.0, kind: Kind::Label(d.to_string(), u, [1.0, 1.0, 1.0, 0.9]) });
-                        y += 10.0 * u;
+                    // two columns so the list fits inside the panel
+                    let half = lines.len().div_ceil(2);
+                    let ts = (u * 0.7).max(1.0);
+                    for (i, (k, d)) in lines.iter().enumerate() {
+                        let x0 = if i < half { left + 2.0 * u } else { rightx - 8.0 * u };
+                        let ry = y + (i % half) as f32 * 9.0 * u;
+                        v.push(Item { x: x0 + 44.0 * u, y: ry, w: -1.0, h: 0.0, kind: Kind::Label(k.to_string(), ts, [0.6, 0.95, 1.0, 1.0]) });
+                        v.push(Item { x: x0 + 48.0 * u, y: ry, w: 1.0, h: 0.0, kind: Kind::Label(d.to_string(), ts, [1.0, 1.0, 1.0, 0.9]) });
                     }
-                    y += gap;
+                    y += half as f32 * 9.0 * u + gap;
                 }
             }
             y += gap * 2.0;

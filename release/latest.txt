@@ -1,13 +1,17 @@
-version=0.24.0
-file=AetherBlock-0.24.0-Windows.exe
-size=4871168
+version=0.24.1
+file=AetherBlock-0.24.1-Windows.exe
+size=4868608
 launcher=12
 launcher_file=AetherBlock-Launcher-12-Windows.exe
-file_linux=AetherBlock-0.24.0-Linux
-size_linux=5063992
+file_linux=AetherBlock-0.24.1-Linux
+size_linux=5064384
 launcher_linux=12
 launcher_file_linux=AetherBlock-Launcher-12-Linux
 ---
+v0.24.1 - Auto-Jump option
+- New option in Options > Controls: "Auto-Jump" (on by default). Turn it off and walking into a one-block step no longer climbs it by itself: press Space to jump. Slabs and stairs are still climbed by walking, and horses, camels and swimming keep stepping up as before
+- The list of keys in Options > Controls is now in two columns, so it fits inside the window and the Done button is always visible
+
 v0.24.0 - Last online
 - The friends list (in the game and in the launcher) now shows when an offline friend was last online: "Last online just now", "5 minutes ago", "3 hours ago", "2 days ago", "1 week ago", "4 months ago", "1 year ago"
 - The time keeps counting while the list is open

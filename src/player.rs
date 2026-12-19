@@ -19,6 +19,8 @@ pub struct Player {
     pub in_lava: bool,
     /// bumped into a wall horizontally during the last update
     pub hit_wall: bool,
+    /// climb one-block steps by walking into them (else only half steps: slabs, stairs)
+    pub auto_jump: bool,
     /// already overlapping a door leaf (e.g. it was closed on us): let us walk out
     inside_door: bool,
     pub head_in_lava: bool,
@@ -63,6 +65,7 @@ impl Player {
             head_in_water: false,
             in_lava: false,
             hit_wall: false,
+            auto_jump: true,
             inside_door: false,
             head_in_lava: false,
             bob: 0.0,
@@ -248,7 +251,8 @@ impl Player {
                     if axis != 1 && (was_ground || self.on_ground || self.in_water) && !self.flying {
                         let mut up = np;
                         up.y = self.pos.y.floor() + 1.0 + 0.001;
-                        if up.y - self.pos.y <= 1.01 && !self.collides(w, up) && !self.collides(w, Vec3::new(self.pos.x, up.y, self.pos.z)) {
+                        let max_step = if self.auto_jump || self.mount.is_some() || self.in_water { 1.01 } else { 0.55 };
+                        if up.y - self.pos.y <= max_step && !self.collides(w, up) && !self.collides(w, Vec3::new(self.pos.x, up.y, self.pos.z)) {
                             self.step_smooth -= up.y - self.pos.y;
                             self.pos = up;
                             continue;
@@ -352,6 +356,29 @@ mod tests {
             r.update(&w, Input { fwd: 1.0, right: 0.0, jump: false, down: false, sprint: false }, 1.0 / 60.0);
         }
         assert!(r.pos.z < 8.0, "closed door should block: {:?}", r.pos);
+    }
+
+    #[test]
+    fn auto_jump_can_be_turned_off() {
+        let walk = |auto: bool| {
+            let mut w = world_with_pool(0);
+            for z in -10..=6 {
+                for x in 6..=10 {
+                    w.set(x, 10, z, STONE); // a one-block step up to a terrace in front
+                }
+            }
+            let mut p = Player::new(Vec3::new(8.5, 10.0, 8.5));
+            p.auto_jump = auto;
+            p.yaw = 0.0; // facing -Z
+            for _ in 0..180 {
+                p.update(&w, Input { fwd: 1.0, right: 0.0, jump: false, down: false, sprint: false }, 1.0 / 60.0);
+            }
+            p.pos
+        };
+        let on = walk(true);
+        assert!(on.y > 10.9 && on.z < 6.5, "auto-jump climbs the step: {:?}", on);
+        let off = walk(false);
+        assert!(off.y < 10.1 && off.z > 7.0, "without auto-jump the step blocks: {:?}", off);
     }
 
     #[test]
