@@ -43,6 +43,7 @@ mod quests;
 mod outdoors;
 mod aether;
 mod profile;
+mod shots;
 
 use audio::{Amb, Audio, Sfx};
 use blocks::*;
@@ -180,6 +181,10 @@ struct Stage {
     pub hotbar: [BlockId; 9],
     /// creative: an item (bow, rod, boat...) in a hotbar slot instead of a block (0 = none)
     pub hot_items: [survival::Item; 9],
+    /// F1: the HUD (hotbar, hand, crosshair, texts) is hidden
+    pub hide_hud: bool,
+    /// F2 pressed: grab the next finished frame
+    pub shot_pending: bool,
     /// how far the shield is raised in first person (0..1)
     pub guard: f32,
     pub slot: usize,
@@ -462,6 +467,8 @@ impl Stage {
             time_fast: false,
             hotbar,
             hot_items: [0; 9],
+            hide_hud: false,
+            shot_pending: false,
             guard: 0.0,
             survival: false,
             inv: survival::Inventory::new(),
@@ -957,6 +964,32 @@ impl Stage {
         self.grabbed = g;
         window::set_cursor_grab(g);
         window::show_mouse(!g);
+    }
+
+    /// the HUD is hidden (F1) while playing
+    pub fn hud_hidden(&self) -> bool {
+        self.hide_hud && self.screen == Screen::Playing
+    }
+
+    /// F2: save the frame just drawn as a PNG; the file is written in the background
+    fn take_screenshot(&mut self) {
+        let (w, h) = (self.screen_size.0 as i32, self.screen_size.1 as i32);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let px = shots::grab(w, h);
+        let path = shots::file_name();
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.audio.play(Sfx::Click, 0.6);
+        let ok = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new("."))).is_ok();
+        if ok {
+            std::thread::spawn(move || {
+                let _ = std::fs::write(&path, shots::png(w as u32, h as u32, &px));
+            });
+            self.say(&format!("Screenshot saved: screenshots/{}", name));
+        } else {
+            self.say("Could not save the screenshot");
+        }
     }
 
     pub fn say(&mut self, s: &str) {
@@ -2642,6 +2675,9 @@ impl EventHandler for Stage {
                     if std::env::var("AETHER_HOST").is_ok() {
                         self.mp_open();
                     }
+                    // test hooks: AETHER_NOHUD hides the HUD (F1), AETHER_SHOT takes a screenshot (F2)
+                    self.hide_hud |= std::env::var("AETHER_NOHUD").is_ok();
+                    self.shot_pending |= std::env::var("AETHER_SHOT").is_ok();
                     if let Ok(s) = std::env::var("AETHER_SCREEN") {
                         self.screen = match s.as_str() {
                             "pause" => Screen::Paused,
@@ -3096,8 +3132,8 @@ impl EventHandler for Stage {
             }
         }
 
-        // selection outline
-        if let Some(hit) = &self.target {
+        // selection outline (not with the HUD hidden)
+        if let Some(hit) = self.target.as_ref().filter(|_| !self.hud_hidden()) {
             let p = Vec3::new(hit.pos[0] as f32, hit.pos[1] as f32, hit.pos[2] as f32);
             let e = 0.004;
             let (bmn, bmx) = self.world.bounds_at(hit.pos, self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]));
@@ -3423,7 +3459,7 @@ impl EventHandler for Stage {
         }
 
         // held item (not while lying in bed)
-        if !self.in_menu() && self.cam_mode == 0 && self.sleep.is_none() {
+        if !self.in_menu() && self.cam_mode == 0 && self.sleep.is_none() && !self.hud_hidden() {
             let e = self.player.eye();
             let light = self.world.light(e.x.floor() as i32, e.y.floor() as i32, e.z.floor() as i32);
             let (na, nb) = self.build_held(light);
@@ -3600,7 +3636,7 @@ impl EventHandler for Stage {
                 uib.text(&r.name, sx - tw * 0.5, sy, s, [1.0, 1.0, 1.0, 0.95]);
             }
         }
-        {
+        if !self.hud_hidden() {
             let sc = menu::ui_scale(self);
             self.entity_labels(&mut uib, vp, w, h, sc);
             self.world_labels(&mut uib, vp, w, h);
@@ -3633,9 +3669,11 @@ impl EventHandler for Stage {
         }
         // text that must be above icons (tooltips)
         let mut top = Batch::default();
-        menu::draw_overlay(self, &mut top);
+        if !self.hud_hidden() {
+            menu::draw_overlay(self, &mut top);
+            self.hud_extras(&mut top);
+        }
         self.map_overlay(&mut top);
-        self.hud_extras(&mut top);
         if self.screen == Screen::Playing {
             self.portal_overlay(&mut top);
             // falling asleep: the screen darkens
@@ -3656,6 +3694,10 @@ impl EventHandler for Stage {
         }
 
         self.ctx.end_render_pass();
+        if self.shot_pending {
+            self.shot_pending = false;
+            self.take_screenshot();
+        }
         self.ctx.commit_frame();
     }
 
@@ -3979,6 +4021,8 @@ impl EventHandler for Stage {
                 Screen::Trade => self.close_trade(),
                 _ => {}
             },
+            KeyCode::F1 => self.hide_hud = !self.hide_hud,
+            KeyCode::F2 => self.shot_pending = true,
             KeyCode::F3 => self.show_debug = !self.show_debug,
             KeyCode::F5 => {
                 if self.screen == Screen::Playing {

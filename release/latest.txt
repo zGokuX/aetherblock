@@ -1,13 +1,18 @@
-version=0.24.1
-file=AetherBlock-0.24.1-Windows.exe
-size=4868608
+version=0.25.0
+file=AetherBlock-0.25.0-Windows.exe
+size=4901888
 launcher=12
 launcher_file=AetherBlock-Launcher-12-Windows.exe
-file_linux=AetherBlock-0.24.1-Linux
-size_linux=5064384
+file_linux=AetherBlock-0.25.0-Linux
+size_linux=5135992
 launcher_linux=12
 launcher_file_linux=AetherBlock-Launcher-12-Linux
 ---
+v0.25.0 - Screenshots and hidden HUD
+- F1 hides the HUD while playing: hotbar, hearts, hand, crosshair, block outline, compass and name labels disappear, for clean views and screenshots. Press F1 again to bring it back
+- F2 takes a screenshot of the game window and saves it as a PNG in the "screenshots" folder of the game (next to the launcher), named with the date and time; a short message says where it went
+- F1 and F2 are listed in Options > Controls
+
 v0.24.1 - Auto-Jump option
 - New option in Options > Controls: "Auto-Jump" (on by default). Turn it off and walking into a one-block step no longer climbs it by itself: press Space to jump. Slabs and stairs are still climbed by walking, and horses, camels and swimming keep stepping up as before
 - The list of keys in Options > Controls is now in two columns, so it fits inside the window and the Done button is always visible

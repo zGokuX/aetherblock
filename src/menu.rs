@@ -683,7 +683,7 @@ pub fn items(st: &Stage) -> Vec<Item> {
                     let lines = [
                         ("W A S D", "Move"),
                         ("Mouse", "Look around"),
-                        ("Space", "Jump / Swim up / Fly up"),
+                        ("Space", "Jump / swim / fly up"),
                         ("Ctrl or R", "Sprint"),
                         ("Shift", "Fly down"),
                         ("Left Click", "Break block"),
@@ -694,8 +694,10 @@ pub fn items(st: &Stage) -> Vec<Item> {
                         ("Q", "Drop held block"),
                         ("F", "Toggle flight"),
                         ("T (hold)", "Fast time"),
-                        ("F3 / F6 / F11", "Debug / Save / Fullscreen"),
+                        ("F3/F6/F11", "Debug / Save / Fullscreen"),
                         ("F5", "Camera: 1st / 3rd person"),
+                        ("F1", "Hide the HUD"),
+                        ("F2", "Screenshot"),
                         ("M", "Map"),
                         ("Shift", "Get off a horse"),
                         ("Right Click", "Trade / feed / ride / sleep"),
@@ -1074,13 +1076,20 @@ fn draw_items(st: &Stage, b: &mut Batch) {
 }
 
 pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
-    st.draw_compass(ui);
     let (w, h) = st.screen_size;
     let sc = ui_scale(st);
-
     if st.underwater_tint() {
         ui.rect(0.0, 0.0, w, h, [0.05, 0.25, 0.45, 0.18]);
     }
+    if st.hud_hidden() {
+        // F1: only short messages (like "Screenshot saved") are shown
+        let (m, since) = st.msg();
+        if since < 2.5 && !m.is_empty() {
+            centered(ui, &m.to_uppercase(), w * 0.5, h - 24.0 * sc, sc, [1.0, 1.0, 1.0, (2.5 - since).min(1.0)]);
+        }
+        return;
+    }
+    st.draw_compass(ui);
 
     if st.in_menu() {
         let dim = match st.screen {
