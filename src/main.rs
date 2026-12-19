@@ -2954,7 +2954,11 @@ impl EventHandler for Stage {
         };
         let (eye, dir) = if self.cam_mode > 0 && !preview_cam {
             let head = if self.sleep.is_some() { eye } else { self.player.eye() + Vec3::new(0.0, self.player.step_smooth, 0.0) };
-            let back = if self.cam_mode == 1 { -dir } else { dir };
+            let mut back = if self.cam_mode == 1 { -dir } else { dir };
+            // test hook: AETHER_CAMSIDE=<radians> turns the outside camera around the player
+            if let Some(a) = std::env::var("AETHER_CAMSIDE").ok().and_then(|v| v.parse::<f32>().ok()) {
+                back = glam::Mat3::from_rotation_y(a) * back;
+            }
             let want = 4.0;
             let mut dist = want;
             // a few parallel rays (the corners of the near plane) so the view never clips into a wall
@@ -2971,7 +2975,7 @@ impl EventHandler for Stage {
                 }
             }
             self.cam_dist += (dist - self.cam_dist) * if dist < self.cam_dist { 1.0 } else { (self.frame_dt * 6.0).min(1.0) };
-            (head + back * self.cam_dist, if self.cam_mode == 1 { dir } else { -dir })
+            (head + back * self.cam_dist, -back)
         } else {
             (eye, dir)
         };

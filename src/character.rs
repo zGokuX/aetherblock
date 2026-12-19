@@ -2056,9 +2056,7 @@ pub fn hand_frame(pose: &Pose, base: Mat4) -> Mat4 {
 
 /// first-person right arm: wrist at the origin, forearm along -Y, fist on top facing -Z (block units)
 pub fn fp_arm(skin: &Skin, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
-    let m = Mat4::from_scale(Vec3::splat(1.0 / 16.0)) * Mat4::from_translation(Vec3::new(0.0, -7.6, 0.0)) * Mat4::from_rotation_z(std::f32::consts::PI)
-        // as broad as the arms seen from outside
-        * Mat4::from_scale(Vec3::new(1.22, 1.0, 1.22));
+    let m = Mat4::from_scale(Vec3::splat(1.0 / 16.0)) * Mat4::from_translation(Vec3::new(0.0, -7.6, 0.0)) * Mat4::from_rotation_z(std::f32::consts::PI);
     for p in &skin.parts {
         if p.bone == Bone::ArmR || p.bone == Bone::FpExt {
             emit_part(p, &m, light, 0, v, ix);
