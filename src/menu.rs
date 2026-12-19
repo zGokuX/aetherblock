@@ -1973,6 +1973,7 @@ fn chest_overlay(st: &Stage, b: &mut Batch) {
 
 /// the join field holds a 6-letter room code or an address for a direct connection
 pub fn joinable(s: &str) -> bool {
-    let s = s.trim();
-    (s.len() == 6 && s.chars().all(|c| c.is_ascii_alphanumeric())) || (s.len() >= 3 && (s.contains('.') || s.contains(':')))
+    // anything typed: a 6-letter code goes through the AetherBlock server, the rest is an address
+    // ("localhost", "1.2.3.4", "myserver.org:25570")
+    !s.trim().is_empty()
 }

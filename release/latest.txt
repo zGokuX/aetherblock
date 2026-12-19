@@ -1,13 +1,16 @@
-version=0.28.1
-file=AetherBlock-0.28.1-Windows.exe
-size=5122048
+version=0.28.2
+file=AetherBlock-0.28.2-Windows.exe
+size=5135360
 launcher=14
 launcher_file=AetherBlock-Launcher-14-Windows.exe
-file_linux=AetherBlock-0.28.1-Linux
-size_linux=5326312
+file_linux=AetherBlock-0.28.2-Linux
+size_linux=5252968
 launcher_linux=14
 launcher_file_linux=AetherBlock-Launcher-14-Linux
 ---
+v0.28.2 - Join "localhost"
+- The Join button next to the code / IP field is enabled as soon as something is typed, so "localhost" and computer names work too (a 6-letter code still goes through the AetherBlock server)
+
 v0.28.1 - Server window stays open on errors
 - If the dedicated server can't start (not signed in, no world with that name, a crash), its window now stays open with the reason instead of closing at once
 - The launcher puts a "Start Server.bat" (Linux: start-server.sh) next to itself, ready to double-click
