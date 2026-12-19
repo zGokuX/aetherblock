@@ -976,6 +976,7 @@ fn read_fx(r: &mut R) -> Option<(u32, u8, Vec3, Vec3, String)> {
 pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) -> (crate::character::Pose, Mat4) {
     let mut pose = r.gait.pose(r.yaw, r.pitch, time + r.st.id as f32 * 1.7, r.st.id);
     pose.swing = r.swing;
+    pose.hold = crate::hold_kind(r.st.held as crate::survival::Item);
     pose.expr = crate::character::eye_expr(time + r.st.id as f32 * 2.3, r.st.id as f32, if r.still > 20.0 { 0.9 } else if r.still > 4.0 { 0.25 } else { 0.0 }, if r.talk > 0.0 { crate::character::talk_expr(time, r.st.id as f32) } else { 0 });
     let riding = r.st.flags & 8 != 0;
     if riding {

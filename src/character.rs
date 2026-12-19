@@ -1635,6 +1635,18 @@ pub fn blink_expr(t: f32, e: u8) -> u8 {
     }
 }
 
+/// what a character holds in the right hand (`Pose::hold`)
+pub mod hold {
+    pub const NONE: u8 = 0;
+    pub const BLOCK: u8 = 1;
+    pub const TORCH: u8 = 2;
+    pub const SWORD: u8 = 3;
+    pub const TOOL: u8 = 4;
+    pub const BOW: u8 = 5;
+    pub const ITEM: u8 = 6;
+    pub const SHIELD: u8 = 7;
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Pose {
     pub walk: f32,   // walk cycle phase
@@ -1664,6 +1676,8 @@ pub struct Pose {
     pub guard: f32,
     /// drawing a bow (0..1)
     pub aim: f32,
+    /// what the right hand holds, for the stance and the swing: see `hold::*`
+    pub hold: u8,
 }
 
 pub mod idle {
@@ -1859,7 +1873,8 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
             rot -= i_talk * (0.35 + g.max(0.0) * 0.55) * if side > 0.0 { 1.0 } else { 0.6 };
             out += i_talk * g.max(0.0) * 0.15;
         }
-        if side > 0.0 && pose.swing > 0.0 {
+        if side > 0.0 && pose.swing > 0.0 && pose.hold != hold::SWORD && pose.hold != hold::TOOL {
+            // a punch (empty hand, blocks, food): straight forward
             let s = (pose.swing * std::f32::consts::PI).sin();
             rot -= s * 1.5;
             out -= s * 0.25;
@@ -1882,12 +1897,50 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
             }
         }
         let mut rot = 2.0 * walk - rot;
+        // holding something: the forearm comes forward a little, different for every kind of item,
+        // and swords and tools have their own swing (a slash across the body, a chop from above)
+        let mut twist = 0.0;
+        if side > 0.0 && pose.hold != hold::NONE {
+            let calm = (1.0 - pose.sit * 0.5) * (1.0 - swim) * (1.0 - i_stretch) * (1.0 - i_scratch) * (1.0 - i_sky) * (1.0 - pose.wave.min(1.0));
+            let (hr, ho, ht) = match pose.hold {
+                hold::BLOCK => (0.42, 0.0, 0.0),
+                hold::TORCH => (0.55, 0.06, -0.1),
+                hold::SWORD => (0.5, 0.1, -0.15),
+                hold::TOOL => (0.35, 0.06, -0.1),
+                hold::BOW => (0.2, 0.0, 0.0),
+                _ => (0.25, 0.0, 0.0),
+            };
+            rot += hr * calm * (1.0 - walk.abs() * 0.5);
+            out += ho * calm;
+            twist += ht * calm;
+            if pose.swing > 0.0 {
+                let pi = std::f32::consts::PI;
+                let p = (1.0 - pose.swing).clamp(0.0, 1.0);
+                match pose.hold {
+                    hold::TOOL => {
+                        // lift it high over the shoulder, then strike down in front
+                        let lift = if p < 0.35 { (p / 0.35).powf(0.7) } else { 1.0 - ((p - 0.35) / 0.65).powf(0.6) };
+                        let hit = if p < 0.35 { 0.0 } else { ((p - 0.35) / 0.65 * pi).sin() };
+                        rot += lift * 2.3 + hit * 0.25;
+                        out += lift * 0.1;
+                    }
+                    hold::SWORD => {
+                        // raised out to the side, then a sweep across the body
+                        let s = (p * pi).sin();
+                        rot += s * 1.0;
+                        twist += s * (-0.9 + 2.0 * p) * 1.1;
+                        out += s * 0.15;
+                    }
+                    _ => {}
+                }
+            }
+        }
         // shield up in front of the chest; bow held out with both hands
         if side > 0.0 {
             rot = rot * (1.0 - pose.guard) + pose.guard * 1.35;
         }
         rot = rot * (1.0 - pose.aim) + pose.aim * if side > 0.0 { 1.5 } else { 1.35 };
-        chest * at(side * 6.25, 18.6, 0.0) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(1.22, 1.28, 1.22))
+        chest * at(side * 6.25, 18.6, 0.0) * Mat4::from_rotation_y(twist) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(1.22, 1.28, 1.22))
     };
     // the head keeps looking where it looks: it cancels the torso's twist and lean
     let head = chest

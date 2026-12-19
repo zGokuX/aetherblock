@@ -3235,6 +3235,7 @@ impl EventHandler for Stage {
                     pose.idle = 0;
                 }
                 pose.swing = self.swing;
+                pose.hold = hold_kind(self.held_item());
                 pose.guard = self.guard;
                 pose.aim = self.gear.draw.min(1.0).sqrt();
                 pose.expr = character::eye_expr(t, 7.0, 0.0, 0);
@@ -3443,15 +3444,31 @@ impl EventHandler for Stage {
             let guard = self.guard;
 
             let draw = self.gear.draw;
+            // the swing depends on what you hold: tools chop from above, swords sweep across
+            let hk = hold_kind(held_it);
+            let (mut kx, mut chop_y, mut chop_r, mut flat) = (1.0, 0.0, 0.0, 0.0);
+            if self.swing > 0.0 {
+                let p = (1.0 - self.swing).clamp(0.0, 1.0);
+                if hk == character::hold::TOOL {
+                    let lift = if p < 0.35 { (p / 0.35).powf(0.7) } else { 1.0 - ((p - 0.35) / 0.65).powf(0.6) };
+                    let hit = if p < 0.35 { 0.0 } else { ((p - 0.35) / 0.65 * pi).sin() };
+                    kx = 0.45;
+                    chop_y = lift * 0.16 - hit * 0.14;
+                    chop_r = lift * 0.7 - hit * 0.55;
+                } else if hk == character::hold::SWORD {
+                    kx = 1.7;
+                    flat = s1;
+                }
+            }
             let anim = Vec3::new(
-                -0.28 * s1 + ph.sin() * 0.025 * walk - lag.x * 0.35 - guard * 0.3 - draw * 0.22,
-                0.16 * s2 - (ph.cos()).abs() * 0.03 * walk + breathe - self.equip * 0.45 - pl * 0.06 - lag.y * 0.3 + guard * 0.12 + draw * 0.1,
+                -0.28 * s1 * kx + ph.sin() * 0.025 * walk - lag.x * 0.35 - guard * 0.3 - draw * 0.22,
+                0.16 * s2 + chop_y - (ph.cos()).abs() * 0.03 * walk + breathe - self.equip * 0.45 - pl * 0.06 - lag.y * 0.3 + guard * 0.12 + draw * 0.1,
                 -0.3 * s3 + pl * 0.08 + guard * 0.12 + draw * 0.18 + if draw >= 1.0 { (t * 40.0).sin() * 0.004 } else { 0.0 },
             );
             let hand = Mat4::from_translation(base + anim)
-                * Mat4::from_rotation_y(0.32 + 0.75 * s1 - lag.x * 0.6 + guard * 0.5 + draw * 0.4)
-                * Mat4::from_rotation_x(-1.2 + 0.55 * s3 + lag.y * 0.5)
-                * Mat4::from_rotation_z(-0.18 - 0.3 * s1)
+                * Mat4::from_rotation_y(0.32 + 0.75 * s1 * kx.min(1.3) - lag.x * 0.6 + guard * 0.5 + draw * 0.4)
+                * Mat4::from_rotation_x(-1.2 + 0.55 * s3 + chop_r + lag.y * 0.5)
+                * Mat4::from_rotation_z(-0.18 - 0.3 * s1 - 0.45 * flat)
                 * Mat4::from_scale(Vec3::splat(0.5));
             let arm = hand;
             // the held block sits in front of the knuckles and follows the hand
@@ -4285,9 +4302,40 @@ fn main() {
     miniquad::start(conf, || Box::new(Stage::new()));
 }
 
+/// which stance goes with an item in the right hand
+pub fn hold_kind(item: survival::Item) -> u8 {
+    use character::hold;
+    if item == 0 {
+        return hold::NONE;
+    }
+    if item == survival::SHIELD {
+        return hold::SHIELD;
+    }
+    if item == survival::BOW {
+        return hold::BOW;
+    }
+    if survival::is_block(item) {
+        let b = item as BlockId;
+        return if b == TORCH || def(b).light > 0 && def(b).shape != Shape::Cube { hold::TORCH } else { hold::BLOCK };
+    }
+    match survival::tool(item).0 {
+        survival::Tool::Sword => hold::SWORD,
+        survival::Tool::None => hold::ITEM,
+        _ => hold::TOOL,
+    }
+}
+
 /// an item in a character's hand, seen from outside (`hand` from character::hand_frame, block units)
 pub fn held_item_3p(item: survival::Item, pose: &character::Pose, base: Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
     let hand = character::hand_frame(pose, base);
+    // how each kind of item sits in the fist (tilt forward, up along the arm, forward)
+    let adj = match pose.hold {
+        character::hold::TORCH => [-0.55, 0.12, 0.0], // upright, the stick in the fist
+        character::hold::SWORD => [-0.75, 0.0, 0.0],  // blade forward and up
+        character::hold::TOOL => [-0.5, 0.0, 0.0],    // head up in front
+        _ => [0.0, 0.0, 0.0],
+    };
+    let hand = hand * Mat4::from_translation(Vec3::new(0.0, adj[1], adj[2])) * Mat4::from_rotation_x(adj[0]);
     let start = v.len();
     item_geom_any(item, light, v, ix);
     let q = std::f32::consts::FRAC_PI_2;

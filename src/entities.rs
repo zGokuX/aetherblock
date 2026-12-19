@@ -573,6 +573,7 @@ impl Ent {
             sit: 0.0,
             guard: 0.0,
             aim: 0.0,
+            hold: 0,
         };
         let mut pose = pose;
         self.idle_pose(&mut pose, t);

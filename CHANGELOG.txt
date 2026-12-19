@@ -1,3 +1,9 @@
+v0.23.0 - Holding things properly
+- Seen from outside (F5 and other players), characters now hold items with the forearm forward, and the stance depends on the item: swords pointing forward and up, pickaxes, axes and shovels with the head up in front, torches upright with the stick in the fist, blocks and food carried in front
+- New swings for each kind of item: pickaxes, axes and shovels are lifted over the shoulder and brought down in a chop; swords are raised to the side and swept across the body; an empty hand, blocks and food still punch straight forward
+- First person too: tools chop from above and swords sweep wider across the view
+- Other players see your stance and your swings the same way
+
 v0.22.1 - Hand back as it was
 - First person: the arm and the way torches, tools and other items are held are back exactly as before 0.22.0 (the broader arm made items look like they were held beside the fist)
 
