@@ -693,6 +693,7 @@ impl Launcher {
             let mut cmd = std::process::Command::new(&exe);
             if let Ok(me) = std::env::current_exe() {
                 cmd.arg("--launcher").arg(me);
+                cmd.arg("--launcher-build").arg(LAUNCHER_BUILD.to_string());
             }
             match cmd.current_dir(&game).spawn() {
                 Ok(_) => window::order_quit(),
@@ -715,6 +716,7 @@ impl Launcher {
         cmd.current_dir(&game);
         if let Ok(me) = std::env::current_exe() {
             cmd.arg("--launcher").arg(me);
+            cmd.arg("--launcher-build").arg(LAUNCHER_BUILD.to_string());
         }
         cmd.args(["--token", &acc.token, "--name", acc.name.as_deref().unwrap_or(""), "--expires", &acc.expires.to_string()]);
         if let Some(api) = &self.api {
@@ -1336,7 +1338,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 12;
+const LAUNCHER_BUILD: u32 = 13;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.

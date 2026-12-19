@@ -44,6 +44,7 @@ mod outdoors;
 mod aether;
 mod profile;
 mod shots;
+mod launcher_fix;
 
 use audio::{Amb, Audio, Sfx};
 use blocks::*;
@@ -185,6 +186,8 @@ struct Stage {
     pub hide_hud: bool,
     /// F2 pressed: grab the next finished frame
     pub shot_pending: bool,
+    /// replacing a launcher too old to update itself (blocks the game until done)
+    lfix: Option<launcher_fix::Fix>,
     /// how far the shield is raised in first person (0..1)
     pub guard: f32,
     pub slot: usize,
@@ -471,6 +474,7 @@ impl Stage {
             hot_items: [0; 9],
             hide_hud: false,
             shot_pending: false,
+            lfix: launcher_fix::start(),
             guard: 0.0,
             survival: false,
             inv: survival::Inventory::new(),
@@ -966,6 +970,59 @@ impl Stage {
         self.grabbed = g;
         window::set_cursor_grab(g);
         window::show_mouse(!g);
+    }
+
+    /// "Retry" and "Quit" buttons of the launcher update screen
+    fn launcher_fix_buttons(&self) -> [(f32, f32, f32, f32); 2] {
+        let (w, h) = self.screen_size;
+        let sc = menu::ui_scale(self);
+        let (bw, bh) = (90.0 * sc, 20.0 * sc);
+        let y = h * 0.5 + 30.0 * sc;
+        [(w * 0.5 - bw - 5.0 * sc, y, bw, bh), (w * 0.5 + 5.0 * sc, y, bw, bh)]
+    }
+
+    /// full-screen notice while an old launcher is being replaced
+    fn launcher_fix_overlay(&self, b: &mut crate::ui::Batch) {
+        let Some(f) = &self.lfix else { return };
+        let (w, h) = self.screen_size;
+        let sc = menu::ui_scale(self);
+        b.rect(0.0, 0.0, w, h, [0.02, 0.03, 0.06, 0.96]);
+        let wide = w * 0.9;
+        menu::centered_in(b, "LAUNCHER UPDATE", w * 0.5, h * 0.5 - 50.0 * sc, sc * 1.5, wide, [1.0, 0.85, 0.4, 1.0]);
+        match &f.state {
+            launcher_fix::State::Working => {
+                menu::centered_in(b, "Your launcher is too old to update itself.", w * 0.5, h * 0.5 - 22.0 * sc, sc, wide, [1.0, 1.0, 1.0, 0.9]);
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() / 500).unwrap_or(0);
+                let dots = ".".repeat(1 + secs as usize % 3);
+                menu::centered_in(b, &format!("Installing the new launcher{}", dots), w * 0.5, h * 0.5 - 8.0 * sc, sc, wide, [0.7, 0.9, 1.0, 0.9]);
+                menu::centered_in(b, "It will open by itself in a moment.", w * 0.5, h * 0.5 + 6.0 * sc, sc, wide, [1.0, 1.0, 1.0, 0.6]);
+            }
+            launcher_fix::State::Failed(e) => {
+                menu::centered_in(b, "The new launcher could not be installed:", w * 0.5, h * 0.5 - 22.0 * sc, sc, wide, [1.0, 0.6, 0.5, 1.0]);
+                menu::centered_in(b, e, w * 0.5, h * 0.5 - 8.0 * sc, sc, wide, [1.0, 1.0, 1.0, 0.9]);
+                for (i, (x, y, bw, bh)) in self.launcher_fix_buttons().into_iter().enumerate() {
+                    let hover = self.mouse.0 >= x && self.mouse.0 < x + bw && self.mouse.1 >= y && self.mouse.1 < y + bh;
+                    b.rect(x, y, bw, bh, if hover { [0.3, 0.45, 0.7, 1.0] } else { [0.18, 0.25, 0.4, 1.0] });
+                    menu::centered_in(b, ["RETRY", "QUIT"][i], x + bw * 0.5, y + (bh - 7.0 * sc) * 0.5, sc, bw, [1.0, 1.0, 1.0, 1.0]);
+                }
+            }
+        }
+    }
+
+    fn launcher_fix_click(&mut self, x: f32, y: f32) {
+        let failed = matches!(self.lfix.as_ref().map(|f| &f.state), Some(launcher_fix::State::Failed(_)));
+        if !failed {
+            return;
+        }
+        let [retry, quit] = self.launcher_fix_buttons();
+        let inside = |(bx, by, bw, bh): (f32, f32, f32, f32)| x >= bx && x < bx + bw && y >= by && y < by + bh;
+        if inside(retry) {
+            if let Some(f) = &mut self.lfix {
+                f.retry();
+            }
+        } else if inside(quit) {
+            window::order_quit();
+        }
     }
 
     /// the HUD is hidden (F1) while playing
@@ -2471,6 +2528,11 @@ impl Stage {
 
 impl EventHandler for Stage {
     fn update(&mut self) {
+        if let Some(f) = &mut self.lfix {
+            if f.poll() {
+                window::order_quit();
+            }
+        }
         self.frame_limit();
         let now = date::now();
         let real_dt = ((now - self.last) as f32).clamp(0.0, 0.1);
@@ -3706,6 +3768,7 @@ impl EventHandler for Stage {
                 menu::centered(&mut top, "Shift: get up", w * 0.5, h * 0.42 + 30.0 * sc, sc, [0.8, 0.85, 1.0, 0.6]);
             }
         }
+        self.launcher_fix_overlay(&mut top);
         let n = self.ui_buf.upload(&mut *self.ctx, &top.v, &top.i, 8);
         if n > 0 {
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.ui_buf.vb], index_buffer: self.ui_buf.ib, images: vec![self.font_tex] });
@@ -3779,6 +3842,10 @@ impl EventHandler for Stage {
 
     fn mouse_button_down_event(&mut self, b: MouseButton, x: f32, y: f32) {
         self.mouse = (x, y);
+        if self.lfix.is_some() {
+            self.launcher_fix_click(x, y);
+            return;
+        }
         match self.screen {
             Screen::Playing => {
                 if !self.grabbed {
@@ -3923,6 +3990,9 @@ impl EventHandler for Stage {
     }
 
     fn key_down_event(&mut self, k: KeyCode, _m: KeyMods, repeat: bool) {
+        if self.lfix.is_some() {
+            return;
+        }
         if self.waypoint_key(k) {
             return;
         }
