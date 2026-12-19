@@ -13,11 +13,28 @@ Pick the launcher for your system from the `release/` folder, put it in its own 
 - **Windows:** `AetherBlock Launcher-Windows.exe`
 - **Linux:** `AetherBlock Launcher-Linux.tar.gz` (unpack it and run `AetherBlock Launcher-Linux`;
   if you download the bare `AetherBlock Launcher-Linux` instead, allow it to run first:
-  `chmod +x "AetherBlock Launcher-Linux"`). Needs a 64-bit distribution from 2018 or newer
-  (glibc 2.28+), OpenGL 3, `curl` and ALSA (`libasound2`, present on every desktop install).
+  `chmod +x "AetherBlock Launcher-Linux"`). Nothing else to install.
 
 Click **INSTALL**, then **PLAY**. The launcher checks this repository for new versions
 and updates the game (and itself) with one click (worlds and settings are kept).
+
+## System requirements
+
+|                  | Minimum | Recommended |
+|------------------|---------|-------------|
+| **OS (Windows)** | Windows 10 64-bit | Windows 10 / 11 64-bit |
+| **OS (Linux)**   | 64-bit distribution from 2018 or newer (glibc 2.28+, e.g. Ubuntu 18.10, Debian 10, Fedora 29), X11 or Wayland (XWayland) | Ubuntu 22.04+, Debian 12+, Fedora 38+, Linux Mint 21+ or similar |
+| **CPU**          | 64-bit dual-core, 2 GHz | Quad-core, 3 GHz or faster (the world is generated on all cores) |
+| **Memory (RAM)** | 4 GB | 8 GB or more |
+| **Graphics**     | OpenGL 3.1 (integrated graphics from 2012 on, e.g. Intel HD 4000, AMD Radeon HD 7000) | Dedicated graphics such as NVIDIA GTX 1050 / AMD RX 560 or newer, or recent integrated graphics (Intel Iris Xe, AMD Radeon 680M) |
+| **Storage**      | 200 MB free | 1 GB free (worlds grow as you explore) |
+| **Sound**        | Optional (Linux: ALSA, PulseAudio or PipeWire) | Any sound card or headphones |
+| **Internet**     | Only for sign-in, friends, multiplayer and updates; single player works offline | Broadband for multiplayer |
+| **Screen**       | 800 x 600 | 1920 x 1080 |
+
+On the minimum setup, lower the render distance and turn off shadows, bloom and light rays in
+**Options > Video** (or pick a lower quality preset). The game measures your PC on first start and picks
+settings for it. These figures are estimates: if AetherBlock runs on less, great - please tell us.
 
 ## Build
 
