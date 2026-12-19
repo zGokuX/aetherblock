@@ -4328,14 +4328,15 @@ pub fn hold_kind(item: survival::Item) -> u8 {
 /// an item in a character's hand, seen from outside (`hand` from character::hand_frame, block units)
 pub fn held_item_3p(item: survival::Item, pose: &character::Pose, base: Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
     let hand = character::hand_frame(pose, base);
-    // how each kind of item sits in the fist (tilt forward, up along the arm, forward)
+    // how each kind of item sits in the fist: tilt forward, then a shift (in, along the arm,
+    // back) that puts the handle through the fist
     let adj = match pose.hold {
-        character::hold::TORCH => [-0.55, 0.12, 0.0], // upright, the stick in the fist
-        character::hold::SWORD => [-0.75, 0.0, 0.0],  // blade forward and up
-        character::hold::TOOL => [-0.5, 0.0, 0.0],    // head up in front
-        _ => [0.0, 0.0, 0.0],
+        character::hold::TORCH => [-0.55, 0.12, 0.12, -0.05], // upright, the stick in the fist
+        character::hold::SWORD => [-0.75, 0.18, 0.15, -0.1], // blade forward and up, grip in the fist
+        character::hold::TOOL => [-0.5, 0.18, 0.15, -0.1],   // head up in front, handle in the fist
+        _ => [0.0, 0.0, 0.0, 0.0],
     };
-    let hand = hand * Mat4::from_translation(Vec3::new(0.0, adj[1], adj[2])) * Mat4::from_rotation_x(adj[0]);
+    let hand = hand * Mat4::from_translation(Vec3::new(adj[3], adj[1], adj[2])) * Mat4::from_rotation_x(adj[0]);
     let start = v.len();
     item_geom_any(item, light, v, ix);
     let q = std::f32::consts::FRAC_PI_2;
@@ -4348,6 +4349,10 @@ pub fn held_item_3p(item: survival::Item, pose: &character::Pose, base: Mat4, li
         } else {
             body * Mat4::from_translation(Vec3::new(0.12, 0.2, 0.0)) * Mat4::from_rotation_y(q) * Mat4::from_scale(Vec3::splat(0.62))
         }
+    } else if item == survival::BOW {
+        // the bow stands upright, gripped in the middle
+        // (kept upright while the arms are raised to shoot)
+        hand * Mat4::from_translation(Vec3::new(-0.05, 0.05, 0.08)) * Mat4::from_rotation_x(-1.45 * pose.aim) * Mat4::from_rotation_y(q) * Mat4::from_scale(Vec3::splat(0.6))
     } else if survival::is_block(item) {
         let cube = def(item as BlockId).shape == Shape::Cube;
         hand * Mat4::from_translation(Vec3::new(0.0, if cube { -0.08 } else { 0.1 }, -0.12)) * Mat4::from_rotation_y(0.6) * Mat4::from_scale(Vec3::splat(if cube { 0.3 } else { 0.42 }))
