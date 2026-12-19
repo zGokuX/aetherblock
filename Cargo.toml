@@ -1,6 +1,6 @@
 [package]
 name = "aetherblock"
-version = "0.28.4"
+version = "0.28.5"
 edition = "2024"
 
 [dependencies]

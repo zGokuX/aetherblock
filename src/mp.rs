@@ -23,6 +23,8 @@ pub struct Remote {
     say_cd: f32,
     look_cd: f32,
     moved: bool,
+    /// a far jump reported once (portal, respawn...): taken when the next update agrees
+    far_jump: Option<[f32; 3]>,
     pub look: crate::character::Look,
     pub st: PState,
     pub pos: Vec3,
@@ -729,12 +731,17 @@ impl Stage {
                     st.id = from;
                     if let Some(p) = m.players.get_mut(&from) {
                         let ok = st.pos.iter().all(|v| v.is_finite() && v.abs() < 3.0e7) && st.yaw.is_finite() && st.pitch.is_finite();
-                        // ignore impossible jumps (teleports / garbage), the first update sets the position
+                        // a far jump (portal to the Aether, respawn, bed...) is taken once the next
+                        // update confirms it; a single garbage position is ignored
                         let jump = (Vec3::from(st.pos) - Vec3::from(p.st.pos)).length();
-                        if ok && (!p.moved || jump < 12.0) {
+                        let confirmed = jump >= 12.0 && p.far_jump.map(|f| (Vec3::from(f) - Vec3::from(st.pos)).length() < 12.0).unwrap_or(false);
+                        if ok && (!p.moved || jump < 12.0 || confirmed) {
                             st.pitch = st.pitch.clamp(-1.6, 1.6);
                             p.st = st;
                             p.moved = true;
+                            p.far_jump = None;
+                        } else if ok {
+                            p.far_jump = Some(st.pos);
                         }
                     }
                 }
@@ -1040,7 +1047,7 @@ impl Stage {
 
 impl Remote {
     fn new(name: String, id: u32, pos: Vec3) -> Remote {
-        Remote { name, talk: 0.0, set_budget: 40.0, act_budget: 6.0, say_cd: 0.0, look_cd: 0.0, moved: false, look: crate::character::Look::default_look(), st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0, still: 0.0, gait: Default::default() }
+        Remote { name, talk: 0.0, set_budget: 40.0, act_budget: 6.0, say_cd: 0.0, look_cd: 0.0, moved: false, far_jump: None, look: crate::character::Look::default_look(), st: PState { id, pos: pos.to_array(), ..Default::default() }, pos, yaw: 0.0, pitch: 0.0, anim: 0.0, speed: 0.0, swing: 0.0, still: 0.0, gait: Default::default() }
     }
 }
 

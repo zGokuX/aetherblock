@@ -1078,6 +1078,16 @@ impl Stage {
         self.mp.as_ref()?.players.iter().find(|(_, p)| p.name.eq_ignore_ascii_case(name)).map(|(id, _)| *id)
     }
 
+    /// centre for drawing: in the far-off Aether everything is drawn around its own origin,
+    /// so that 32-bit positions on the graphics card stay precise (no shaking)
+    pub fn render_origin(eye: Vec3) -> Vec3 {
+        if crate::terrain::in_aether(eye.x) {
+            Vec3::new(crate::terrain::AETHER_X as f32, 0.0, 0.0)
+        } else {
+            Vec3::ZERO
+        }
+    }
+
     /// the HUD is hidden (F1) while playing
     pub fn hud_hidden(&self) -> bool {
         self.hide_hud && self.screen == Screen::Playing
@@ -3157,7 +3167,13 @@ impl EventHandler for Stage {
             (eye, dir)
         };
         let view = Mat4::look_to_rh(eye, dir, Vec3::Y);
+        // `vp` is for working out screen positions on the CPU; the GPU draws around `org`
+        // (the Aether lies 60 000 blocks away: without this everything shakes there)
         let vp = proj * view;
+        let org = Self::render_origin(eye);
+        let orgu = [org.x, org.y, org.z, 0.0];
+        let eye_r = eye - org;
+        let vp_gpu = proj * Mat4::look_to_rh(eye_r, dir, Vec3::Y);
 
         let underwater = self.player.head_in_water;
         let in_lava = self.player.head_in_lava;
@@ -3181,11 +3197,12 @@ impl EventHandler for Stage {
         let shadows_on = self.cfg.shadows && lcolor.length() > 0.05;
         let srange = [40.0, 64.0, 96.0][self.cfg.shadow_quality.clamp(0, 2) as usize];
         let light_vp = {
-            let center = Vec3::new(self.player.pos.x.floor(), self.player.pos.y.floor(), self.player.pos.z.floor());
+            let center = Vec3::new(self.player.pos.x.floor(), self.player.pos.y.floor(), self.player.pos.z.floor()) - org;
             let up = if ldir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
             let lview = Mat4::look_at_rh(center + ldir * 180.0, center, up);
             let lproj = Mat4::orthographic_rh_gl(-srange, srange, -srange, srange, 1.0, 400.0);
             let m = lproj * lview;
+            // snap to shadow-map texels (measured from the drawing centre, which sits on whole blocks)
             let o = m * Vec4::new(0.0, 0.0, 0.0, 1.0);
             let half = self.shadow.size as f32 * 0.5;
             let dx = (o.x * half).round() / half - o.x;
@@ -3197,7 +3214,7 @@ impl EventHandler for Stage {
             let cr = (srange / 16.0).ceil() as i32 + 1;
             self.ctx.begin_pass(Some(self.shadow.pass), PassAction::Clear { color: Some((1.0, 1.0, 1.0, 1.0)), depth: Some(1.0), stencil: None });
             self.ctx.apply_pipeline(&self.pipes.shadow);
-            self.ctx.apply_uniforms(UniformsSource::table(&ShadowU { light_vp: mat(light_vp), cam: [eye.x, eye.y, eye.z, t] }));
+            self.ctx.apply_uniforms(UniformsSource::table(&ShadowU { light_vp: mat(light_vp), cam: [eye_r.x, eye_r.y, eye_r.z, t], org: orgu }));
             for (k, gm) in self.meshes.iter() {
                 if (k.0 - pcx).abs() > cr || (k.1 - pcz).abs() > cr {
                     continue;
@@ -3217,7 +3234,7 @@ impl EventHandler for Stage {
             self.ctx.apply_pipeline(&self.pipes.sky);
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.tri_buf.0], index_buffer: self.tri_buf.1, images: vec![] });
             let (h2, z2) = (mix3(hor, fog_col, cave), mix3(zen, fog_col, cave));
-            let su = SkyU { inv_vp: mat(vp.inverse()), cam: [eye.x, eye.y, eye.z, t], sun: [sun.x, sun.y, sun.z, day * (1.0 - cave)], hor: [h2.x, h2.y, h2.z, self.rain_local], zen: [z2.x, z2.y, z2.z, 1.0] };
+            let su = SkyU { inv_vp: mat(vp_gpu.inverse()), cam: [eye_r.x, eye_r.y, eye_r.z, t], sun: [sun.x, sun.y, sun.z, day * (1.0 - cave)], hor: [h2.x, h2.y, h2.z, self.rain_local], zen: [z2.x, z2.y, z2.z, 1.0] };
             self.ctx.apply_uniforms(UniformsSource::table(&su));
             self.ctx.draw(0, 3, 1);
         }
@@ -3243,16 +3260,17 @@ impl EventHandler for Stage {
         let hc = light_color(held);
         let hand_strength = if !self.in_menu() { hl * 1.3 } else { 0.0 };
         let bu = BlockU {
-            mvp: mat(vp),
+            mvp: mat(vp_gpu),
             light_vp: mat(light_vp),
-            cam: [eye.x, eye.y, eye.z, t],
+            cam: [eye_r.x, eye_r.y, eye_r.z, t],
             sun: [sun.x, sun.y, sun.z, day],
             ldir: [ldir.x, ldir.y, ldir.z, if shadows_on { 1.0 } else { 0.0 }],
             lcol: [lcolor.x, lcolor.y, lcolor.z, 1.0 - 0.5 * self.rain_local + self.flash * (1.0 - self.cave) * 2.0],
             fogc: [fog_col.x, fog_col.y, fog_col.z, fog_end],
             misc: [fog_start, underwater as i32 as f32, cave, 0.0],
-            hand: [eye.x, eye.y - 0.3, eye.z, hand_strength],
+            hand: [eye_r.x, eye_r.y - 0.3, eye_r.z, hand_strength],
             handc: [hc[0], hc[1], hc[2], 1.0],
+            org: orgu,
         };
         self.ctx.apply_pipeline(&self.pipes.block);
         self.ctx.apply_uniforms(UniformsSource::table(&bu));
@@ -3293,7 +3311,7 @@ impl EventHandler for Stage {
             let n = self.line_buf.upload(&mut *self.ctx, &lv, &li, 9);
             self.ctx.apply_pipeline(&self.pipes.line);
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.line_buf.vb], index_buffer: self.line_buf.ib, images: vec![] });
-            self.ctx.apply_uniforms(UniformsSource::table(&ColorU { mvp: mat(vp) }));
+            self.ctx.apply_uniforms(UniformsSource::table(&ColorU { mvp: mat(vp_gpu), org: orgu }));
             self.ctx.draw(0, n, 1);
         }
 
@@ -3486,7 +3504,7 @@ impl EventHandler for Stage {
                     if front_draw == Some(k) {
                         let squeeze = Mat4::from_cols(Vec4::new(1.0, 0.0, 0.0, 0.0), Vec4::new(0.0, 1.0, 0.0, 0.0), Vec4::new(0.0, 0.0, 0.05, 0.0), Vec4::new(0.0, 0.0, -0.95, 1.0));
                         let mut fu = bu;
-                        fu.mvp = mat(squeeze * vp);
+                        fu.mvp = mat(squeeze * vp_gpu);
                         self.ctx.apply_uniforms(UniformsSource::table(&fu));
                     }
                     let second = if tex == self.atlas_tex { self.avg_tex } else { tex };
@@ -3563,7 +3581,7 @@ impl EventHandler for Stage {
                     ii.extend_from_slice(&[b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3]);
                 }
             }
-            let ucol = ColorU { mvp: mat(vp) };
+            let ucol = ColorU { mvp: mat(vp_gpu), org: orgu };
             let n = self.part_buf.upload(&mut *self.ctx, &pv, &pi, 9);
             if n > 0 {
                 self.ctx.apply_pipeline(&self.pipes.part);
@@ -3584,7 +3602,7 @@ impl EventHandler for Stage {
         water_list.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         if !water_list.is_empty() {
             self.ctx.apply_pipeline(&self.pipes.water);
-            let wu = WaterU { mvp: bu.mvp, cam: bu.cam, sun: bu.sun, fogc: bu.fogc, misc: bu.misc, skyz: [zen.x, zen.y, zen.z, 1.0], lcol: bu.lcol };
+            let wu = WaterU { mvp: bu.mvp, cam: bu.cam, sun: bu.sun, fogc: bu.fogc, misc: bu.misc, skyz: [zen.x, zen.y, zen.z, 1.0], lcol: bu.lcol, org: bu.org };
             self.ctx.apply_uniforms(UniformsSource::table(&wu));
             for (k, _) in &water_list {
                 if !visible(k.0, k.1) {
@@ -3672,7 +3690,8 @@ impl EventHandler for Stage {
             };
             // the shield hides the arm holding it
             let arm = if held_it == survival::SHIELD { arm * Mat4::from_translation(Vec3::new(0.0, -0.4, 0.0)) } else { arm };
-            let mut hu = BlockU { mvp: mat(hproj * arm), ..bu };
+            // the hand is drawn in camera space: nothing to subtract
+            let mut hu = BlockU { mvp: mat(hproj * arm), org: [0.0; 4], ..bu };
             hu.cam = [0.0, -100.0, 0.0, t];
             hu.fogc = [0.0, 0.0, 0.0, 1.0e6];
             hu.misc = [1.0e5, 0.0, 0.0, 1.0];

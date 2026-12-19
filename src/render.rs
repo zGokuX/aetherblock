@@ -15,11 +15,14 @@ pub struct BlockU {
     pub misc: [f32; 4],
     pub hand: [f32; 4],
     pub handc: [f32; 4],
+    /// drawing centre: subtracted from every position (see `Stage::render_origin`)
+    pub org: [f32; 4],
 }
 #[repr(C)]
 pub struct ShadowU {
     pub light_vp: [f32; 16],
     pub cam: [f32; 4],
+    pub org: [f32; 4],
 }
 #[repr(C)]
 pub struct WaterU {
@@ -30,6 +33,7 @@ pub struct WaterU {
     pub misc: [f32; 4],
     pub skyz: [f32; 4],
     pub lcol: [f32; 4],
+    pub org: [f32; 4],
 }
 #[repr(C)]
 pub struct SkyU {
@@ -42,6 +46,7 @@ pub struct SkyU {
 #[repr(C)]
 pub struct ColorU {
     pub mvp: [f32; 16],
+    pub org: [f32; 4],
 }
 #[repr(C)]
 pub struct UiU {
@@ -93,18 +98,18 @@ impl Pipes {
             shaders::BLOCK_VS,
             shaders::BLOCK_FS,
             &["tex", "avgtex", "shadowmap"],
-            &[("mvp", Mat4), ("light_vp", Mat4), ("cam", Float4), ("sun", Float4), ("ldir", Float4), ("lcol", Float4), ("fogc", Float4), ("misc", Float4), ("hand", Float4), ("handc", Float4)],
+            &[("mvp", Mat4), ("light_vp", Mat4), ("cam", Float4), ("sun", Float4), ("ldir", Float4), ("lcol", Float4), ("fogc", Float4), ("misc", Float4), ("hand", Float4), ("handc", Float4), ("org", Float4)],
         );
-        let shadow_sh = mk(ctx, shaders::SHADOW_VS, shaders::SHADOW_FS, &["tex"], &[("light_vp", Mat4), ("cam", Float4)]);
+        let shadow_sh = mk(ctx, shaders::SHADOW_VS, shaders::SHADOW_FS, &["tex"], &[("light_vp", Mat4), ("cam", Float4), ("org", Float4)]);
         let water_sh = mk(
             ctx,
             shaders::WATER_VS,
             shaders::WATER_FS,
             &[],
-            &[("mvp", Mat4), ("cam", Float4), ("sun", Float4), ("fogc", Float4), ("misc", Float4), ("skyz", Float4), ("lcol", Float4)],
+            &[("mvp", Mat4), ("cam", Float4), ("sun", Float4), ("fogc", Float4), ("misc", Float4), ("skyz", Float4), ("lcol", Float4), ("org", Float4)],
         );
         let sky_sh = mk(ctx, shaders::SKY_VS, shaders::SKY_FS, &[], &[("inv_vp", Mat4), ("cam", Float4), ("sun", Float4), ("hor", Float4), ("zen", Float4)]);
-        let color_sh = mk(ctx, shaders::COLOR_VS, shaders::COLOR_FS, &[], &[("mvp", Mat4)]);
+        let color_sh = mk(ctx, shaders::COLOR_VS, shaders::COLOR_FS, &[], &[("mvp", Mat4), ("org", Float4)]);
         let ui_sh = mk(ctx, shaders::UI_VS, shaders::UI_FS, &["tex"], &[("screen", Float4)]);
         let bright_sh = mk(ctx, shaders::POST_VS, shaders::BRIGHT_FS, &["src"], &[("params", Float4)]);
         let blur_sh = mk(ctx, shaders::POST_VS, shaders::BLUR_FS, &["src"], &[("params", Float4)]);

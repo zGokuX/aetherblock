@@ -1,13 +1,18 @@
-version=0.28.4
-file=AetherBlock-0.28.4-Windows.exe
-size=5126144
+version=0.28.5
+file=AetherBlock-0.28.5-Windows.exe
+size=5124096
 launcher=15
 launcher_file=AetherBlock-Launcher-15-Windows.exe
-file_linux=AetherBlock-0.28.4-Linux
-size_linux=5355048
+file_linux=AetherBlock-0.28.5-Linux
+size_linux=5359520
 launcher_linux=15
 launcher_file_linux=AetherBlock-Launcher-15-Linux
 ---
+v0.28.5 - Steady Aether, friends in the Aether
+- Fixed everything shaking in the Aether (leaves, blocks, sky, shadows): the islands lie very far from the rest of the world and the graphics card lost precision there; the Aether is now drawn around its own centre
+- Fixed the host not seeing friends who went through a portal (or respawned, or slept somewhere else): far jumps were thrown away as impossible. They are now accepted once the next position confirms them, so friends can also build in the Aether
+- Same fix for any other big teleport (death, bed, waypoints)
+
 v0.28.4 - Versions in the status
 - The game and the launcher now tell the AetherBlock server which version they are and on which system they run, so the owner can see who needs to update
 - Launcher build 15

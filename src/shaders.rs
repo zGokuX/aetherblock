@@ -15,6 +15,7 @@ uniform vec4 fogc;    // rgb fog colour, a fog end
 uniform vec4 misc;    // x fog start, y underwater, z cave darkness, w held mode
 uniform vec4 hand;    // xyz hand light pos, w strength
 uniform vec4 handc;   // rgb hand light colour
+uniform vec4 org;     // xyz: where the drawing is centred (far-off places like the Aether stay precise)
 out vec2 v_uv;
 out vec4 v_l0;
 out vec3 v_l1;
@@ -33,7 +34,7 @@ vec3 faceN(int f) {
 }
 
 void main() {
-    vec3 p = in_pos;
+    vec3 p = in_pos - org.xyz;
     int fl = int(in_l0.z + 0.5);
     if ((fl & 1) != 0) {
         float t = cam.w;
@@ -240,9 +241,10 @@ in vec4 in_l0;
 in vec3 in_l1;
 uniform mat4 light_vp;
 uniform vec4 cam;
+uniform vec4 org;
 out vec2 v_uv;
 void main() {
-    vec3 p = in_pos;
+    vec3 p = in_pos - org.xyz;
     int fl = int(in_l0.z + 0.5);
     if ((fl & 1) != 0) {
         float t = cam.w;
@@ -280,12 +282,13 @@ uniform vec4 fogc;
 uniform vec4 misc;
 uniform vec4 skyz;
 uniform vec4 lcol;
+uniform vec4 org;
 out vec3 v_wpos;
 out vec4 v_l0;
 out vec3 v_l1;
 out float v_dist;
 void main() {
-    vec3 p = in_pos;
+    vec3 p = in_pos - org.xyz;
     int f = int(in_l0.z + 0.5);
     if ((f & 4) != 0) {
         float t = cam.w;
@@ -463,10 +466,11 @@ in vec3 in_pos;
 in vec4 in_col;
 in vec2 in_uv;
 uniform mat4 mvp;
+uniform vec4 org;
 out vec4 v_col;
 out vec2 v_uv;
 void main() {
-    gl_Position = mvp * vec4(in_pos, 1.0);
+    gl_Position = mvp * vec4(in_pos - org.xyz, 1.0);
     v_col = in_col;
     v_uv = in_uv;
 }
