@@ -1,13 +1,16 @@
-version=0.21.1
-file=AetherBlock-0.21.1-Windows.exe
-size=4857856
+version=0.21.2
+file=AetherBlock-0.21.2-Windows.exe
+size=4859392
 launcher=11
 launcher_file=AetherBlock-Launcher-11-Windows.exe
-file_linux=AetherBlock-0.21.1-Linux
-size_linux=5053944
+file_linux=AetherBlock-0.21.2-Linux
+size_linux=5055464
 launcher_linux=11
 launcher_file_linux=AetherBlock-Launcher-11-Linux
 ---
+v0.21.2 - Broader arms
+- Players and villagers have broader arms (about a fifth wider), set a little further out from the body so they still swing freely; armour, held items and gloves follow
+
 v0.21.1 - Linux fixes
 - Linux: the launcher and the game no longer need curl (many distributions don't install it): they download and talk to the server with their own built-in secure connection, which also respects the system proxy (HTTPS_PROXY) and extra certificates (SSL_CERT_FILE)
 - Linux: on a computer without a working sound device the game now plays silently instead of filling the log with "Audio thread died" for every sound

@@ -1878,7 +1878,7 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
             }
         }
         let rot = 2.0 * walk - rot;
-        chest * at(side * 5.75, 18.6, 0.0) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(0.88, 1.28, 0.88))
+        chest * at(side * 6.0, 18.6, 0.0) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(1.06, 1.28, 1.06))
     };
     // the head keeps looking where it looks: it cancels the torso's twist and lean
     let head = chest
