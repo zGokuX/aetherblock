@@ -1,3 +1,8 @@
+v0.26.1 - Steadier multiplayer, calmer animals
+- Fixed friends being thrown out of your world with "Connection lost (os error 997)" on Windows: the connection no longer uses read timeouts (which Windows could turn into that error), and short hiccups of the network are simply waited out
+- Fixed animals panicking whenever another player came near: other players looked like they were always sprinting, because their speed was measured wrongly. Their legs also move at the right speed now
+- Horses, cows and other calm animals are no longer scared by someone walking past, only by someone running at them
+
 v0.26.0 - No more old launchers
 - If the game is started by a launcher that is too old to update itself, the game now replaces it on its own: it downloads the current launcher, puts it in place of the old one (same file name, so shortcuts keep working), opens it and closes. Nothing to download by hand
 - While this happens the game shows "Launcher update"; if there is no internet it says so, with Retry and Quit

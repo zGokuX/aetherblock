@@ -555,7 +555,10 @@ impl Stage {
             }
             r.yaw += dy * (1.0 - (-dt * 12.0).exp());
             r.pitch += (r.st.pitch - r.pitch) * (1.0 - (-dt * 12.0).exp());
-            let hs = Vec3::new(d.x, 0.0, d.z).length() / dt.max(0.001);
+            // their real speed: how far the avatar moved this frame (not how far it still has to go,
+            // which made everyone look like they were sprinting and scared the animals)
+            let step = d * (1.0 - (-dt * 12.0).exp());
+            let hs = Vec3::new(step.x, 0.0, step.z).length() / dt.max(0.001);
             r.speed += (hs.min(8.0) - r.speed) * (1.0 - (-dt * 6.0).exp());
             r.anim += dt * r.speed * 1.8;
             {

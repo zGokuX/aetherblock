@@ -1680,7 +1680,8 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
         let speed = Vec3::new(pv.x, 0.0, pv.z).length();
         let scared = e.tame < 1.0 && match tr.temper {
             Temper::Skittish => d < p.fear_r,
-            Temper::Calm => d < p.fear_r && speed > 3.0,
+            // calm animals only mind someone running at them (walking is 4.6, sprinting 7.2)
+            Temper::Calm => d < p.fear_r && speed > 6.0,
             _ => false,
         };
         if scared {

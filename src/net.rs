@@ -149,32 +149,41 @@ fn run_conn(base: String, api: String, token: String, code: String, out_rx: Rece
                 return;
             }
         };
-        let timeout = Some(Duration::from_millis(15));
-        match ws.get_mut() {
-            MaybeTlsStream::Plain(s) => {
-                let _ = s.set_read_timeout(timeout);
-                let _ = s.set_nodelay(true);
-            }
-            MaybeTlsStream::Rustls(s) => {
-                let _ = s.get_mut().set_read_timeout(timeout);
-                let _ = s.get_mut().set_nodelay(true);
-            }
-            _ => {}
+        // from here on the socket never blocks: reads and writes that can't go on right now
+        // simply wait for the next turn of the loop. (Read timeouts were used before, but on
+        // Windows a timed-out read can fail with "overlapped I/O in progress" (os error 997)
+        // and drop the whole connection.)
+        let tcp = match ws.get_mut() {
+            MaybeTlsStream::Plain(s) => Some(&*s),
+            MaybeTlsStream::Rustls(s) => Some(s.get_ref()),
+            _ => None,
+        };
+        if let Some(s) = tcp {
+            let _ = s.set_read_timeout(None);
+            let _ = s.set_write_timeout(None);
+            let _ = s.set_nodelay(true);
+            let _ = s.set_nonblocking(true);
         }
         let _ = in_tx.send(NetIn::Open);
         let mut last_ping = Instant::now();
         loop {
-            // outgoing
+            let mut busy = false;
+            // outgoing: queue everything, then push out as much as the socket takes
             loop {
                 match out_rx.try_recv() {
                     Ok(d) => {
+                        busy = true;
                         let m = match d {
                             Outgoing::Bin(b) => Message::Binary(b.into()),
                             Outgoing::Text(t) => Message::Text(t.into()),
                         };
-                        if ws.send(m).is_err() {
-                            let _ = in_tx.send(NetIn::Closed("Connection lost".into()));
-                            return;
+                        match ws.write(m) {
+                            Ok(()) => {}
+                            Err(tungstenite::Error::Io(e)) if transient(&e) => {}
+                            Err(e) => {
+                                let _ = in_tx.send(NetIn::Closed(format!("Connection lost ({})", e)));
+                                return;
+                            }
                         }
                     }
                     Err(TryRecvError::Empty) => break,
@@ -187,11 +196,21 @@ fn run_conn(base: String, api: String, token: String, code: String, out_rx: Rece
             }
             if last_ping.elapsed() > Duration::from_secs(20) {
                 last_ping = Instant::now();
-                let _ = ws.send(Message::Ping(Vec::new().into()));
+                let _ = ws.write(Message::Ping(Vec::new().into()));
             }
-            // incoming
+            match ws.flush() {
+                Ok(()) => {}
+                Err(tungstenite::Error::Io(e)) if transient(&e) => {}
+                Err(e) => {
+                    let _ = in_tx.send(NetIn::Closed(format!("Connection lost ({})", e)));
+                    return;
+                }
+            }
+            // incoming: everything that has arrived
+            for _ in 0..256 {
             match ws.read() {
                 Ok(Message::Binary(b)) => {
+                    busy = true;
                     let _ = in_tx.send(NetIn::Bin(b.to_vec()));
                 }
                 Ok(Message::Text(t)) => {
@@ -200,6 +219,7 @@ fn run_conn(base: String, api: String, token: String, code: String, out_rx: Rece
                         let _ = in_tx.send(NetIn::Closed(v["msg"].as_str().unwrap_or("Disconnected").to_string()));
                         return;
                     }
+                    busy = true;
                     let _ = in_tx.send(NetIn::Text(v));
                 }
                 Ok(Message::Close(f)) => {
@@ -209,14 +229,25 @@ fn run_conn(base: String, api: String, token: String, code: String, out_rx: Rece
                     return;
                 }
                 Ok(_) => {}
-                Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(tungstenite::Error::Io(e)) if transient(&e) => break,
                 Err(e) => {
                     let _ = in_tx.send(NetIn::Closed(format!("Connection lost ({})", e)));
                     return;
                 }
             }
+            }
+            if !busy {
+                std::thread::sleep(Duration::from_millis(3));
+            }
         }
     }
+}
+
+/// socket errors that only mean "not now": nothing to read yet, or the send buffer is full
+fn transient(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    // 997: overlapped I/O in progress, 10035: would block, 10060: timed out (Windows)
+    matches!(e.kind(), WouldBlock | TimedOut | Interrupted) || matches!(e.raw_os_error(), Some(997) | Some(10035) | Some(10060))
 }
 
 // ---------------------------------------------------------------- protocol
