@@ -4092,7 +4092,10 @@ impl EventHandler for Stage {
                 KeyCode::Enter | KeyCode::KpEnter => {
                     let c = self.join_code.clone();
                     if menu::joinable(&c) {
-                        self.mp_join(&c);
+                        match net::check_join(&c) {
+                            Ok(()) => self.mp_join(&c),
+                            Err(e) => self.mp_error = e,
+                        }
                     }
                     return;
                 }

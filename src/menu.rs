@@ -931,7 +931,10 @@ fn do_act(st: &mut Stage, a: Act) {
         Act::JoinCode => {
             let c = st.join_code.clone();
             if joinable(&c) {
-                st.mp_join(&c);
+                match crate::net::check_join(&c) {
+                    Ok(()) => st.mp_join(&c),
+                    Err(e) => st.mp_error = e,
+                }
             }
         }
         Act::ToggleDirect => {

@@ -816,3 +816,50 @@ pub fn unrle(d: &[u8], size: usize) -> Option<Vec<u8>> {
     }
     if b.len() == size { Some(b) } else { None }
 }
+
+/// what was typed in the join field: a 6-letter code, or an address that can really be one
+/// ("localhost", "1.2.3.4", "[::1]", "myserver.org", each with an optional ":port")
+pub fn check_join(s: &str) -> Result<(), String> {
+    let s = s.trim();
+    if s.len() == 6 && s.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Ok(());
+    }
+    let bad = || Err(format!("\"{}\" is not a code (6 letters) or an address like 1.2.3.4 or localhost", s));
+    let (host, port) = if let Some(rest) = s.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((h, p)) => (h, p.strip_prefix(':')),
+            None => return bad(),
+        }
+    } else if s.matches(':').count() == 1 {
+        let (h, p) = s.split_once(':').unwrap_or((s, ""));
+        (h, Some(p))
+    } else {
+        (s, None)
+    };
+    if let Some(p) = port {
+        if p.parse::<u16>().map(|p| p == 0).unwrap_or(true) {
+            return bad();
+        }
+    }
+    let ok = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok()
+        || (host.contains('.')
+            && !host.starts_with('.')
+            && !host.ends_with('.')
+            && host.split('.').all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            && host.rsplit('.').next().map(|tld| tld.chars().any(|c| c.is_ascii_alphabetic())).unwrap_or(false));
+    if ok { Ok(()) } else { bad() }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn join_field() {
+        for good in ["ABC123", "localhost", "LOCALHOST:25570", "127.0.0.1", "93.41.2.7:25570", "[::1]:25570", "::1", "play.example.org", "my-server.it:3000"] {
+            assert!(super::check_join(good).is_ok(), "{}", good);
+        }
+        for bad in ["j", "abc", "serverx", "1.2.3", "a..b", "host:", "host:99999", ".org", "1.2.3.4:0"] {
+            assert!(super::check_join(bad).is_err(), "{}", bad);
+        }
+    }
+}

@@ -1,3 +1,6 @@
+v0.28.3 - Checked addresses
+- The join field now checks what you typed: a 6-letter code, "localhost", an IP address or a full name like myserver.org (each with an optional :port). Anything else (like a single letter) shows "... is not a code or an address" instead of trying to connect
+
 v0.28.2 - Join "localhost"
 - The Join button next to the code / IP field is enabled as soon as something is typed, so "localhost" and computer names work too (a 6-letter code still goes through the AetherBlock server)
 
