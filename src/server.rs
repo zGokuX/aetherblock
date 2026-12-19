@@ -112,17 +112,34 @@ fn console() {
     }
 }
 
+/// the server can't start: keep the window open so the message can be read
+fn fail() -> ! {
+    println!();
+    println!("Press Enter to close");
+    let mut s = String::new();
+    let _ = std::io::stdin().read_line(&mut s);
+    std::process::exit(1);
+}
+
 pub fn run(args: Vec<String>) {
     crate::SERVER.store(true, std::sync::atomic::Ordering::Relaxed);
     #[cfg(windows)]
     console();
     catch_close();
+    // a crash shows up in the console (and the window stays open), not only in the crash file
+    let old = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        old(info);
+        println!("The server crashed: {}", info);
+        fail();
+    }));
+    println!("Game folder: {}", launcher_dir().display());
     let say = |s: &str| println!("[{}] {}", clock(), s);
     let s = match session(&args) {
         Ok(s) => s,
         Err(e) => {
             say(&e);
-            std::process::exit(1);
+            fail();
         }
     };
     let port = arg(&args, "--port").and_then(|p| p.parse::<u16>().ok()).unwrap_or(net::DIRECT_PORT);
@@ -145,7 +162,7 @@ pub fn run(args: Vec<String>) {
                     println!("  {}", w.name);
                 }
                 println!("Start with --world \"name\", or make a new one with --new \"name\" [--mode survival] [--seed text]");
-                std::process::exit(1);
+                fail();
             }
         }
     };

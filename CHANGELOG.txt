@@ -1,3 +1,8 @@
+v0.28.1 - Server window stays open on errors
+- If the dedicated server can't start (not signed in, no world with that name, a crash), its window now stays open with the reason instead of closing at once
+- The launcher puts a "Start Server.bat" (Linux: start-server.sh) next to itself, ready to double-click
+- Launcher build 14
+
 v0.28.0 - Dedicated server
 - AetherBlock can now run a world as a server, without playing it, like a Minecraft server: start the game with --server (see the README or "Start Server.bat"). The world stays on when you leave, and you join it like everyone else
 - On the same computer join with "localhost"; from elsewhere with the server's address (port 25570 open on the router). Friends can also join with the Join button or the code, through the AetherBlock server, as always

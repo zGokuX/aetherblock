@@ -1,13 +1,18 @@
-version=0.28.0
-file=AetherBlock-0.28.0-Windows.exe
-size=5117952
-launcher=13
-launcher_file=AetherBlock-Launcher-13-Windows.exe
-file_linux=AetherBlock-0.28.0-Linux
-size_linux=5319616
-launcher_linux=13
-launcher_file_linux=AetherBlock-Launcher-13-Linux
+version=0.28.1
+file=AetherBlock-0.28.1-Windows.exe
+size=5122048
+launcher=14
+launcher_file=AetherBlock-Launcher-14-Windows.exe
+file_linux=AetherBlock-0.28.1-Linux
+size_linux=5326312
+launcher_linux=14
+launcher_file_linux=AetherBlock-Launcher-14-Linux
 ---
+v0.28.1 - Server window stays open on errors
+- If the dedicated server can't start (not signed in, no world with that name, a crash), its window now stays open with the reason instead of closing at once
+- The launcher puts a "Start Server.bat" (Linux: start-server.sh) next to itself, ready to double-click
+- Launcher build 14
+
 v0.28.0 - Dedicated server
 - AetherBlock can now run a world as a server, without playing it, like a Minecraft server: start the game with --server (see the README or "Start Server.bat"). The world stays on when you leave, and you join it like everyone else
 - On the same computer join with "localhost"; from elsewhere with the server's address (port 25570 open on the router). Friends can also join with the Join button or the code, through the AetherBlock server, as always

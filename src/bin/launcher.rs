@@ -337,6 +337,7 @@ struct Launcher {
 
 impl Launcher {
     fn new() -> Self {
+        write_server_script();
         let mut ctx = window::new_rendering_backend();
         let sh = ctx
             .new_shader(
@@ -1338,7 +1339,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 13;
+const LAUNCHER_BUILD: u32 = 14;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.
@@ -1417,4 +1418,27 @@ fn main() {
         },
         || Box::new(Launcher::new()),
     );
+}
+
+/// a one-click starter for the dedicated server, next to the launcher
+fn write_server_script() {
+    #[cfg(windows)]
+    let (name, text) = (
+        "Start Server.bat",
+        "@echo off\r\nrem AetherBlock dedicated server: runs your last played world.\r\nrem Another world: Start Server.bat --world \"My World\"   New world: Start Server.bat --new \"Name\"\r\ncd /d \"%~dp0game\"\r\nstart \"\" AetherBlock.exe --server %*\r\n",
+    );
+    #[cfg(not(windows))]
+    let (name, text) = (
+        "start-server.sh",
+        "#!/bin/sh\n# AetherBlock dedicated server: runs your last played world.\n# Another world: ./start-server.sh --world \"My World\"   New world: ./start-server.sh --new \"Name\"\ncd \"$(dirname \"$0\")/game\" && exec ./AetherBlock --server \"$@\"\n",
+    );
+    let p = base_dir().join(name);
+    if std::fs::read_to_string(&p).map(|t| t != text).unwrap_or(true) {
+        let _ = std::fs::write(&p, text);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755));
+        }
+    }
 }
