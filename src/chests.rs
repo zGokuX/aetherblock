@@ -197,7 +197,7 @@ impl Stage {
     /// contents of a chest, rolling its loot the first time
     pub(crate) fn chest_contents(&mut self, p: [i32; 3]) -> &mut Contents {
         if !self.chests.map.contains_key(&p) {
-            let b = self.world.block(p[0], p[1], p[2]);
+            let b = self.block_anywhere(p[0], p[1], p[2]);
             let c = if is_furnace(b) { empty() } else { generate(self.loot_kind(p, b), p, self.world.seed) };
             self.chests.map.insert(p, c);
         }

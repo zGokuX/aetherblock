@@ -381,6 +381,26 @@ impl Stage {
     }
 
     /// apply a block change coming from the network (also for chunks not loaded yet)
+    /// a block even where the host has no chunk loaded (a friend far away, e.g. in the Aether):
+    /// the loaded world, else the saved chunk, else freshly generated terrain
+    pub fn block_anywhere(&self, x: i32, y: i32, z: i32) -> BlockId {
+        if let Some(b) = self.world.get(x, y, z) {
+            return b;
+        }
+        if y < 0 || y as usize >= crate::world::CH {
+            return AIR;
+        }
+        let (cx, cz) = chunk_of(x, z);
+        let i = crate::world::idx(x.rem_euclid(CW as i32) as usize, y as usize, z.rem_euclid(CW as i32) as usize);
+        if let Some(edit) = self.pending_edits.get(&(cx, cz)).and_then(|e| e.iter().rev().find(|(k, _)| *k == i)) {
+            return edit.1;
+        }
+        if let Some(b) = self.world.saved.get(&(cx, cz)) {
+            return b[i];
+        }
+        self.tgen.generate(cx, cz).get(i).copied().unwrap_or(AIR)
+    }
+
     fn net_set(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
         if !self.world.set(x, y, z, id) {
             let (cx, cz) = chunk_of(x, z);
@@ -792,7 +812,8 @@ impl Stage {
                     let Some(text) = text else { return };
                     let Some(p) = m.players.get_mut(&from) else { continue };
                     p.act_budget -= 1.0;
-                    let ok = p.act_budget >= 0.0 && (Vec3::from(p.st.pos) - Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5)).length() < 8.0 && is_container(self.world.block(x, y, z));
+                    let near = (Vec3::from(p.st.pos) - Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5)).length() < 8.0;
+                    let ok = p.act_budget >= 0.0 && near && is_container(self.block_anywhere(x, y, z));
                     if !ok {
                         continue;
                     }

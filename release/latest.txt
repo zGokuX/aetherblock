@@ -1,13 +1,16 @@
-version=0.28.5
-file=AetherBlock-0.28.5-Windows.exe
-size=5124096
+version=0.28.6
+file=AetherBlock-0.28.6-Windows.exe
+size=5119488
 launcher=15
 launcher_file=AetherBlock-Launcher-15-Windows.exe
-file_linux=AetherBlock-0.28.5-Linux
-size_linux=5359520
+file_linux=AetherBlock-0.28.6-Linux
+size_linux=5357568
 launcher_linux=15
 launcher_file_linux=AetherBlock-Launcher-15-Linux
 ---
+v0.28.6 - Chests far from the host
+- Fixed friends not being able to open chests (also in the Aether) when the host is far away: the host only knew the blocks around itself and refused the chest. It now looks the chest up in the saved world or in the generated terrain
+
 v0.28.5 - Steady Aether, friends in the Aether
 - Fixed everything shaking in the Aether (leaves, blocks, sky, shadows): the islands lie very far from the rest of the world and the graphics card lost precision there; the Aether is now drawn around its own centre
 - Fixed the host not seeing friends who went through a portal (or respawned, or slept somewhere else): far jumps were thrown away as impossible. They are now accepted once the next position confirms them, so friends can also build in the Aether
