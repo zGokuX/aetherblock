@@ -1,3 +1,6 @@
+v0.21.3 - Even broader arms
+- Arms of players and villagers are broader again (about 40% wider than before 0.21.2), with the shoulders set a bit further out
+
 v0.21.2 - Broader arms
 - Players and villagers have broader arms (about a fifth wider), set a little further out from the body so they still swing freely; armour, held items and gloves follow
 
