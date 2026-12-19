@@ -150,6 +150,10 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        // the dedicated server never touches the player's own options
+        if crate::is_server() {
+            return;
+        }
         let txt = format!(
             "render_distance={}\nfov={}\nsensitivity={}\ninvert_y={}\nshadows={}\nshadow_quality={}\nbloom={}\ngod_rays={}\nparticles={}\nview_bob={}\nfullscreen={}\nshow_fps={}\nmaster={}\nsfx={}\nambient={}\nmusic={}\nquality={}\nauto_done={}\nmax_fps={}\nauto_jump={}\ndirect_host={}\ndirect_port={}\n",
             self.render_distance, self.fov, self.sensitivity, self.invert_y, self.shadows, self.shadow_quality, self.bloom, self.god_rays,

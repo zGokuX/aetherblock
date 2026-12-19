@@ -32,6 +32,29 @@ connection. If you can open ports on your router you can also let them connect s
 Only your friends (or people you invited) can join, as always. This does not work if your internet
 provider uses CGNAT (common on FWA and some mobile/fibre lines): then keep using the normal way.
 
+## Dedicated server
+
+Like a Minecraft server: a world that runs on its own, without anyone playing it on that computer.
+It uses the account signed in on the launcher (sign in there once).
+
+Windows (from the launcher folder; the server opens its own console window):
+
+    game\AetherBlock.exe --server --world "My World"
+
+Linux:
+
+    ./game/AetherBlock --server --world "My World"
+
+- `--world "name"`: which world (default: the last one played)
+- `--new "name"` makes a new world (`--mode survival`, `--seed text` optional)
+- `--port 25570`: the port players connect to
+
+Join it from the game in **Multiplayer > Join with a code or an IP address**: `localhost` on the
+same computer, the server's address from anywhere else (forward TCP port 25570 on the router).
+Friends can also use the normal **Join** button. Console commands: `list`, `say <text>`,
+`kick <name>`, `ban <name>`, `save`, `stop`. The world is saved every 5 minutes and when the
+server stops (also when its window is closed or Ctrl+C is pressed).
+
 ## System requirements
 
 |                  | Minimum | Recommended |

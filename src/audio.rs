@@ -1411,6 +1411,9 @@ mod backend {
     pub struct P(pub Playback);
     impl B {
         pub fn new() -> Option<B> {
+            if crate::is_server() {
+                return None;
+            }
             // Linux: only start the sound thread if an ALSA device opens (otherwise it dies
             // quietly and every sound would print an error)
             #[cfg(target_os = "linux")]

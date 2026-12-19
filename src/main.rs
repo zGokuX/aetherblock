@@ -45,6 +45,22 @@ mod aether;
 mod profile;
 mod shots;
 mod launcher_fix;
+mod headless;
+mod server;
+
+/// running as a dedicated server (`--server`): no window, no sound
+pub static SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn is_server() -> bool {
+    SERVER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// close the game (the server closes itself from its console)
+fn app_quit() {
+    if is_server() {
+        std::process::exit(0);
+    }
+    window::order_quit();
+}
 
 use audio::{Amb, Audio, Sfx};
 use blocks::*;
@@ -188,6 +204,10 @@ struct Stage {
     pub shot_pending: bool,
     /// replacing a launcher too old to update itself (blocks the game until done)
     lfix: Option<launcher_fix::Fix>,
+    /// dedicated server: what happened in the world, for the console
+    pub server_log: Vec<String>,
+    /// dedicated server: seconds before trying to open the world again
+    pub server_reopen_t: f32,
     /// how far the shield is raised in first person (0..1)
     pub guard: f32,
     pub slot: usize,
@@ -382,7 +402,7 @@ fn lin(c: Vec3) -> Vec3 {
 
 impl Stage {
     fn new() -> Stage {
-        let mut ctx: Box<dyn RenderingBackend> = window::new_rendering_backend();
+        let mut ctx: Box<dyn RenderingBackend> = if is_server() { Box::new(headless::NullBackend::new()) } else { window::new_rendering_backend() };
         let cfg = Settings::load();
 
         let (atlas_px, avg_px) = atlas::build();
@@ -395,7 +415,7 @@ impl Stage {
         ctx.texture_set_filter(font_tex, FilterMode::Nearest, MipmapFilterMode::None);
 
         let pipes = Pipes::new(&mut *ctx);
-        let (w, h) = window::screen_size();
+        let (w, h) = if is_server() { (1280.0, 720.0) } else { window::screen_size() };
         let targets = Targets::new(&mut *ctx, w as u32, h as u32);
         let shadow = ShadowTarget::new(&mut *ctx, Self::shadow_size(&cfg));
 
@@ -476,7 +496,9 @@ impl Stage {
             hot_items: [0; 9],
             hide_hud: false,
             shot_pending: false,
-            lfix: launcher_fix::start(),
+            lfix: if is_server() { None } else { launcher_fix::start() },
+            server_log: Vec::new(),
+            server_reopen_t: 0.0,
             guard: 0.0,
             survival: false,
             inv: survival::Inventory::new(),
@@ -710,7 +732,9 @@ impl Stage {
     pub fn set_fullscreen(&mut self, on: bool) {
         if self.fullscreen_state != on {
             self.fullscreen_state = on;
-            window::set_fullscreen(on);
+            if !is_server() {
+                window::set_fullscreen(on);
+            }
         }
     }
 
@@ -971,6 +995,9 @@ impl Stage {
 
     pub fn grab(&mut self, g: bool) {
         self.grabbed = g;
+        if is_server() {
+            return;
+        }
         window::set_cursor_grab(g);
         window::show_mouse(!g);
     }
@@ -1024,8 +1051,31 @@ impl Stage {
                 f.retry();
             }
         } else if inside(quit) {
-            window::order_quit();
+            app_quit();
         }
+    }
+
+    /// dedicated server: its own player waits invisible high above the spawn, unhurt
+    pub fn server_park(&mut self) {
+        let (x, y, z) = self.tgen.spawn_point();
+        self.player.pos = Vec3::new(x, y + 160.0, z);
+        self.player.vel = Vec3::ZERO;
+        self.player.flying = true;
+        self.vit = survival::Vitals::new();
+        self.screen = Screen::Playing;
+    }
+
+    /// dedicated server: names of the players in the world
+    pub fn server_players(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.mp.as_ref().map(|m| m.players.values().map(|p| p.name.clone()).collect()).unwrap_or_default();
+        v.sort_by_key(|n| n.to_lowercase());
+        v
+    }
+
+    /// dedicated server: a player's id by name
+    pub fn server_find(&self, name: &str) -> Option<u32> {
+        let name = name.trim();
+        self.mp.as_ref()?.players.iter().find(|(_, p)| p.name.eq_ignore_ascii_case(name)).map(|(id, _)| *id)
     }
 
     /// the HUD is hidden (F1) while playing
@@ -2533,7 +2583,7 @@ impl EventHandler for Stage {
     fn update(&mut self) {
         if let Some(f) = &mut self.lfix {
             if f.poll() {
-                window::order_quit();
+                app_quit();
             }
         }
         self.frame_limit();
@@ -4235,7 +4285,7 @@ impl Stage {
                 let _ = cmd.spawn();
             }
         }
-        window::order_quit();
+        app_quit();
     }
     pub fn save_world_public(&mut self) {
         self.save_now();
@@ -4444,6 +4494,11 @@ fn main() {
         platform: conf::Platform { swap_interval: Some(1), ..Default::default() },
         ..Default::default()
     };
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--server") {
+        server::run(args);
+        return;
+    }
     miniquad::start(conf, || Box::new(Stage::new()));
 }
 

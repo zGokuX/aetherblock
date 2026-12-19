@@ -73,7 +73,7 @@ pub fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
 }
 
 /// local date and time (year, month, day, hour, minute, second)
-fn local_time() -> (i32, u32, u32, u32, u32, u32) {
+pub fn local_time() -> (i32, u32, u32, u32, u32, u32) {
     #[cfg(windows)]
     {
         #[repr(C)]

@@ -99,6 +99,8 @@ impl Conn {
 // server, so it never sees anyone's session.
 
 pub const DIRECT_PORT: u16 = 25570;
+/// the host's account name, told to players who connect directly
+pub static OWNER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 const DIRECT_FIRST_ID: u32 = 1_000_000;
 const DIRECT_MAX_PLAYERS: usize = 23;
 const CLIENT_MAX_FRAME: usize = 8 * 1024;
@@ -232,7 +234,8 @@ fn serve_peer(
         let _ = write_frame(s, 1, serde_json::json!({ "t": "error", "msg": msg }).to_string().as_bytes());
     };
     // 1) which world this is, 2) the player's ticket
-    if write_frame(&mut sock, 1, serde_json::json!({ "t": "hello", "room": code, "game": "aetherblock" }).to_string().as_bytes()).is_err() {
+    let owner = OWNER.lock().map(|o| o.clone()).unwrap_or_default();
+    if write_frame(&mut sock, 1, serde_json::json!({ "t": "hello", "room": code, "game": "aetherblock", "owner": owner, "server": crate::is_server() }).to_string().as_bytes()).is_err() {
         return;
     }
     let ticket = match read_frame(&mut sock, 4096) {
@@ -376,6 +379,7 @@ fn run_direct(api: String, token: String, addr: String, out_rx: Receiver<Outgoin
                 let _ = in_tx.send(NetIn::Closed("That address is not an AetherBlock world".into()));
                 return;
             }
+            let _ = in_tx.send(NetIn::Text(serde_json::json!({ "t": "owner", "name": v["owner"], "server": v["server"] })));
             v["room"].as_str().unwrap_or("").to_string()
         }
         _ => {

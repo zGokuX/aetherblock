@@ -1,13 +1,20 @@
-version=0.27.0
-file=AetherBlock-0.27.0-Windows.exe
-size=5062144
+version=0.28.0
+file=AetherBlock-0.28.0-Windows.exe
+size=5117952
 launcher=13
 launcher_file=AetherBlock-Launcher-13-Windows.exe
-file_linux=AetherBlock-0.27.0-Linux
-size_linux=5277776
+file_linux=AetherBlock-0.28.0-Linux
+size_linux=5319616
 launcher_linux=13
 launcher_file_linux=AetherBlock-Launcher-13-Linux
 ---
+v0.28.0 - Dedicated server
+- AetherBlock can now run a world as a server, without playing it, like a Minecraft server: start the game with --server (see the README or "Start Server.bat"). The world stays on when you leave, and you join it like everyone else
+- On the same computer join with "localhost"; from elsewhere with the server's address (port 25570 open on the router). Friends can also join with the Join button or the code, through the AetherBlock server, as always
+- Uses the account signed in on the launcher; only its friends (or people it invites) can join
+- Console commands: list, say, kick, ban, save, stop. The world is saved every 5 minutes, on "stop" and when the server window is closed
+- Options: --world "name" (default: the last world played), --new "name" [--mode survival] [--seed text], --port 25570
+
 v0.27.0 - Direct connections (port forwarding)
 - Hosts can now also let friends connect straight to their computer, like a Minecraft server: in Invite Friends (pause menu) turn on "Direct connections (port 25570)". Open TCP port 25570 on your router (port forwarding) and allow AetherBlock through the firewall when Windows asks
 - The game then shows the address friends can use; they type it in Multiplayer > "Join with a code or an IP address" (e.g. 93.41.2.7 or 93.41.2.7:25570)

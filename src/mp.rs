@@ -50,6 +50,8 @@ pub struct Mp {
     pub world_name: String,
     /// client: seconds spent waiting for the host's world
     pub wait_t: f32,
+    /// client: this world runs on a server signed in with my own account (its presence counts)
+    pub own_server: bool,
 }
 
 #[derive(Clone, Default)]
@@ -143,6 +145,9 @@ impl Stage {
     }
 
     pub fn chat_add(&mut self, text: String, color: [f32; 4]) {
+        if crate::is_server() {
+            self.server_log.push(text.clone());
+        }
         self.chat.push(ChatLine { text, time: self.time, color });
         if self.chat.len() > 60 {
             self.chat.remove(0);
@@ -196,6 +201,7 @@ impl Stage {
             ready: false,
             world_name: String::new(),
             wait_t: 0.0,
+            own_server: false,
         });
         self.mp_error.clear();
         self.mp_status = "Connecting...".into();
@@ -209,6 +215,9 @@ impl Stage {
         let port = self.cfg.direct_port;
         let Some(m) = self.mp.as_mut().filter(|m| m.role == Role::Host) else { return };
         let code = m.code.clone();
+        if let Ok(mut o) = net::OWNER.lock() {
+            *o = s.name.clone();
+        }
         match m.conn.start_hub(port, &s.api, &s.token, &code) {
             Ok(()) => {
                 self.spawn_http(|s| {
@@ -264,7 +273,12 @@ impl Stage {
 
     fn presence(&mut self) {
         self.presence_t = miniquad::date::now();
+        // playing on my own server: the server already tells my friends where to join
+        if self.mp.as_ref().map(|m| m.own_server).unwrap_or(false) {
+            return;
+        }
         let (status, room, world) = match (&self.mp, &self.current_world) {
+            (Some(m), _) if m.role == Role::Host && crate::is_server() => (format!("Server: {}", m.world_name), Some(m.code.clone()), Some(m.world_name.clone())),
             (Some(m), _) if m.role == Role::Host => (format!("Playing {}", m.world_name), Some(m.code.clone()), Some(m.world_name.clone())),
             (Some(m), _) => (format!("Playing in a friend's world"), None, Some(m.world_name.clone())),
             (None, Some(w)) => (format!("Playing {}", w.name), None, None),
@@ -347,7 +361,7 @@ impl Stage {
         if text.trim().is_empty() {
             return;
         }
-        let me = self.session.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "You".into());
+        let me = if crate::is_server() { "Server".to_string() } else { self.session.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "You".into()) };
         match &self.mp {
             Some(m) if m.role == Role::Client => {
                 let mut w = W::new();
@@ -388,7 +402,7 @@ impl Stage {
                     let Some(s) = self.session.clone() else { continue };
                     let conn = net::connect(&s.api, &s.token, &code);
                     let world_name = self.current_world.as_ref().map(|w| w.name.clone()).unwrap_or_default();
-                    self.mp = Some(Mp { role: Role::Host, conn, code: code.clone(), my_id: 0, players: HashMap::new(), send_t: 0.0, time_t: 0.0, queues: HashMap::new(), ready: true, world_name, wait_t: 0.0 });
+                    self.mp = Some(Mp { role: Role::Host, conn, code: code.clone(), my_id: 0, players: HashMap::new(), send_t: 0.0, time_t: 0.0, queues: HashMap::new(), ready: true, world_name, wait_t: 0.0, own_server: false });
                     self.world.logging = true;
                     self.world.log.clear();
                     self.chat_add(format!("Your world is open to friends! (code {})", code), [0.5, 1.0, 0.7, 1.0]);
@@ -560,8 +574,11 @@ impl Stage {
             if m.role == Role::Host {
                 me.id = 0;
                 let mut w = W::new();
-                w.u32(0).u8(net::M_STATE).u16(m.players.len() as u16 + 1);
-                w.pstate(&me);
+                let server = crate::is_server();
+                w.u32(0).u8(net::M_STATE).u16(m.players.len() as u16 + if server { 0 } else { 1 });
+                if !server {
+                    w.pstate(&me);
+                }
                 for (_, r) in m.players.iter() {
                     w.pstate(&r.st);
                 }
@@ -655,7 +672,10 @@ impl Stage {
                 // tell the newcomer about everyone, and everyone about the newcomer
                 let host_name = self.session.as_ref().map(|s| s.name.clone()).unwrap_or_default();
                 let mut w = W::new();
-                w.u32(id).u8(net::M_JOIN).u32(0).str(&host_name);
+                w.u32(id);
+                if !crate::is_server() {
+                    w.u8(net::M_JOIN).u32(0).str(&host_name);
+                }
                 for (pid, r) in m.players.iter() {
                     w.u8(net::M_JOIN).u32(*pid).str(&r.name);
                 }
@@ -664,7 +684,10 @@ impl Stage {
                 w.u32(0).u8(net::M_JOIN).u32(id).str(&name);
                 m.conn.send(w.b);
                 let mut w = W::new();
-                w.u32(id).u8(net::M_LOOK).u32(0).bytes(&self.look.to_bytes());
+                w.u32(id);
+                if !crate::is_server() {
+                    w.u8(net::M_LOOK).u32(0).bytes(&self.look.to_bytes());
+                }
                 for (pid, r) in m.players.iter() {
                     w.u8(net::M_LOOK).u32(*pid).bytes(&r.look.to_bytes());
                 }
@@ -688,6 +711,9 @@ impl Stage {
             }
             Some("joined") => {
                 m.my_id = v["id"].as_u64().unwrap_or(0) as u32;
+            }
+            Some("owner") => {
+                m.own_server = v["server"].as_bool().unwrap_or(false) && self.session.as_ref().map(|s| s.name.eq_ignore_ascii_case(v["name"].as_str().unwrap_or(""))).unwrap_or(false);
             }
             _ => {}
         }

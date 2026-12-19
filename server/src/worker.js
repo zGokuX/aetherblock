@@ -383,7 +383,8 @@ export default {
         if (!room || room.host !== me.id) return err("Not your world", 403);
         const b = await req.json().catch(() => ({}));
         const t = await readTicket(env, String(b.ticket || ""));
-        if (!t || t.room !== rm[1] || t.uid === me.id) return err("invalid or expired ticket", 401);
+        // (the owner of a dedicated server joins it with the same account)
+        if (!t || t.room !== rm[1]) return err("invalid or expired ticket", 401);
         const stub = env.ROOMS.get(env.ROOMS.idFromName(rm[1]));
         const r = await stub.fetch(new Request("https://room.internal/banned?uid=" + encodeURIComponent(t.uid)));
         const banned = (await r.json()).banned;
