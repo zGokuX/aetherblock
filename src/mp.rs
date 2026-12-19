@@ -593,8 +593,9 @@ impl Stage {
                 // welcome + world data
                 let mut w = W::new();
                 w.u32(id).u8(net::M_WELCOME).u32(id).u64(self.world.seed).f32(self.tod).f32(self.rain_target).u8(self.storm as u8).str(&m.world_name);
-                let sp = self.player.pos;
-                w.f32(sp.x + 2.5).f32(sp.y).f32(sp.z + 0.5).u8(self.survival as u8);
+                // they start at the world's spawn (where the world's first player appeared), not next to the host
+                let (sx, sy, sz) = self.tgen.spawn_point();
+                w.f32(sx).f32(sy).f32(sz).u8(self.survival as u8);
                 m.conn.send(w.b);
                 let mut q: VecDeque<(i32, i32)> = self.world.saved.keys().cloned().collect();
                 for (k, s) in self.world.chunks.iter() {
@@ -620,7 +621,7 @@ impl Stage {
                     w.u8(net::M_LOOK).u32(*pid).bytes(&r.look.to_bytes());
                 }
                 m.conn.send(w.b);
-                m.players.insert(id, Remote::new(name.clone(), id, sp));
+                m.players.insert(id, Remote::new(name.clone(), id, Vec3::new(sx, sy, sz)));
                 self.chat_add(format!("{} joined the world", name), [1.0, 0.9, 0.5, 1.0]);
                 let mut w = W::new();
                 w.u32(0).u8(net::M_CHAT).str("").str(&format!("{} joined the world", name));

@@ -1,13 +1,17 @@
-version=0.26.1
-file=AetherBlock-0.26.1-Windows.exe
-size=4955648
+version=0.26.2
+file=AetherBlock-0.26.2-Windows.exe
+size=4953600
 launcher=13
 launcher_file=AetherBlock-Launcher-13-Windows.exe
-file_linux=AetherBlock-0.26.1-Linux
-size_linux=5147104
+file_linux=AetherBlock-0.26.2-Linux
+size_linux=5149512
 launcher_linux=13
 launcher_file_linux=AetherBlock-Launcher-13-Linux
 ---
+v0.26.2 - Joining at the world spawn
+- Friends who join your world now appear at the world's spawn (where the world's first player appeared when it was created), not next to the host
+- If something was built on the spawn, they are placed on top of it
+
 v0.26.1 - Steadier multiplayer, calmer animals
 - Fixed friends being thrown out of your world with "Connection lost (os error 997)" on Windows: the connection no longer uses read timeouts (which Windows could turn into that error), and short hiccups of the network are simply waited out
 - Fixed animals panicking whenever another player came near: other players looked like they were always sprinting, because their speed was measured wrongly. Their legs also move at the right speed now
