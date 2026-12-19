@@ -178,6 +178,10 @@ struct Stage {
     last: f64,
     time_fast: bool,
     pub hotbar: [BlockId; 9],
+    /// creative: an item (bow, rod, boat...) in a hotbar slot instead of a block (0 = none)
+    pub hot_items: [survival::Item; 9],
+    /// how far the shield is raised in first person (0..1)
+    pub guard: f32,
     pub slot: usize,
     pub survival: bool,
     pub inv: survival::Inventory,
@@ -457,6 +461,8 @@ impl Stage {
             last: now,
             time_fast: false,
             hotbar,
+            hot_items: [0; 9],
+            guard: 0.0,
             survival: false,
             inv: survival::Inventory::new(),
             vit: survival::Vitals::new(),
@@ -808,6 +814,7 @@ impl Stage {
         self.items.clear();
         self.particles.clear();
         self.hotbar = HOTBAR_DEFAULT;
+        self.hot_items = [0; 9];
         self.slot = 0;
         self.survival = false;
         self.inv = survival::Inventory::new();
@@ -826,6 +833,7 @@ impl Stage {
             self.player.pitch = s.pitch;
             self.player.flying = s.flying;
             self.hotbar = s.hotbar;
+            self.hot_items = [0; 9];
             for h in self.hotbar.iter_mut() {
                 if *h as usize >= NUM_BLOCKS || (*h != AIR && !def(*h).placeable) {
                     *h = AIR;
@@ -2006,7 +2014,10 @@ impl Stage {
         if self.survival {
             self.inv.slots[self.slot].map(|s| s.item).unwrap_or(0)
         } else {
-            self.hotbar[self.slot] as survival::Item
+            match self.hot_items[self.slot] {
+                0 => self.hotbar[self.slot] as survival::Item,
+                it => it,
+            }
         }
     }
 
@@ -2345,8 +2356,11 @@ impl Stage {
         self.items.push(ItemEnt { id: c.item, count: c.count, dur: c.dur, pos, vel, age: 0.0, spin: 0.0 });
     }
 
-    pub fn palette() -> Vec<BlockId> {
-        (1..NUM_BLOCKS as u8).filter(|&i| def(i).placeable && i != BEDROCK).collect()
+    /// the creative palette: every placeable block, then every item
+    pub fn palette() -> Vec<survival::Item> {
+        let mut v: Vec<survival::Item> = (1..NUM_BLOCKS as u8).filter(|&i| def(i).placeable && i != BEDROCK).map(|i| i as survival::Item).collect();
+        v.extend((survival::FIRST_ITEM..=survival::LAST_ITEM).filter(|&i| survival::sprite_tile(i).is_some()));
+        v
     }
 
     pub fn inventory_layout(&self) -> (f32, f32, f32, usize) {
@@ -2503,7 +2517,28 @@ impl EventHandler for Stage {
                     }
                     if std::env::var("AETHER_RIDE").is_ok() {
                         // test: a saddled horse (AETHER_RIDE=camel for a camel) to ride straight away
-                        let sp = if std::env::var("AETHER_RIDE").unwrap_or_default() == "camel" { character::Species::Camel } else { character::Species::Horse };
+                        let which = std::env::var("AETHER_RIDE").unwrap_or_default();
+                        let sp = match which.as_str() {
+                            "camel" => character::Species::Camel,
+                            "boat" => character::Species::Boat,
+                            _ => character::Species::Horse,
+                        };
+                        if sp == character::Species::Boat {
+                            // the nearest open water
+                            let p = self.player.pos;
+                            'find: for r in 0..40i32 {
+                                for dz in -r..=r {
+                                    for dx in -r..=r {
+                                        let (x, z) = (p.x as i32 + dx, p.z as i32 + dz);
+                                        let top = (1..200).rev().find(|&y| self.world.block(x, y, z) != AIR).unwrap_or(0);
+                                        if is_water(self.world.block(x, top, z)) && is_water(self.world.block(x, top - 1, z)) {
+                                            self.player.pos = Vec3::new(x as f32 + 0.5, top as f32 + 0.6, z as f32 + 0.5);
+                                            break 'find;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         self.ents.spawn_test(entities::Kind::Animal(sp), 0, self.player.pos, self.player.yaw);
                         if let Some(e) = self.ents.list.last_mut() {
                             e.tame = 1.0;
@@ -2521,6 +2556,12 @@ impl EventHandler for Stage {
                             if f.len() == 2 {
                                 self.inv.add(f[0], f[1]);
                                 first = first.or(Some(f[0]));
+                            }
+                        }
+                        if let (Some(it), false) = (first, self.survival) {
+                            if !survival::is_block(it) {
+                                self.hot_items[self.slot] = it;
+                                self.hotbar[self.slot] = AIR;
                             }
                         }
                         if let Some(it) = first {
@@ -2634,7 +2675,7 @@ impl EventHandler for Stage {
                             }
                             "trade" => {
                                 let me = self.player.pos;
-                                if let Some(e) = self.ents.list.iter().filter(|e| e.kind == entities::Kind::Villager).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()) {
+                                if let Some(e) = self.ents.list.iter().filter(|e| e.kind == entities::Kind::Villager).min_by(|a, b| (a.pos - me).length().total_cmp(&(b.pos - me).length())) {
                                     self.trade_with = Some(e.id);
                                     self.player.pos = e.pos + Vec3::new(1.5, 0.0, 0.0);
                                 }
@@ -3190,6 +3231,8 @@ impl EventHandler for Stage {
                     pose.idle = 0;
                 }
                 pose.swing = self.swing;
+                pose.guard = self.guard;
+                pose.aim = self.gear.draw.min(1.0).sqrt();
                 pose.expr = character::eye_expr(t, 7.0, 0.0, 0);
                 let mut base = Mat4::from_translation(feet) * Mat4::from_rotation_y(-self.gait.body);
                 if let (Some((_, at, _)), Some((_, phi))) = (self.sleep, self.sleep_bed) {
@@ -3204,7 +3247,7 @@ impl EventHandler for Stage {
                 let held = self.held_item();
                 let start = ix.len() as i32;
                 if held != 0 && self.sleep.is_none() {
-                    held_item_3p(held, character::hand_frame(&pose, base), l, &mut v, &mut ix);
+                    held_item_3p(held, &pose, base, l, &mut v, &mut ix);
                 }
                 if self.survival {
                     character::armor_geom(self.inv.armor_code(), &pose, base, l, &mut v, &mut ix);
@@ -3230,7 +3273,7 @@ impl EventHandler for Stage {
                 draws.push((tex, start, ix.len() as i32 - start));
                 let start = ix.len() as i32;
                 if r.st.held != 0 && r.st.flags & 128 == 0 {
-                    held_item_3p(r.st.held as survival::Item, character::hand_frame(&pose, base), l, &mut v, &mut ix);
+                    held_item_3p(r.st.held as survival::Item, &pose, base, l, &mut v, &mut ix);
                 }
                 mp::avatar_armor(r, &pose, base, l, &mut v, &mut ix);
                 if ix.len() as i32 > start {
@@ -3392,19 +3435,28 @@ impl EventHandler for Stage {
             let lag = self.hand_lag;
             let pl = (self.place_anim * pi).sin();
             let base = if empty { Vec3::new(0.4, -0.34, -0.72) } else { Vec3::new(0.44, -0.42, -0.76) };
+            // the shield comes up in front of you, the bow is pulled back towards the face
+            let guard = self.guard;
+
+            let draw = self.gear.draw;
             let anim = Vec3::new(
-                -0.28 * s1 + ph.sin() * 0.025 * walk - lag.x * 0.35,
-                0.16 * s2 - (ph.cos()).abs() * 0.03 * walk + breathe - self.equip * 0.45 - pl * 0.06 - lag.y * 0.3,
-                -0.3 * s3 + pl * 0.08,
+                -0.28 * s1 + ph.sin() * 0.025 * walk - lag.x * 0.35 - guard * 0.3 - draw * 0.22,
+                0.16 * s2 - (ph.cos()).abs() * 0.03 * walk + breathe - self.equip * 0.45 - pl * 0.06 - lag.y * 0.3 + guard * 0.12 + draw * 0.1,
+                -0.3 * s3 + pl * 0.08 + guard * 0.12 + draw * 0.18 + if draw >= 1.0 { (t * 40.0).sin() * 0.004 } else { 0.0 },
             );
             let hand = Mat4::from_translation(base + anim)
-                * Mat4::from_rotation_y(0.32 + 0.75 * s1 - lag.x * 0.6)
+                * Mat4::from_rotation_y(0.32 + 0.75 * s1 - lag.x * 0.6 + guard * 0.5 + draw * 0.4)
                 * Mat4::from_rotation_x(-1.2 + 0.55 * s3 + lag.y * 0.5)
                 * Mat4::from_rotation_z(-0.18 - 0.3 * s1)
                 * Mat4::from_scale(Vec3::splat(0.5));
             let arm = hand;
             // the held block sits in front of the knuckles and follows the hand
-            let model = if !survival::is_block(held_it) && held_it != 0 && survival::tool(held_it).0 == survival::Tool::None {
+            let model = if held_it == survival::SHIELD {
+                // shield: big and facing forward at the bottom right, raised to cover the view when blocking
+                let g = guard;
+                let p = Vec3::new(0.52 - 0.3 * g, -0.4 + 0.12 * g, -0.82 + 0.15 * g) + anim * Vec3::new(1.0, 1.0, 0.3) + Vec3::new(guard * 0.3, -guard * 0.12, -guard * 0.12);
+                Mat4::from_translation(p) * Mat4::from_rotation_y(-0.42 + 0.3 * g) * Mat4::from_rotation_z(-0.06) * Mat4::from_scale(Vec3::splat(0.62))
+            } else if !survival::is_block(held_it) && held_it != 0 && survival::tool(held_it).0 == survival::Tool::None {
                 // plain items (sticks, coal, ingots, food) rest on the knuckles
                 hand * Mat4::from_translation(Vec3::new(0.0, 0.34, 0.12)) * Mat4::from_rotation_x(1.2) * Mat4::from_rotation_y(0.62) * Mat4::from_scale(Vec3::splat(0.42))
             } else if survival::is_block(held_it) || held_it == 0 {
@@ -3420,6 +3472,8 @@ impl EventHandler for Stage {
                     * Mat4::from_rotation_z(0.35)
                     * Mat4::from_translation(Vec3::new(0.0, 0.25, 0.0))
             };
+            // the shield hides the arm holding it
+            let arm = if held_it == survival::SHIELD { arm * Mat4::from_translation(Vec3::new(0.0, -0.4, 0.0)) } else { arm };
             let mut hu = BlockU { mvp: mat(hproj * arm), ..bu };
             hu.cam = [0.0, -100.0, 0.0, t];
             hu.fogc = [0.0, 0.0, 0.0, 1.0e6];
@@ -3677,6 +3731,7 @@ impl EventHandler for Stage {
                                     self.slot = i;
                                 } else {
                                     self.hotbar[self.slot] = id;
+                                    self.hot_items[self.slot] = 0;
                                 }
                                 self.say(def(id).name);
                             }
@@ -3714,8 +3769,14 @@ impl EventHandler for Stage {
                     let cx = x0 + (i % cols) as f32 * cell;
                     let cy = y0 + (i / cols) as f32 * cell;
                     if x >= cx && x < cx + cell && y >= cy && y < cy + cell {
-                        self.hotbar[self.slot] = id;
-                        self.say(def(id).name);
+                        if survival::is_block(id) {
+                            self.hotbar[self.slot] = id as BlockId;
+                            self.hot_items[self.slot] = 0;
+                        } else {
+                            self.hotbar[self.slot] = AIR;
+                            self.hot_items[self.slot] = id;
+                        }
+                        self.say(survival::name(id));
                         self.click_sound();
                     }
                 }
@@ -4208,8 +4269,9 @@ fn main() {
     let conf = conf::Conf {
         icon: Some(make_icon()),
         window_title: "AetherBlock".to_string(),
-        window_width: 1280,
-        window_height: 720,
+        // test hook: AETHER_WIN=WxH opens the window at another size
+        window_width: std::env::var("AETHER_WIN").ok().and_then(|s| s.split('x').next()?.parse().ok()).unwrap_or(1280),
+        window_height: std::env::var("AETHER_WIN").ok().and_then(|s| s.split('x').nth(1)?.parse().ok()).unwrap_or(720),
         high_dpi: false,
         window_resizable: true,
         sample_count: 1,
@@ -4220,11 +4282,21 @@ fn main() {
 }
 
 /// an item in a character's hand, seen from outside (`hand` from character::hand_frame, block units)
-pub fn held_item_3p(item: survival::Item, hand: Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+pub fn held_item_3p(item: survival::Item, pose: &character::Pose, base: Mat4, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+    let hand = character::hand_frame(pose, base);
     let start = v.len();
     item_geom_any(item, light, v, ix);
     let q = std::f32::consts::FRAC_PI_2;
-    let m = if survival::is_block(item) {
+    let m = if item == survival::SHIELD {
+        // the shield is strapped to the forearm: facing out at the side, facing forward when raised
+        let k = base.x_axis.truncate().length();
+        let body = Mat4::from_cols(base.x_axis / k, base.y_axis / k, base.z_axis / k, hand.w_axis);
+        if pose.guard > 0.5 {
+            body * Mat4::from_translation(Vec3::new(-0.2, 0.12, -0.1)) * Mat4::from_scale(Vec3::splat(0.62))
+        } else {
+            body * Mat4::from_translation(Vec3::new(0.12, 0.2, 0.0)) * Mat4::from_rotation_y(q) * Mat4::from_scale(Vec3::splat(0.62))
+        }
+    } else if survival::is_block(item) {
         let cube = def(item as BlockId).shape == Shape::Cube;
         hand * Mat4::from_translation(Vec3::new(0.0, if cube { -0.08 } else { 0.1 }, -0.12)) * Mat4::from_rotation_y(0.6) * Mat4::from_scale(Vec3::splat(if cube { 0.3 } else { 0.42 }))
     } else if survival::tool(item).0 != survival::Tool::None {

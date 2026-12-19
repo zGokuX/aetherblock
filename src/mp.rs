@@ -253,6 +253,15 @@ impl Stage {
         if self.riding.is_some() {
             flags |= 8;
         }
+        if self.player.boat {
+            flags |= 64;
+        }
+        if self.gear.blocking {
+            flags |= 16;
+        }
+        if self.gear.draw > 0.0 {
+            flags |= 32;
+        }
         // lying in bed: the yaw carries the direction of the head
         let mut yaw = p.yaw;
         if let (Some(_), Some((_, phi))) = (self.sleep, self.sleep_bed) {
@@ -975,7 +984,10 @@ pub fn avatar_geom(r: &Remote, skin: &crate::character::Skin, time: f32, light: 
         pose.run = 0.0;
         pose.idle = 0;
     }
-    let mut base = Mat4::from_translation(r.pos + Vec3::new(0.0, if riding { 1.02 } else { 0.0 }, 0.0)) * Mat4::from_rotation_y(-r.gait.body);
+    pose.guard = if r.st.flags & 16 != 0 { 1.0 } else { 0.0 };
+    pose.aim = if r.st.flags & 32 != 0 { 1.0 } else { 0.0 };
+    let seat = if !riding { 0.0 } else if r.st.flags & 64 != 0 { -0.45 } else { 1.02 };
+    let mut base = Mat4::from_translation(r.pos + Vec3::new(0.0, seat, 0.0)) * Mat4::from_rotation_y(-r.gait.body);
     if r.st.flags & 128 != 0 {
         // asleep in a bed
         pose = crate::character::Pose { time, expr: crate::character::expr::SLEEP, ..Default::default() };

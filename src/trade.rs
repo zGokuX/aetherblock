@@ -112,7 +112,7 @@ impl Stage {
             static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !DONE.load(std::sync::atomic::Ordering::Relaxed) {
                 let me = self.player.pos;
-                if let Some(e) = self.ents.list.iter().filter(|e| e.kind == crate::entities::Kind::Villager).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()) {
+                if let Some(e) = self.ents.list.iter().filter(|e| e.kind == crate::entities::Kind::Villager).min_by(|a, b| (a.pos - me).length().total_cmp(&(b.pos - me).length())) {
                     DONE.store(true, std::sync::atomic::Ordering::Relaxed);
                     self.trade_with = Some(e.id);
                     self.trade_open_t = 0.01;

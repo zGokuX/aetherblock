@@ -151,6 +151,10 @@ impl Stage {
             self.tod = 0.62;
             self.try_sleep_pub();
         }
+        if std::env::var("AETHER_FISH").is_ok() {
+            self.player.pitch = -0.2;
+            self.fish_use();
+        }
         if std::env::var("AETHER_GRAVE").is_ok() && self.survival {
             self.hurt(100.0, "tested a grave");
         }
@@ -162,9 +166,16 @@ impl Stage {
         if let Ok(v) = std::env::var("AETHER_SWING") {
             self.swing = v.parse::<f32>().unwrap_or(0.5);
         }
+        // test hook: AETHER_RMB keeps the right button held (shield up / bow drawn)
+        if std::env::var("AETHER_RMB").is_ok() && self.screen == crate::Screen::Playing {
+            self.rmb = true;
+            self.grabbed = true;
+        }
         let playing = self.screen == crate::Screen::Playing && self.grabbed && !self.vit.dead;
         let held = self.held_item();
         self.gear.blocking = playing && self.rmb && held == survival::SHIELD;
+        let g = if self.gear.blocking { 1.0 } else { 0.0 };
+        self.guard += (g - self.guard) * (dt * 14.0).min(1.0);
         // the bow
         let can_shoot = !self.survival || self.inv.count(survival::ARROW) > 0;
         if playing && self.rmb && held == survival::BOW && can_shoot {

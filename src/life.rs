@@ -77,9 +77,9 @@ impl Stage {
             if self.time > start {
                 let want = crate::character::Species::ALL.iter().find(|s| s.name() == k).map(|s| Kind::Animal(*s)).or(Some(Kind::Villager));
                 let me = self.player.pos;
-                let pick = self.ents.list.iter().filter(|e| Some(e.kind) == want).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()).map(|e| (e.pos, e.height(), e.yaw));
+                let pick = self.ents.list.iter().filter(|e| Some(e.kind) == want).min_by(|a, b| (a.pos - me).length().total_cmp(&(b.pos - me).length())).map(|e| (e.pos, e.height(), e.yaw));
                 if std::env::var("AETHER_DBG").is_ok() && (self.time * 2.0) as i64 != ((self.time - dt as f64) * 2.0) as i64 {
-                    if let Some(e) = self.ents.list.iter().filter(|e| Some(e.kind) == want).min_by(|a, b| (a.pos - me).length().partial_cmp(&(b.pos - me).length()).unwrap()) {
+                    if let Some(e) = self.ents.list.iter().filter(|e| Some(e.kind) == want).min_by(|a, b| (a.pos - me).length().total_cmp(&(b.pos - me).length())) {
                         eprintln!("watch t={:.1} {}", self.time, e.debug());
                         if e.debug().contains("stuck=1") || e.debug().contains("stuck=2") {
                             let (x, y, z) = (e.pos.x.floor() as i32, e.pos.y.floor() as i32, e.pos.z.floor() as i32);

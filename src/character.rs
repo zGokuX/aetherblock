@@ -1660,6 +1660,10 @@ pub struct Pose {
     pub call: f32,
     /// 0..1 sitting astride a mount
     pub sit: f32,
+    /// holding a shield up (0..1)
+    pub guard: f32,
+    /// drawing a bow (0..1)
+    pub aim: f32,
 }
 
 pub mod idle {
@@ -1877,7 +1881,12 @@ fn bone_mats(pose: &Pose, root: Mat4) -> [Mat4; 9] {
                 walk = 0.0;
             }
         }
-        let rot = 2.0 * walk - rot;
+        let mut rot = 2.0 * walk - rot;
+        // shield up in front of the chest; bow held out with both hands
+        if side > 0.0 {
+            rot = rot * (1.0 - pose.guard) + pose.guard * 1.35;
+        }
+        rot = rot * (1.0 - pose.aim) + pose.aim * if side > 0.0 { 1.5 } else { 1.35 };
         chest * at(side * 6.25, 18.6, 0.0) * Mat4::from_rotation_z(out * side) * Mat4::from_rotation_x(rot) * Mat4::from_scale(Vec3::new(1.22, 1.28, 1.22))
     };
     // the head keeps looking where it looks: it cancels the torso's twist and lean
@@ -2047,7 +2056,9 @@ pub fn hand_frame(pose: &Pose, base: Mat4) -> Mat4 {
 
 /// first-person right arm: wrist at the origin, forearm along -Y, fist on top facing -Z (block units)
 pub fn fp_arm(skin: &Skin, light: (f32, f32), v: &mut Vec<f32>, ix: &mut Vec<u32>) {
-    let m = Mat4::from_scale(Vec3::splat(1.0 / 16.0)) * Mat4::from_translation(Vec3::new(0.0, -7.6, 0.0)) * Mat4::from_rotation_z(std::f32::consts::PI);
+    let m = Mat4::from_scale(Vec3::splat(1.0 / 16.0)) * Mat4::from_translation(Vec3::new(0.0, -7.6, 0.0)) * Mat4::from_rotation_z(std::f32::consts::PI)
+        // as broad as the arms seen from outside
+        * Mat4::from_scale(Vec3::new(1.22, 1.0, 1.22));
     for p in &skin.parts {
         if p.bone == Bone::ArmR || p.bone == Bone::FpExt {
             emit_part(p, &m, light, 0, v, ix);

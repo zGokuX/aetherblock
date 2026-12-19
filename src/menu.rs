@@ -1158,6 +1158,8 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             if let Some(sk) = st.inv.slots[i] {
                 st.item_icon(icons, sk.item, x + slot * 0.5, y0 + slot * 0.5, slot * 0.36, 1.0);
             }
+        } else if st.hot_items[i] != 0 {
+            st.item_icon(icons, st.hot_items[i], x + slot * 0.5, y0 + slot * 0.5, slot * 0.36, 1.0);
         } else if hotbar[i] != AIR {
             st.iso_icon(icons, hotbar[i], x + slot * 0.5, y0 + slot * 0.5, slot * 0.36, 1.0);
         }
@@ -1245,15 +1247,15 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             let pal = Stage::palette();
             let rows = pal.len().div_ceil(cols);
             panel(ui, x0 - 16.0, y0 - 46.0, cols as f32 * cell + 32.0, rows as f32 * cell + 74.0, sc, 1.0);
-            ui.text_s("BLOCKS", x0, y0 - 34.0, 2.0, [0.6, 0.95, 1.0, 1.0]);
+            ui.text_s("BLOCKS & ITEMS", x0, y0 - 34.0, 2.0, [0.6, 0.95, 1.0, 1.0]);
             for (i, &id) in pal.iter().enumerate() {
                 let x = x0 + (i % cols) as f32 * cell;
                 let y = y0 + (i / cols) as f32 * cell;
                 let inside = st.mouse.0 >= x && st.mouse.0 < x + cell && st.mouse.1 >= y && st.mouse.1 < y + cell;
                 ui.rect(x + 3.0, y + 3.0, cell - 6.0, cell - 6.0, if inside { [0.35, 0.3, 0.55, 0.95] } else { [0.14, 0.12, 0.24, 0.9] });
-                st.iso_icon(icons, id, x + cell * 0.5, y + cell * 0.5, cell * 0.3, 1.0);
+                st.item_icon(icons, id, x + cell * 0.5, y + cell * 0.5, cell * 0.3, 1.0);
             }
-            let hint = "Click a block to put it in the selected hotbar slot - E to close";
+            let hint = "Click a block or an item to put it in the selected hotbar slot - E to close";
             centered(ui, hint, w * 0.5, y0 + rows as f32 * cell + 8.0, 2.0, [0.9, 0.9, 1.0, 0.8]);
         }
         _ => {}
@@ -1295,7 +1297,7 @@ pub fn draw_overlay(st: &Stage, b: &mut Batch) {
         let x = x0 + (i % cols) as f32 * cell;
         let y = y0 + (i / cols) as f32 * cell;
         if st.mouse.0 >= x && st.mouse.0 < x + cell && st.mouse.1 >= y && st.mouse.1 < y + cell {
-            let n = def(id).name;
+            let n = crate::survival::name(id);
             let tw = Batch::text_width(n, 2.0);
             b.rect(st.mouse.0 + 10.0, st.mouse.1 + 2.0, tw + 12.0, 22.0, [0.03, 0.02, 0.08, 0.92]);
             b.text_s(n, st.mouse.0 + 16.0, st.mouse.1 + 6.0, 2.0, [1.0, 1.0, 1.0, 1.0]);

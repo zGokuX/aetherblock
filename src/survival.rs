@@ -59,6 +59,9 @@ pub const FISHING_ROD: Item = 269;
 pub const BOAT: Item = 270;
 pub const HEART_OF_MAGMA: Item = 271;
 pub const ZEPHYRITE: Item = 272;
+/// the range of items (not blocks)
+pub const FIRST_ITEM: Item = 200;
+pub const LAST_ITEM: Item = ZEPHYRITE;
 
 /// armour piece: (slot 0 head .. 3 feet, material 1 leather / 2 iron / 3 zephyrite, protection points)
 pub fn armor(i: Item) -> Option<(usize, u8, f32)> {

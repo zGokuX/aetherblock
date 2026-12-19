@@ -1,13 +1,23 @@
-version=0.21.3
-file=AetherBlock-0.21.3-Windows.exe
-size=4858880
+version=0.22.0
+file=AetherBlock-0.22.0-Windows.exe
+size=4865024
 launcher=11
 launcher_file=AetherBlock-Launcher-11-Windows.exe
-file_linux=AetherBlock-0.21.3-Linux
-size_linux=5055400
+file_linux=AetherBlock-0.22.0-Linux
+size_linux=5076888
 launcher_linux=11
 launcher_file_linux=AetherBlock-Launcher-11-Linux
 ---
+v0.22.0 - Polish and fixes
+- Creative mode can now hold items, not only blocks: the creative inventory ("Blocks & Items") lists bows, fishing rods, boats, shields, tools, food and everything else, so they can be put in the hotbar and used
+- Shield: holding right click now raises the shield in front of you (in first person it is big and covers the view like a real guard); seen from outside the shield is strapped to the forearm and comes up in front of the chest
+- Bow: drawing the bow pulls your hands up and back towards the face, in first person and seen by other players
+- Boats: you now sit inside the boat instead of floating above it (also for other players in multiplayer)
+- The first-person arm is as broad as the arms seen from outside
+- Other players now see when you raise the shield, draw the bow or sit in a boat
+- Fixed a rare crash when a creature's position became invalid while villagers or animals looked for the nearest one
+- Checked: menus, achievements, inventory and character editor fit inside small windows (800x600)
+
 v0.21.3 - Even broader arms
 - Arms of players and villagers are broader again (about 40% wider than before 0.21.2), with the shoulders set a bit further out
 

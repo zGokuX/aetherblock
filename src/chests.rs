@@ -328,6 +328,7 @@ impl Stage {
                 } else if survival::is_block(s.item) && def(s.item as BlockId).placeable {
                     let slot = self.hotbar.iter().position(|&h| h == AIR).unwrap_or(self.slot);
                     self.hotbar[slot] = s.item as BlockId;
+                    self.hot_items[slot] = 0;
                     self.chest_contents(p)[i] = None;
                 } else {
                     self.say("Only blocks can be taken in creative mode");

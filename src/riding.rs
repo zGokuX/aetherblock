@@ -11,7 +11,7 @@ use glam::Vec3;
 pub fn mount_stats(sp: Species) -> ((f32, f32, f32), f32) {
     match sp {
         Species::Camel => ((5.0, 8.4, 9.6), 1.3),
-        Species::Boat => ((4.0, 7.0, 0.0), 0.05),
+        Species::Boat => ((4.0, 7.0, 0.0), -0.45),
         _ => ((6.2, 11.5, 11.2), 1.02),
     }
 }

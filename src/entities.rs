@@ -571,6 +571,8 @@ impl Ent {
             idle_k: 0.0,
             call: self.call,
             sit: 0.0,
+            guard: 0.0,
+            aim: 0.0,
         };
         let mut pose = pose;
         self.idle_pose(&mut pose, t);
@@ -1437,7 +1439,7 @@ impl Ents {
             if done.contains(i) {
                 continue;
             }
-            let mate = lovers.iter().filter(|(j, k2, _)| j != i && k2 == k && !done.contains(j)).min_by(|a, b| (a.2 - *p).length().partial_cmp(&(b.2 - *p).length()).unwrap());
+            let mate = lovers.iter().filter(|(j, k2, _)| j != i && k2 == k && !done.contains(j)).min_by(|a, b| (a.2 - *p).length().total_cmp(&(b.2 - *p).length()));
             let Some(&(j, _, q)) = mate else { continue };
             let d = (q - *p).length();
             if d > 10.0 {
@@ -1646,7 +1648,7 @@ fn nearest_prey<'a>(e: &Ent, prey: &[Species], others: &'a [(u32, Kind, Vec3, f3
     others
         .iter()
         .filter(|o| matches!(o.1, Kind::Animal(s) if prey.contains(&s)) && o.0 != e.id && (o.2 - e.pos).length() < range)
-        .min_by(|a, b| (a.2 - e.pos).length().partial_cmp(&(b.2 - e.pos).length()).unwrap())
+        .min_by(|a, b| (a.2 - e.pos).length().total_cmp(&(b.2 - e.pos).length()))
 }
 
 /// a water cell near `from` (for ducks, turtles, drinking)
@@ -1729,7 +1731,7 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
 
     // ---- a player holding wheat: farm animals come over
     let lure = if tr.tempt && e.state != State::Flee && e.state != State::Charge && e.fear < 0.3 {
-        ctx.lure.iter().filter(|l| (**l - e.pos).length() < 10.0).min_by(|a, b| (**a - e.pos).length().partial_cmp(&(**b - e.pos).length()).unwrap()).copied()
+        ctx.lure.iter().filter(|l| (**l - e.pos).length() < 10.0).min_by(|a, b| (**a - e.pos).length().total_cmp(&(**b - e.pos).length())).copied()
     } else {
         None
     };
@@ -2574,7 +2576,7 @@ fn villager_ai(e: &mut Ent, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32
                 } else {
                     let roll = rr[2];
                     // chat with a neighbour?
-                    let friend = others.iter().filter(|o| o.1 == Kind::Villager && o.0 != e.id && !o.5 && matches!(o.4, State::Idle | State::Wander) && (o.2 - e.pos).length() < 14.0).min_by(|a, b| (a.2 - e.pos).length().partial_cmp(&(b.2 - e.pos).length()).unwrap());
+                    let friend = others.iter().filter(|o| o.1 == Kind::Villager && o.0 != e.id && !o.5 && matches!(o.4, State::Idle | State::Wander) && (o.2 - e.pos).length() < 14.0).min_by(|a, b| (a.2 - e.pos).length().total_cmp(&(b.2 - e.pos).length()));
                     if roll < 0.3 && friend.is_some() {
                         let f = friend.unwrap();
                         e.state = State::Chat;
