@@ -158,6 +158,8 @@ pub enum Biome {
     Volcanic,
     Deadlands,
     Aether,
+    /// only during the Christmas event: snowy land with Santa's house and the elves
+    SantaLand,
 }
 
 impl Biome {
@@ -177,6 +179,7 @@ impl Biome {
             Biome::Volcanic => "Cinderpeak Wastes",
             Biome::Deadlands => "Withered Barrens",
             Biome::Aether => "Aether Isles",
+            Biome::SantaLand => "Santa's Village",
         }
     }
 }
@@ -195,6 +198,8 @@ pub struct Generator {
     ero: Perlin,
     river: Perlin,
     special: Perlin,
+    /// Santa's Village exists (fixed when the world is loaded, so all chunks agree)
+    pub xmas: bool,
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -294,6 +299,7 @@ impl Generator {
             ero: Perlin::new(seed.wrapping_add(9)),
             river: Perlin::new(seed.wrapping_add(10)),
             special: Perlin::new(seed.wrapping_add(11)),
+            xmas: crate::event::xmas(),
         }
     }
 
@@ -806,6 +812,90 @@ impl Generator {
     }
 
     pub fn column(&self, x: i32, z: i32) -> Column {
+        let mut c = self.column_base(x, z);
+        if self.xmas && x < AETHER_START {
+            if let Some(s) = self.santa_near(x, z) {
+                let d = (((x - s.x) as f32).powi(2) + ((z - s.z) as f32).powi(2)).sqrt();
+                if d < s.r {
+                    // a gentle snowy plain around Santa's house
+                    let k = smoothstep(s.r, s.r * 0.6, d);
+                    let wob = self.detail.n2(x as f32 / 18.0, z as f32 / 18.0) * 1.5 * (1.0 - k * 0.6);
+                    c.height = ((c.height as f32) * (1.0 - k) + (s.y as f32 + wob) * k).round() as i32;
+                    if d < s.r * 0.85 {
+                        c.biome = Biome::SantaLand;
+                        c.lava = 0;
+                        c.lava_flow = false;
+                        c.volcano = 0.0;
+                    }
+                }
+            }
+        }
+        c
+    }
+
+    /// Santa's Village of a grid cell (only exists during the Christmas event; see `column`)
+    pub fn santa_at(&self, gx: i32, gz: i32) -> Option<SantaLand> {
+        let s = self.seed as u32;
+        if rnd(hash2(gx, gz, s + 3100)) > 0.75 {
+            return None;
+        }
+        let r = |k: i32| rnd(hash2(gx * 41 + k, gz * 23 - k * 5, s + 3101));
+        let cx = gx * SANTA_CELL + 160 + (r(1) * (SANTA_CELL - 320) as f32) as i32;
+        let cz = gz * SANTA_CELL + 160 + (r(2) * (SANTA_CELL - 320) as f32) as i32;
+        // never on top of the world's start, where people usually build
+        if (cx as i64).pow(2) + (cz as i64).pow(2) < 260 * 260 {
+            return None;
+        }
+        let c = self.column_base(cx, cz);
+        if !matches!(c.biome, Biome::Plains | Biome::Forest | Biome::Taiga | Biome::Tundra | Biome::Desert | Biome::CrystalGlade) || c.height <= SEA + 2 || c.height > 120 {
+            return None;
+        }
+        Some(SantaLand { x: cx, z: cz, y: c.height, r: 74.0 })
+    }
+
+    /// the Santa's Village whose land covers this column, if any
+    pub fn santa_near(&self, x: i32, z: i32) -> Option<SantaLand> {
+        let (gx, gz) = (x.div_euclid(SANTA_CELL), z.div_euclid(SANTA_CELL));
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                if let Some(s) = self.santa_at(gx + dx, gz + dz) {
+                    if ((x - s.x) as f32).powi(2) + ((z - s.z) as f32).powi(2) < s.r * s.r {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// a saved chunk that was built during the Christmas event inside Santa's Village
+    /// (removed once the event is over, so the land goes back to how it was)
+    pub fn xmas_leftover(&self, cx: i32, cz: i32, blocks: &[u8]) -> bool {
+        if !blocks.iter().any(|&b| b == XMAS_LEAVES || b == GIFT) {
+            return false;
+        }
+        let (x, z) = (cx * CW as i32, cz * CW as i32);
+        [(8, 8), (0, 0), (15, 0), (0, 15), (15, 15)].iter().any(|&(dx, dz)| self.santa_near(x + dx, z + dz).is_some())
+    }
+
+    /// the nearest Santa's Village (for the event message)
+    pub fn nearest_santa(&self, x: i32, z: i32) -> Option<SantaLand> {
+        let (gx, gz) = (x.div_euclid(SANTA_CELL), z.div_euclid(SANTA_CELL));
+        let mut best: Option<SantaLand> = None;
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                if let Some(s) = self.santa_at(gx + dx, gz + dz) {
+                    let d = |s: &SantaLand| ((x - s.x) as f32).powi(2) + ((z - s.z) as f32).powi(2);
+                    if best.as_ref().map(|b| d(&s) < d(b)).unwrap_or(true) {
+                        best = Some(s);
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    fn column_base(&self, x: i32, z: i32) -> Column {
         if x >= AETHER_START {
             let h = self.isle_column(x, z).map(|c| c.0).unwrap_or(-100);
             return Column { height: h, biome: Biome::Aether, lava: 0, lava_flow: false, volcano: 0.0 };
@@ -1060,7 +1150,7 @@ impl Generator {
                     Biome::River => {
                         if h < SEA - 1 && rnd(hash2(wx / 2, wz / 2, s + 7)) < 0.4 { (GRAVEL, GRAVEL, 2) } else { (SAND, SAND, 3) }
                     }
-                    Biome::Tundra => (SNOW_GRASS, DIRT, 4),
+                    Biome::Tundra | Biome::SantaLand => (SNOW_GRASS, DIRT, 4),
                     Biome::CrystalGlade => (CRYSTAL_GRASS, DIRT, 4),
                     Biome::SnowyPeaks => (SNOW, STONE, 1),
                     Biome::Mountains => {
@@ -1128,7 +1218,7 @@ impl Generator {
                     } else if y == h {
                         top
                     } else if y <= SEA {
-                        if y == SEA && (biome == Biome::Tundra || (biome == Biome::Taiga && rnd(hash2(wx, wz, s + 9)) < 0.5)) { ICE } else { WATER }
+                        if y == SEA && (biome == Biome::Tundra || biome == Biome::SantaLand || (biome == Biome::Taiga && rnd(hash2(wx, wz, s + 9)) < 0.5)) { ICE } else { WATER }
                     } else {
                         AIR
                     };
@@ -1271,7 +1361,7 @@ impl Generator {
         }
 
         // ---- cave decoration: underground biomes paint the cave walls ----
-        let surface_cold = |bi: Biome| matches!(bi, Biome::Tundra | Biome::SnowyPeaks | Biome::Taiga);
+        let surface_cold = |bi: Biome| matches!(bi, Biome::Tundra | Biome::SnowyPeaks | Biome::Taiga | Biome::SantaLand);
         for lz in 0..CW {
             for lx in 0..CW {
                 let wx = bx + lx as i32;
@@ -1425,6 +1515,9 @@ impl Generator {
                     (Biome::Tundra, SNOW_GRASS) => {
                         if r < 0.03 { DEAD_BUSH } else { AIR }
                     }
+                    (Biome::SantaLand, SNOW_GRASS) => {
+                        if r < 0.004 { GIFT } else { AIR }
+                    }
                     (Biome::Deadlands, DEAD_GRASS) => {
                         if r < 0.22 { WITHERED_GRASS } else if r < 0.26 { DEAD_BUSH } else { AIR }
                     }
@@ -1456,6 +1549,7 @@ impl Generator {
                     Biome::Taiga => 0.9,
                     Biome::Plains => 0.12,
                     Biome::Tundra => 0.3,
+                    Biome::SantaLand => 0.35,
                     Biome::CrystalGlade => 0.6,
                     Biome::Desert => 0.12,
                     Biome::Mountains => 0.35,
@@ -1907,8 +2001,9 @@ impl Generator {
                     set(b, px, top + 1, pz, DEAD_LEAVES, false);
                 }
             }
-            Biome::Tundra | Biome::Mountains | Biome::Taiga | Biome::SnowyPeaks => {
-                // layered pine
+            Biome::Tundra | Biome::Mountains | Biome::Taiga | Biome::SnowyPeaks | Biome::SantaLand => {
+                // layered pine (decorated in Santa's Village)
+                let needles = if biome == Biome::SantaLand { XMAS_LEAVES } else { PINE_LEAVES };
                 let h = 9 + (r % 6) as i32;
                 for i in 0..h {
                     set(b, x, y + i, z, PINE_LOG, true);
@@ -1923,16 +2018,16 @@ impl Generator {
                         for dx in -ri..=ri {
                             let d = ((dx * dx + dz * dz) as f32).sqrt();
                             if d <= rad - rf(dx * 7 + dz * 13 + ly) * 0.6 && !(dx == 0 && dz == 0) {
-                                set(b, x + dx, ly, z + dz, PINE_LEAVES, false);
+                                set(b, x + dx, ly, z + dz, needles, false);
                             }
                         }
                     }
                     layer += 1;
                     ly += 1;
                 }
-                set(b, x, y + h, z, PINE_LEAVES, false);
-                set(b, x, y + h + 1, z, PINE_LEAVES, false);
-                set(b, x, y + h + 2, z, PINE_LEAVES, false);
+                set(b, x, y + h, z, needles, false);
+                set(b, x, y + h + 1, z, needles, false);
+                set(b, x, y + h + 2, z, needles, false);
             }
             Biome::CrystalGlade => {
                 if r % 3 == 0 {
@@ -2311,6 +2406,7 @@ mod tests {
                     Volcanic => if c.lava > 0 || c.lava_flow { [255, 90, 20] } else { shade(0.35, 0.22, 0.2) },
                     Deadlands => shade(0.6, 0.58, 0.5),
                     Aether => shade(0.5, 0.85, 0.8),
+                    SantaLand => [240, 60, 60],
                 };
                 out.extend_from_slice(&px);
             }
@@ -2401,6 +2497,15 @@ pub struct Village {
 }
 
 pub const VILLAGE_CELL: i32 = 176;
+pub const SANTA_CELL: i32 = 900;
+
+#[derive(Clone, Copy, Debug)]
+pub struct SantaLand {
+    pub x: i32,
+    pub z: i32,
+    pub y: i32,
+    pub r: f32,
+}
 
 impl Generator {
     /// the village whose cell is (gx, gz), if there is one
@@ -2517,7 +2622,72 @@ impl Generator {
                 }
             }
         }
+        if self.xmas {
+            for gz in (z0 - 48).div_euclid(SANTA_CELL)..=(z1 + 48).div_euclid(SANTA_CELL) {
+                for gx in (x0 - 48).div_euclid(SANTA_CELL)..=(x1 + 48).div_euclid(SANTA_CELL) {
+                    if let Some(s) = self.santa_at(gx, gz) {
+                        if s.x + 40 >= x0 && s.x - 40 <= x1 && s.z + 40 >= z0 && s.z - 40 <= z1 {
+                            out.push(self.santa_village(&s));
+                        }
+                    }
+                }
+            }
+        }
         out
+    }
+
+    /// Santa's house (style 4) in the middle of a ring of elf cottages (style 3)
+    pub fn santa_village(&self, sl: &SantaLand) -> Village {
+        let s = self.seed as u32;
+        let (cx, cz, y) = (sl.x, sl.z, sl.y);
+        let mut houses = Vec::new();
+        // Santa's house, north of the tree, door facing it
+        let (w, d) = (13, 9);
+        let (hx, hz) = (cx - w / 2, cz - 12 - d);
+        houses.push(House { id: hash2(hx, hz, s + 3110), x0: hx, z0: hz, w, d, y, door_side: 1, style: 4, bed: [hx + 1, y + 1, hz + 1], residents: 2 });
+        // the elves' cottages around the south half
+        for i in 0..6 {
+            let a = std::f32::consts::PI * (0.05 + i as f32 * 0.18);
+            let rad = 18.0;
+            let (w, d) = (7, 6);
+            let hx = cx + (a.cos() * rad) as i32 - w / 2;
+            let hz = cz + (a.sin() * rad) as i32 - d / 2;
+            let (dx, dz) = ((cx - (hx + w / 2)) as f32, (cz - (hz + d / 2)) as f32);
+            let door_side = if dx.abs() > dz.abs() {
+                if dx < 0.0 { 2 } else { 3 }
+            } else if dz < 0.0 {
+                0
+            } else {
+                1
+            };
+            if houses.iter().any(|o: &House| hx < o.x0 + o.w + 2 && hx + w + 2 > o.x0 && hz < o.z0 + o.d + 2 && hz + d + 2 > o.z0) {
+                continue;
+            }
+            let bz = if door_side == 0 { hz + d - 2 } else { hz + 1 };
+            houses.push(House { id: hash2(hx, hz, s + 3111), x0: hx, z0: hz, w, d, y, door_side, style: 3, bed: [hx + 1, y + 1, bz], residents: 2 });
+        }
+        Village { id: hash2(cx, cz, s + 3112), cx, cz, y, biome: Biome::SantaLand, houses, farm: None }
+    }
+
+    /// a decorated fir made of blocks (the big tree in Santa's Village)
+    fn stamp_xmas_tree(b: &mut [u8], cx: i32, cz: i32, x: i32, y: i32, z: i32, h: i32) {
+        for i in 0..h {
+            Self::put(b, cx, cz, x, y + i, z, PINE_LOG);
+        }
+        for i in 2..h {
+            let t = (i - 2) as f32 / (h - 2) as f32;
+            let rad = 4.6 * (1.0 - t) + 0.6 - if i % 3 == 0 { 0.6 } else { 0.0 };
+            let ri = rad.ceil() as i32;
+            for dz in -ri..=ri {
+                for dx in -ri..=ri {
+                    if (dx != 0 || dz != 0) && ((dx * dx + dz * dz) as f32) <= rad * rad {
+                        Self::put(b, cx, cz, x + dx, y + i, z + dz, XMAS_LEAVES);
+                    }
+                }
+            }
+        }
+        Self::put(b, cx, cz, x, y + h, z, XMAS_LEAVES);
+        Self::put(b, cx, cz, x, y + h + 1, z, GILDED);
     }
 
     fn stamp_village(&self, b: &mut [u8], cx: i32, cz: i32, v: &Village) {
@@ -2563,9 +2733,36 @@ impl Generator {
                 }
             }
         }
+        let santa = v.biome == Biome::SantaLand;
+        if santa {
+            // snowy square, the big tree and presents under it
+            for dz in -6..=6i32 {
+                for dx in -6..=6i32 {
+                    let (x, z) = (v.cx + dx, v.cz + dz);
+                    if !inside(x, z) || dx * dx + dz * dz > 36 {
+                        continue;
+                    }
+                    for y in v.y + 1..v.y + 14 {
+                        Self::put(b, cx, cz, x, y, z, AIR);
+                    }
+                    Self::put(b, cx, cz, x, v.y, z, if (dx + dz) % 2 == 0 { PATH } else { SNOW_GRASS });
+                    let ring = dx * dx + dz * dz;
+                    if (9..=16).contains(&ring) && rnd(hash2(x, z, s + 3120)) < 0.35 {
+                        Self::put(b, cx, cz, x, v.y + 1, z, GIFT);
+                    }
+                }
+            }
+            if v.cx + 6 >= bx && v.cx - 6 < bx + CW as i32 && v.cz + 6 >= bz && v.cz - 6 < bz + CW as i32 {
+                // `put` ignores cells outside this chunk
+                Self::stamp_xmas_tree(b, cx, cz, v.cx, v.y + 1, v.cz, 12);
+            }
+        }
         // ---- well
         let wy = v.y;
         for dz in -2..=2 {
+            if santa {
+                break;
+            }
             for dx in -2..=2 {
                 let (x, z) = (v.cx + dx, v.cz + dz);
                 if !inside(x, z) {
@@ -2592,7 +2789,7 @@ impl Generator {
                 }
             }
         }
-        if inside(v.cx, v.cz) {
+        if inside(v.cx, v.cz) && !santa {
             Self::put(b, cx, cz, v.cx, wy + 3, v.cz, LANTERN);
         }
         // ---- farm
@@ -2644,6 +2841,10 @@ impl Generator {
         // roof material: 0 clay tiles, 1 thatch, 2 slate
         let (wall, post, roof_mat, floor) = match h.style {
             1 => (DARK_PLANKS, PINE_LOG, if r(1) < 0.5 { 2u8 } else { 0 }, PLANKS),
+            // elf cottage: white walls, dark beams, red tiles
+            3 => (PLASTER, DARK_PLANKS, 0, PLANKS),
+            // Santa's house: red-brown planks and logs, slate roof
+            4 => (BRICKS, PINE_LOG, 2, DARK_PLANKS),
             2 => (SANDSTONE, SANDSTONE, 0, SANDSTONE),
             _ => (if r(1) < 0.75 { PLASTER } else { PLANKS }, OAK_LOG, if r(2) < 0.55 { 0 } else { 1 }, DARK_PLANKS),
         };
@@ -2785,6 +2986,19 @@ impl Generator {
         if r(8) < 0.45 && (chx, chz) != (tx, tz) && (chx, chz) != (din[0], din[2]) && chx > x0 {
             put(b, chx, y + 1, chz, CHEST);
         }
+        if h.style == 4 {
+            // Santa's workshop: chests full of good things and presents everywhere
+            for (k, (px, pz)) in [(x0 + 4, z0 + 1), (x0 + 6, z0 + 1), (x0 + 8, z0 + 1)].into_iter().enumerate() {
+                put(b, px, y + 1, pz, if k == 1 { GIFT } else { CHEST });
+            }
+            for (px, pz) in [(x0 + 3, z0 + d - 2), (x0 + w - 4, z0 + d - 2), (x0 + 5, z0 + 4), (x0 + 8, z0 + 4)] {
+                if (px, pz) != (din[0], din[2]) {
+                    put(b, px, y + 1, pz, GIFT);
+                }
+            }
+        } else if h.style == 3 && r(9) < 0.7 {
+            put(b, x0 + 2, y + 1, z0 + d - 2, GIFT);
+        }
         // light inside
         put(b, x0 + w / 2, y + 4, z0 + d / 2, LANTERN);
         // a barrel or hay bale outside, by the door
@@ -2868,5 +3082,32 @@ mod volcano_count {
         }
         println!("volcanoes in 12000x12000: {}, closest pair {:.0} blocks", v.len(), closest);
         assert!(closest > 240.0);
+    }
+}
+
+#[cfg(test)]
+mod xmas_tests {
+    use super::*;
+    #[test]
+    fn santa_village_comes_and_goes() {
+        let mut g = Generator::new(424242);
+        g.xmas = true;
+        let s = g.nearest_santa(0, 0).expect("a Santa's Village near the start");
+        assert!((s.x as i64).pow(2) + (s.z as i64).pow(2) >= 260 * 260);
+        assert_eq!(g.column(s.x, s.z).biome, Biome::SantaLand);
+        let (cx, cz) = (s.x.div_euclid(CW as i32), s.z.div_euclid(CW as i32));
+        let b = g.generate(cx, cz);
+        assert!(b.iter().any(|&x| x == XMAS_LEAVES), "the big tree");
+        let vs = g.villages_near(s.x - 5, s.z - 5, s.x + 5, s.z + 5);
+        assert!(vs.iter().any(|v| v.biome == Biome::SantaLand && v.houses.iter().any(|h| h.style == 4)));
+        // after the event: no Santa land, and the chunk counts as a leftover to remove
+        let mut off = Generator::new(424242);
+        off.xmas = false;
+        assert_ne!(off.column(s.x, s.z).biome, Biome::SantaLand);
+        assert!(off.xmas_leftover(cx, cz, &b));
+        assert!(!off.villages_near(s.x - 5, s.z - 5, s.x + 5, s.z + 5).iter().any(|v| v.biome == Biome::SantaLand));
+        // an ordinary chunk is never a leftover
+        let plain = off.generate(0, 0);
+        assert!(!off.xmas_leftover(0, 0, &plain));
     }
 }

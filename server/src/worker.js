@@ -164,7 +164,14 @@ export default {
       if (p === "/health") return json({ ok: true, service: "aetherblock", time: now() });
       if (p === "/" || p === "/privacy" || p === "/terms") return page(p);
       await ensureSchema(env);
-      if (p === "/config") return json({ google: googleReady(env), session_days: SESSION_DAYS });
+      if (p === "/config")
+        return json({
+          google: googleReady(env),
+          session_days: SESSION_DAYS,
+          now: now(),
+          // Christmas event: 24 Dec 00:00 - 31 Dec 23:59:59 (Italian time)
+          xmas: { start: Number(env.XMAS_START || 1798066800), end: Number(env.XMAS_END || 1798757999) },
+        });
       // the address the internet sees for the caller (for direct connections to a hosted world)
       if (p === "/myip") return json({ ip: req.headers.get("cf-connecting-ip") || "" });
 

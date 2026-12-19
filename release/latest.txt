@@ -1,13 +1,24 @@
-version=0.28.6
-file=AetherBlock-0.28.6-Windows.exe
-size=5119488
+version=0.29.0
+file=AetherBlock-0.29.0-Windows.exe
+size=5204992
 launcher=15
 launcher_file=AetherBlock-Launcher-15-Windows.exe
-file_linux=AetherBlock-0.28.6-Linux
-size_linux=5357568
+file_linux=AetherBlock-0.29.0-Linux
+size_linux=5421304
 launcher_linux=15
 launcher_file_linux=AetherBlock-Launcher-15-Linux
 ---
+v0.29.0 - Christmas event
+- From 24 December 00:00 to 31 December 23:59 (Italian time) the Christmas event starts and ends by itself, no update needed (the dates come from the AetherBlock server, so a wrong PC clock doesn't matter)
+- Every village has a decorated Christmas tree with baubles and a gold star on top of its well
+- All villagers wear Christmas jumpers and Santa hats
+- Monsters wear Santa hats and hit half as hard (also the Magma Warden's fireballs and quakes)
+- New land, only during the event: Santa's Village. Snowy plains with festive firs, presents in the snow, elf cottages and Santa's house with chests full of good things (Zephyrite, Zephyrite armour, Heart of Magma, Aether Shards, gold...)
+- Talk to Santa and his elves: each gives you free presents (once per player)
+- When you open a world during the event, a message tells you how far and in which direction Santa's Village is
+- New blocks: Festive Fir (glowing leaves with baubles) and Present (open it like a chest)
+- After the event everything goes back to how it was: Santa's Village disappears and the land there returns to normal
+
 v0.28.6 - Chests far from the host
 - Fixed friends not being able to open chests (also in the Aether) when the host is far away: the host only knew the blocks around itself and refused the chest. It now looks the chest up in the saved world or in the generated terrain
 

@@ -350,7 +350,62 @@ fn hashu(a: u32, b: u32) -> u32 {
 }
 
 pub fn villager_name(seed: u32) -> String {
-    FIRST[(hashu(seed, 5) % FIRST.len() as u32) as usize].to_string()
+    match xmas_role(seed) {
+        2 => "Santa Claus".to_string(),
+        1 => format!("{} the Elf", ["Jingle", "Sprinkle", "Holly", "Tinsel", "Pepper", "Snowdrop", "Buddy", "Twinkle", "Cocoa", "Bells"][(hashu(seed, 5) % 10) as usize]),
+        _ => FIRST[(hashu(seed, 5) % FIRST.len() as u32) as usize].to_string(),
+    }
+}
+
+/// villager seeds in Santa's Village carry a mark in their low bits
+pub const ELF_MARK: u32 = 0xE1F;
+pub const SANTA_MARK: u32 = 0x5A7;
+
+/// 0 an ordinary villager, 1 one of Santa's elves, 2 Santa himself
+pub fn xmas_role(seed: u32) -> u8 {
+    match seed & 0xFFF {
+        ELF_MARK => 1,
+        SANTA_MARK => 2,
+        _ => 0,
+    }
+}
+
+/// Christmas clothes (during the event every villager wears them)
+pub fn festive_look(mut l: Look, seed: u32) -> Look {
+    if l.hair == 1 || l.hair == 4 || l.hair == 5 {
+        l.hair = 0;
+    }
+    match xmas_role(seed) {
+        2 => {
+            l.hair = 2;
+            l.hair_col = 6;
+            l.facial = 3;
+            l.top = 3;
+            l.top_col = 5;
+            l.pants_col = 5;
+            l.shoes_col = 12;
+            l.gloves = 0;
+            l.acc = 6;
+        }
+        1 => {
+            l.ears = 1;
+            l.top = 0;
+            l.top_col = 3;
+            l.pants_col = if seed & 0x1000 != 0 { 5 } else { 10 };
+            l.shoes_col = 13;
+            l.facial = 0;
+            l.acc = 7;
+        }
+        _ => {
+            // red or green jumpers, white or dark trousers and a Santa hat
+            let h = hashu(seed, 77);
+            l.top_col = [5, 3, 6, 5][(h % 4) as usize];
+            l.top = if h & 16 != 0 { 2 } else { 3 };
+            l.pants_col = [10, 12, 2][((h >> 8) % 3) as usize];
+            l.acc = 6;
+        }
+    }
+    l
 }
 
 pub fn villager_look(seed: u32) -> Look {
@@ -874,6 +929,7 @@ impl Ents {
             Volcanic => &[(Lizard, 0.03, 1), (Salamander, 0.07, 2), (Crow, 0.02, 2)],
             Deadlands => &[(Crow, 0.08, 3), (Bat, 0.05, 3), (Wolf, 0.015, 2), (Scorpion, 0.02, 1)],
             Aether => &[(Puffkin, 0.12, 3), (Skyray, 0.08, 3), (Butterfly, 0.05, 2)],
+            SantaLand => &[(Rabbit, 0.06, 2), (Penguin, 0.06, 4), (Fox, 0.02, 1)],
         };
         for (gi, (sp, chance, max)) in groups.iter().enumerate() {
             if r(10 + gi as u32) > *chance {
@@ -1002,6 +1058,7 @@ impl Ents {
                 continue;
             }
             let (din, dout) = hs.door_cells();
+            let santa_land = v.biome == crate::terrain::Biome::SantaLand;
             for k in 0..hs.residents {
                 let mut bed = Vec3::new(hs.bed[0] as f32 + 0.5, hs.y as f32 + 1.0, hs.bed[2] as f32 + 0.5);
                 if k == 1 {
@@ -1015,7 +1072,12 @@ impl Ents {
                     farm: v.farm.map(|(fx, fz, fw, fd, fy)| Vec3::new((fx + fw / 2) as f32 + 0.5, fy as f32 + 1.0, (fz + fd + 1) as f32 + 0.5)),
                     house: [hs.x0, hs.z0, hs.x0 + hs.w - 1, hs.z0 + hs.d - 1, hs.y],
                 };
-                let seed = hashu(hs.id, k as u32 + 1);
+                let mut seed = hashu(hs.id, k as u32 + 1);
+                if santa_land {
+                    seed = (seed & !0xFFF) | if hs.style == 4 && k == 0 { SANTA_MARK } else { ELF_MARK };
+                } else if xmas_role(seed) != 0 {
+                    seed ^= 1;
+                }
                 let night = sleep_time(tod);
                 let start = if night { bed } else { home.door_out + Vec3::new(k as f32, 0.0, 0.0) };
                 let i = self.add(Kind::Villager, 0, seed, start);
@@ -1028,7 +1090,7 @@ impl Ents {
                 e.home = Some(home);
             }
         }
-        if inside(v.cx, v.cz) {
+        if inside(v.cx, v.cz) && v.biome != crate::terrain::Biome::SantaLand {
             for k in 0..4u32 {
                 let x = v.cx + [-4, 4, 3, -3][k as usize];
                 let z = v.cz + [3, -2, 4, -4][k as usize];

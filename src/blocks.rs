@@ -185,7 +185,12 @@ pub const MOSS_TEAL: BlockId = 185;
 pub const GLOWCAP_STEM: BlockId = 186;
 pub const GLOWCAP0: BlockId = 187; // magenta, cyan, amber caps
 pub const BLOOM0: BlockId = 190; // violet, azure, gold glowing flowers
-pub const NUM_BLOCKS: usize = 193;
+// Christmas event
+/// fir needles hung with baubles (Christmas trees and Santa's Village)
+pub const XMAS_LEAVES: BlockId = 193;
+/// a wrapped present: open it like a chest
+pub const GIFT: BlockId = 194;
+pub const NUM_BLOCKS: usize = 195;
 
 pub fn is_stairs(b: BlockId) -> bool {
     (STAIRS0..=STAIRS_LAST).contains(&b)
@@ -242,7 +247,7 @@ pub fn is_furnace(b: BlockId) -> bool {
 
 /// blocks you can open to store or take items
 pub fn is_container(b: BlockId) -> bool {
-    b == CHEST || b == ANCIENT_CHEST || b == FURNACE || b == FURNACE_LIT || b == GRAVE
+    b == CHEST || b == ANCIENT_CHEST || b == FURNACE || b == FURNACE_LIT || b == GRAVE || b == GIFT
 }
 
 pub fn is_roof(b: BlockId) -> bool {
@@ -433,7 +438,10 @@ pub mod t {
     pub const STEM_TOP: u8 = 216;
     pub const CAP0: u8 = 217;
     pub const BLOOM0: u8 = 220;
-    pub const NUM_TILES: usize = 223;
+    pub const XMAS_LEAVES: u8 = 223;
+    pub const GIFT_SIDE: u8 = 224;
+    pub const GIFT_TOP: u8 = 225;
+    pub const NUM_TILES: usize = 226;
 }
 
 use Shape::*;
@@ -625,6 +633,8 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Violet Lumen Bloom", Cross, [t::BLOOM0; 3], false, false, 9, 0, true),
     d("Azure Lumen Bloom", Cross, [t::BLOOM0 + 1; 3], false, false, 9, 0, true),
     d("Golden Lumen Bloom", Cross, [t::BLOOM0 + 2; 3], false, false, 9, 0, true),
+    d("Festive Fir", Cube, [t::XMAS_LEAVES; 3], true, false, 6, 1, true),
+    d("Present", Cube, [t::GIFT_TOP, t::GIFT_SIDE, t::GIFT_TOP], true, true, 0, 0, false),
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -692,7 +702,7 @@ pub fn tuft_tile(id: BlockId) -> Option<u8> {
     match id {
         OAK_LEAVES => Some(t::OAK_TUFT),
         BIRCH_LEAVES => Some(t::BIRCH_TUFT),
-        PINE_LEAVES => Some(t::PINE_TUFT),
+        PINE_LEAVES | XMAS_LEAVES => Some(t::PINE_TUFT),
         AETHER_LEAVES => Some(t::AETHER_TUFT),
         _ => None,
     }
@@ -730,7 +740,7 @@ pub fn material(id: BlockId) -> Mat {
         SAND | SANDSTONE => Mat::Sand,
         SNOW => Mat::Snow,
         GLASS | ICE => Mat::Glass,
-        OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES => Mat::Leaves,
+        OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES | XMAS_LEAVES => Mat::Leaves,
         CRYSTAL | CRYSTAL_SHARD | AETHER_ORE | LANTERN => Mat::Crystal,
         WATER | LAVA | 47..=56 => Mat::Liquid,
         _ => Mat::Stone,

@@ -1418,6 +1418,63 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         tiles[t::CAP0 as usize + i] = c;
     }
     tiles[t::BLOOM0 as usize] = plant(0x3a8a7a, Some(0xc07aff), 947);
+    // Christmas: fir needles with baubles and little lights, all in one texture
+    tiles[t::XMAS_LEAVES as usize] = {
+        let mut m = leaves(0x245a34, 960, 0.04);
+        let balls = [0xd8282c_u32, 0xf2c230, 0x2f6fe0, 0xe8e8f0, 0xd8282c, 0xb040d0];
+        for (k, &c) in balls.iter().enumerate() {
+            let cx = (hash(k as i32, 3, 961) * 12.0) as i32 + 2;
+            let cy = (hash(k as i32, 7, 962) * 12.0) as i32 + 2;
+            for dy in -1..=1i32 {
+                for dx in -1..=1i32 {
+                    if dx * dx + dy * dy <= 1 || (dx.abs() == 1 && dy.abs() == 1 && k % 2 == 0) {
+                        let (x, y) = ((cx + dx) as usize, (cy + dy) as usize);
+                        let shade = if dx < 0 && dy < 0 { 1.35 } else if dx > 0 && dy > 0 { 0.7 } else { 1.0 };
+                        m[y][x] = px(mul(rgb(c), shade), 255);
+                    }
+                }
+            }
+            m[(cy - 1) as usize][(cx - 1) as usize] = px(rgb(0xffffff), 255); // shine
+        }
+        // tiny warm lights between the baubles
+        for k in 0..7 {
+            let x = (hash(k, 11, 963) * 15.0) as usize;
+            let y = (hash(k, 13, 964) * 15.0) as usize;
+            if m[y][x][3] > 0 {
+                m[y][x] = px(rgb(0xfff1a0), 255);
+            }
+        }
+        m
+    };
+    tiles[t::GIFT_SIDE as usize] = {
+        let mut m = noisy(0xc02430, 0.05, 965);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if (6..=9).contains(&x) {
+                    m[y][x] = px(if x == 6 || x == 9 { rgb(0xc89a20) } else { rgb(0xf0c840) }, 255);
+                }
+                if (x + y) % 6 == 0 && !(6..=9).contains(&x) {
+                    m[y][x] = px(rgb(0xe04050), 255);
+                }
+            }
+        }
+        m
+    };
+    tiles[t::GIFT_TOP as usize] = {
+        let mut m = noisy(0xc02430, 0.05, 966);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if (6..=9).contains(&x) || (6..=9).contains(&y) {
+                    m[y][x] = px(rgb(0xf0c840), 255);
+                }
+            }
+        }
+        // the bow
+        for (x, y) in [(4, 4), (5, 5), (11, 4), (10, 5), (4, 11), (5, 10), (11, 11), (10, 10), (3, 4), (12, 4), (3, 11), (12, 11)] {
+            m[y][x] = px(rgb(0xffe070), 255);
+        }
+        m
+    };
     tiles[t::BLOOM0 as usize + 1] = plant(0x3a8a7a, Some(0x5ad0ff), 948);
     tiles[t::BLOOM0 as usize + 2] = plant(0x3a8a7a, Some(0xffd04a), 949);
     // ---- armour worn on characters

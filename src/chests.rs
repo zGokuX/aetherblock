@@ -70,6 +70,10 @@ pub enum Loot {
     Ruins,
     Volcanic,
     Ancient,
+    /// Santa's chests (Christmas event): lots of good things
+    Santa,
+    /// a present under the trees of Santa's Village
+    Gift,
 }
 
 fn h(x: i32, y: i32, z: i32, k: u32) -> f32 {
@@ -139,6 +143,38 @@ pub fn generate(kind: Loot, p: [i32; 3], seed: u64) -> Contents {
             (b(LANTERN), 1, 2, 1.0),
             (IRON_INGOT, 2, 5, 1.5),
         ],
+        Loot::Santa => &[
+            (survival::ZEPHYRITE, 1, 3, 1.5),
+            (survival::ARMOR0 + 8, 1, 1, 0.5),
+            (survival::ARMOR0 + 9, 1, 1, 0.5),
+            (survival::ARMOR0 + 10, 1, 1, 0.5),
+            (survival::ARMOR0 + 11, 1, 1, 0.5),
+            (survival::HEART_OF_MAGMA, 1, 1, 0.6),
+            (AETHER_SHARD, 4, 12, 2.0),
+            (GOLD_INGOT, 4, 10, 2.0),
+            (IRON_INGOT, 6, 16, 2.0),
+            (IRON_PICK, 1, 1, 1.0),
+            (IRON_SWORD, 1, 1, 1.0),
+            (survival::BOW, 1, 1, 0.8),
+            (survival::ARROW, 16, 32, 1.2),
+            (survival::COOKED_CHICKEN, 4, 10, 2.0),
+            (BREAD, 4, 10, 1.5),
+            (b(GIFT), 1, 3, 1.0),
+            (b(XMAS_LEAVES), 4, 12, 1.0),
+        ],
+        Loot::Gift => &[
+            (AETHER_SHARD, 2, 6, 2.0),
+            (GOLD_INGOT, 2, 6, 2.0),
+            (IRON_INGOT, 3, 8, 2.0),
+            (survival::ZEPHYRITE, 1, 1, 0.4),
+            (survival::COOKED_CHICKEN, 2, 6, 2.0),
+            (BREAD, 2, 6, 1.5),
+            (APPLE, 2, 6, 1.5),
+            (survival::ARROW, 8, 24, 1.0),
+            (b(LANTERN), 1, 3, 1.0),
+            (IRON_PICK, 1, 1, 0.4),
+            (IRON_SWORD, 1, 1, 0.4),
+        ],
     };
     let k = seed as u32 ^ 0xC4E5;
     let (lo, hi) = match kind {
@@ -146,6 +182,8 @@ pub fn generate(kind: Loot, p: [i32; 3], seed: u64) -> Contents {
         Loot::Ruins => (3, 7),
         Loot::Volcanic => (3, 7),
         Loot::Ancient => (4, 8),
+        Loot::Santa => (7, 12),
+        Loot::Gift => (3, 5),
     };
     let n = lo + (h(p[0], p[1], p[2], k) * (hi - lo + 1) as f32) as usize;
     let total: f32 = table.iter().map(|e| e.3).sum();
@@ -164,7 +202,7 @@ pub fn generate(kind: Loot, p: [i32; 3], seed: u64) -> Contents {
         let mut st = Stack::new(e.0, count.min(e.2).max(1));
         // tools found in old chests are worn
         let max = max_durability(e.0);
-        if max > 0 {
+        if max > 0 && !matches!(kind, Loot::Santa | Loot::Gift) {
             st.dur = ((max as f32) * (0.3 + 0.6 * h(p[0], p[1], p[2], k + 12 + i as u32))) as u16;
         }
         // a random free slot
@@ -187,9 +225,13 @@ impl Stage {
         if b == ANCIENT_CHEST {
             return Loot::Ancient;
         }
+        if b == GIFT {
+            return Loot::Gift;
+        }
         match self.tgen.column(p[0], p[2]).biome {
             Biome::Deadlands => Loot::Ruins,
             Biome::Volcanic => Loot::Volcanic,
+            Biome::SantaLand => Loot::Santa,
             _ => Loot::Village,
         }
     }

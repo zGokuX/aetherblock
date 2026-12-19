@@ -14,9 +14,17 @@ pub enum Job {
     Cartographer,
     Shepherd,
     Butcher,
+    /// Christmas event: Santa's helpers and Santa himself hand out presents
+    Elf,
+    Santa,
 }
 
 pub fn job(seed: u32) -> Job {
+    match crate::entities::xmas_role(seed) {
+        1 => return Job::Elf,
+        2 => return Job::Santa,
+        _ => {}
+    }
     [Job::Farmer, Job::Smith, Job::Cartographer, Job::Shepherd, Job::Butcher, Job::Farmer][(seed / 7 % 6) as usize]
 }
 
@@ -27,6 +35,8 @@ pub fn job_name(j: Job) -> &'static str {
         Job::Cartographer => "Cartographer",
         Job::Shepherd => "Shepherd",
         Job::Butcher => "Butcher",
+        Job::Elf => "Santa's Helper",
+        Job::Santa => "Merry Christmas!",
     }
 }
 
@@ -85,6 +95,57 @@ pub fn offers(j: Job) -> &'static [Offer] {
             Offer { give: &[(S, 4)], get: (SADDLE, 1) },
             Offer { give: &[(S, 1)], get: (LEATHER, 4) },
         ],
+        // presents: free, each one once per player
+        Job::Elf => &[
+            Offer { give: &[], get: (S, 6) },
+            Offer { give: &[], get: (GOLD_INGOT, 4) },
+            Offer { give: &[], get: (IRON_INGOT, 8) },
+            Offer { give: &[], get: (COOKED_CHICKEN, 6) },
+            Offer { give: &[], get: (crate::survival::ARROW, 24) },
+            Offer { give: &[], get: (GIFT as Item, 2) },
+        ],
+        Job::Santa => &[
+            Offer { give: &[], get: (crate::survival::ZEPHYRITE, 4) },
+            Offer { give: &[], get: (crate::survival::ARMOR0 + 8, 1) },
+            Offer { give: &[], get: (crate::survival::ARMOR0 + 9, 1) },
+            Offer { give: &[], get: (crate::survival::ARMOR0 + 10, 1) },
+            Offer { give: &[], get: (crate::survival::ARMOR0 + 11, 1) },
+            Offer { give: &[], get: (crate::survival::HEART_OF_MAGMA, 1) },
+            Offer { give: &[], get: (S, 24) },
+            Offer { give: &[], get: (XMAS_LEAVES as Item, 16) },
+        ],
+    }
+}
+
+fn gifts_path() -> std::path::PathBuf {
+    let mut p = crate::world::save_path();
+    p.set_file_name("aetherblock_xmas_gifts.txt");
+    p
+}
+
+/// "world seed:villager seed:offer" of every present already received
+fn gifts() -> &'static std::sync::Mutex<Option<std::collections::HashSet<String>>> {
+    static G: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    &G
+}
+
+fn gift_key(world: u64, seed: u32, k: usize) -> String {
+    format!("{}:{}:{}", world, seed, k)
+}
+
+pub fn gift_taken(world: u64, seed: u32, k: usize) -> bool {
+    let mut g = gifts().lock().unwrap();
+    let set = g.get_or_insert_with(|| std::fs::read_to_string(gifts_path()).unwrap_or_default().lines().map(|l| l.trim().to_string()).collect());
+    set.contains(&gift_key(world, seed, k))
+}
+
+fn take_gift(world: u64, seed: u32, k: usize) {
+    let _ = gift_taken(world, seed, k);
+    let mut g = gifts().lock().unwrap();
+    if let Some(set) = g.as_mut() {
+        set.insert(gift_key(world, seed, k));
+        let txt: String = set.iter().map(|s| format!("{}\n", s)).collect();
+        let _ = std::fs::write(gifts_path(), txt);
     }
 }
 
@@ -173,6 +234,14 @@ impl Stage {
                     self.say("You don't have what they want");
                     return;
                 }
+                if o.give.is_empty() {
+                    let Some(seed) = self.trade_with.and_then(|id| self.ents.get(id)).map(|e| e.seed) else { return };
+                    if gift_taken(self.world.seed, seed, k) {
+                        self.say("You already got this present");
+                        return;
+                    }
+                    take_gift(self.world.seed, seed, k);
+                }
                 for (i, n) in o.give {
                     self.inv.take(*i, *n as u32);
                 }
@@ -213,7 +282,8 @@ impl Stage {
         for (k, o) in list.iter().enumerate() {
             let ry = py + 34.0 * sc + k as f32 * row;
             let hover = self.mouse.0 >= px && self.mouse.0 < px + pw && self.mouse.1 >= ry && self.mouse.1 < ry + row;
-            let can = o.give.iter().all(|(i, n)| self.inv.count(*i) >= *n as u32);
+            let seed = self.trade_with.and_then(|id| self.ents.get(id)).map(|e| e.seed).unwrap_or(0);
+            let can = o.give.iter().all(|(i, n)| self.inv.count(*i) >= *n as u32) && !(o.give.is_empty() && gift_taken(self.world.seed, seed, k));
             ui.rect(px + 6.0 * sc, ry + 1.0 * sc, pw - 12.0 * sc, row - 2.0 * sc, if hover && can { [0.3, 0.45, 0.3, 0.9] } else if hover { [0.4, 0.2, 0.2, 0.9] } else { [0.12, 0.11, 0.2, 0.85] });
             let mut x = px + 12.0 * sc;
             let cy = ry + row * 0.5;
@@ -221,6 +291,9 @@ impl Stage {
                 self.item_icon(icons, *i, x + cell * 0.5, cy, cell * 0.36, if can { 1.0 } else { 0.5 });
                 stack_badge(top, Some(Stack { item: *i, count: *n, dur: max_durability(*i) }), x, cy - cell * 0.5, cell, sc);
                 x += cell + 4.0 * sc;
+            }
+            if o.give.is_empty() {
+                ui.text_s(if can { "Free gift!" } else { "Received" }, px + 12.0 * sc, cy - 4.0 * ts, ts, if can { [1.0, 0.85, 0.4, 1.0] } else { [0.6, 0.6, 0.6, 0.9] });
             }
             ui.text_s("->", px + pw * 0.42, cy - 4.0 * ts, ts, [1.0, 1.0, 1.0, 0.9]);
             let gx = px + pw * 0.55;
@@ -256,10 +329,10 @@ mod tests {
     use super::*;
     #[test]
     fn every_offer_is_a_real_item() {
-        for j in [Job::Farmer, Job::Smith, Job::Cartographer, Job::Shepherd, Job::Butcher] {
+        for j in [Job::Farmer, Job::Smith, Job::Cartographer, Job::Shepherd, Job::Butcher, Job::Elf, Job::Santa] {
             for o in offers(j) {
                 for (i, n) in o.give.iter().chain(std::iter::once(&o.get)) {
-                    assert!(*n > 0);
+                    assert!(*n > 0 || o.give.is_empty());
                     assert!(is_block(*i) || sprite_tile(*i).is_some(), "{:?} {}", j, i);
                 }
             }

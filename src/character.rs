@@ -466,6 +466,24 @@ impl Builder<'_> {
         self.part(bone, Mat4::IDENTITY, mn, mx, kind, col, deco);
     }
 
+    /// a floppy Christmas hat: fur brim, cloth cone drooping back, a pompom at the tip.
+    /// `top` is the top-centre of the head, `s` its size (1 = a person's head)
+    fn xmas_hat(&mut self, bone: Bone, top: [f32; 3], s: f32, cone: Rgb, trim: Rgb) {
+        let pieces: [([f32; 3], [f32; 3], bool); 6] = [
+            ([-5.9, -1.2, -5.5], [5.9, 0.8, 5.4], true),
+            ([-5.0, 0.8, -4.4], [5.0, 3.0, 4.8], false),
+            ([-3.8, 3.0, -2.8], [3.8, 5.0, 4.9], false),
+            ([-2.6, 4.6, -0.6], [2.6, 6.2, 5.6], false),
+            ([-1.6, 4.0, 4.6], [1.6, 5.4, 7.4], false),
+            ([-1.6, 2.4, 6.6], [1.6, 5.0, 9.2], true),
+        ];
+        for (a, c, fur) in pieces {
+            let mn = [top[0] + a[0] * s, top[1] + a[1] * s, top[2] + a[2] * s];
+            let mx = [top[0] + c[0] * s, top[1] + c[1] * s, top[2] + c[2] * s];
+            self.bx(bone, mn, mx, if fur { Kind::Fur } else { Kind::Cloth }, if fur { trim } else { cone }, Deco::None);
+        }
+    }
+
     /// colour of one texel. x,y: texel in the face, (0,0) = top-left seen from outside
     #[allow(clippy::too_many_arguments)]
     fn paint(&self, kind: Kind, col: Rgb, deco: Deco, f: usize, x: usize, y: usize, w: usize, h: usize) -> Rgb {
@@ -1479,6 +1497,9 @@ pub fn make_skin(look: &Look) -> Skin {
         4 => {
             b.bx(Head, [-5.6, 7.2, -5.45], [5.6, 8.6, 5.3], Cloth, acc, Dc::None);
         }
+        // Christmas event only (not in the editor): Santa hat and elf hat
+        6 => b.xmas_hat(Head, [0.0, 9.6, 0.0], 1.0, rgb(0xc8282c), rgb(0xf4f1ea)),
+        7 => b.xmas_hat(Head, [0.0, 9.6, 0.0], 1.0, rgb(0x2f8a3c), rgb(0xe0b83a)),
         _ => {}
     }
 
@@ -2455,6 +2476,7 @@ fn rig(sp: Species) -> Rig {
 /// textured model of an animal (variant picks colours / antlers)
 pub fn make_animal(sp: Species, variant: u8) -> Skin {
     // bit 6: wears a saddle, bit 5: sheared (sheep)
+    let festive = variant & 128 != 0;
     let saddled = variant & 64 != 0;
     let sheared = variant & 32 != 0;
     let variant = variant & 31;
@@ -3106,6 +3128,19 @@ pub fn make_animal(sp: Species, variant: u8) -> Skin {
             b.bx(Head, [-0.4, 0.3, -2.0], [0.4, 1.3, -1.6], Plain, rgb(0xd8302a), Dc::None);
             let tm = Mat4::from_rotation_x(-0.5);
             b.part(Tail, tm, [-1.3, 0.0, -0.5], [1.3, 3.5, 1.0], Fur, shade(feather, 0.9), Dc::Bangs);
+        }
+    }
+    if festive {
+        // Christmas event: monsters wear a Santa hat
+        let hat = match sp {
+            Species::Deadwood => Some(([0.0, 4.6, 0.0], 0.42)),
+            Species::MagmaWarden => Some(([0.0, 4.5, -0.1], 0.5)),
+            Species::Cinderling => Some(([0.0, 3.5, 0.0], 0.36)),
+            Species::Crawler => Some(([0.0, 1.1, -1.0], 0.3)),
+            _ => None,
+        };
+        if let Some((top, s)) = hat {
+            b.xmas_hat(Head, top, s, rgb(0xc8282c), rgb(0xf4f1ea));
         }
     }
     let _ = id;

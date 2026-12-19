@@ -45,6 +45,7 @@ mod aether;
 mod profile;
 mod shots;
 mod launcher_fix;
+pub mod event;
 mod headless;
 mod server;
 
@@ -359,6 +360,8 @@ struct Stage {
     pub chests: chests::Chests,
     volc_t: f32,
     volc_cache: (f64, Vec<terrain::Volcano>),
+    /// Christmas event: where the village trees stand (cached around this point)
+    xmas_trees: (Vec3, Vec<[i32; 3]>),
     pub autotune: Option<AutoTune>,
 }
 
@@ -438,6 +441,7 @@ impl Stage {
         // --- world ---
         // the title screen shows a fixed, pretty background world (never saved)
         let seed = std::env::var("AETHER_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(MENU_SEED);
+        event::tick();
         let tgen = Arc::new(Generator::new(seed));
         let world = World::new(seed);
         let hotbar = HOTBAR_DEFAULT;
@@ -638,6 +642,7 @@ impl Stage {
             chests: chests::Chests::default(),
             volc_t: 0.0,
             volc_cache: (-100.0, Vec::new()),
+            xmas_trees: (Vec3::splat(1e9), Vec::new()),
             autotune: None,
         };
         if fs {
@@ -645,6 +650,11 @@ impl Stage {
         }
         if !st.cfg.auto_done && std::env::var("AETHER_AUTOPLAY").is_err() {
             st.start_autotune();
+        }
+        if let Some(s) = &st.session {
+            if !crate::SERVER.load(std::sync::atomic::Ordering::Relaxed) {
+                event::fetch(s.api.clone());
+            }
         }
         if let Some(code) = net::Session::join_arg() {
             st.mp_join(&code);
@@ -664,9 +674,29 @@ impl Stage {
             let c = tgen.column(x as i32, z as i32);
             player.pos = Vec3::new(x, c.height as f32 + 1.5, z);
         }
-        if std::env::var("AETHER_VILLAGE").is_ok() {
+        if let Ok(v) = std::env::var("AETHER_VILLAGE") {
             if let Some((x, y, z)) = tgen.find_village() {
                 player.pos = Vec3::new(x, y, z);
+                if let Ok(d) = v.parse::<f32>() {
+                    // stand back and look at the well
+                    player.pos = Vec3::new(x, y + 1.0 + d * 0.3, z - 3.0 + d);
+                    let to = Vec3::new(x, y + 6.0, z - 3.0) - player.pos;
+                    player.yaw = to.x.atan2(-to.z);
+                    player.pitch = (to.y / to.length()).asin();
+                    player.flying = true;
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("AETHER_SANTA") {
+            // look at Santa's Village from the south (v = distance)
+            if let Some(s) = tgen.nearest_santa(0, 0) {
+                let d: f32 = v.parse().unwrap_or(26.0);
+                player.pos = Vec3::new(s.x as f32 + 0.5, s.y as f32 + 1.5 + d.max(0.0) * 0.25, s.z as f32 + d);
+                let to = Vec3::new(s.x as f32, s.y as f32 + 5.0, s.z as f32 - 8.0) - player.pos;
+                player.yaw = to.x.atan2(-to.z);
+                player.pitch = (to.y / to.length()).asin();
+                player.flying = true;
+                eprintln!("SANTA at {} {} {}", s.x, s.y, s.z);
             }
         }
         if std::env::var("AETHER_HALL").is_ok() {
@@ -866,6 +896,9 @@ impl Stage {
         self.rng = seed | 1;
         if let Some(s) = save {
             for (k, b) in s.chunks {
+                if !self.tgen.xmas && self.tgen.xmas_leftover(k.0, k.1, &b) {
+                    continue;
+                }
                 self.world.saved.insert(k, Arc::new(b));
             }
             self.player = Player::new(Vec3::from(s.pos));
@@ -891,6 +924,17 @@ impl Stage {
         let save = world::read_save(&w.save_file());
         let seed = save.as_ref().map(|s| s.seed).unwrap_or(w.seed);
         self.reset_world(seed, save);
+        {
+            // Santa's Village is gone (or has just appeared): don't leave anyone inside the ground
+            let p = self.player.pos;
+            let (x, z) = (p.x.floor() as i32, p.z.floor() as i32);
+            if x < terrain::AETHER_START && self.tgen.santa_near(x, z).is_some() {
+                let h = self.tgen.column(x, z).height as f32;
+                if (p.y - h).abs() < 14.0 && p.y < h + 1.0 {
+                    self.player.pos.y = h + 1.5;
+                }
+            }
+        }
         self.set_mode(w.mode == "Survival");
         if self.survival {
             self.load_player_state(&w.folder.join("player.txt"));
@@ -919,6 +963,7 @@ impl Stage {
         w.last_played = world::now_secs();
         w.write_info();
         self.current_world = Some(w);
+        self.xmas_hello();
         self.last_save = self.time;
         self.screen = Screen::Loading;
         self.grab(false);
@@ -1957,7 +2002,7 @@ impl Stage {
 
         // rain drops around the player (only where they can fall from the open sky)
         if self.cfg.particles && self.rain_local > 0.02 && self.spawned {
-            let cold = matches!(self.biome, Biome::Tundra | Biome::SnowyPeaks | Biome::Taiga) || self.player.pos.y > 175.0;
+            let cold = matches!(self.biome, Biome::Tundra | Biome::SnowyPeaks | Biome::Taiga | Biome::SantaLand) || self.player.pos.y > 175.0;
             let n = self.rain_local * if cold { 120.0 } else { 1000.0 } * dt;
             let mut k = n.floor() as i32 + (self.rand() < n.fract()) as i32;
             let c = self.player.eye();
@@ -2591,6 +2636,7 @@ impl Stage {
 
 impl EventHandler for Stage {
     fn update(&mut self) {
+        event::tick();
         if let Some(f) = &mut self.lfix {
             if f.poll() {
                 app_quit();
@@ -3084,7 +3130,7 @@ impl EventHandler for Stage {
         let tint = match self.biome {
             Biome::CrystalGlade => Vec3::new(0.85, 0.75, 1.05),
             Biome::Desert => Vec3::new(1.06, 0.96, 0.82),
-            Biome::Tundra => Vec3::new(0.95, 1.0, 1.06),
+            Biome::Tundra | Biome::SantaLand => Vec3::new(0.95, 1.0, 1.06),
             Biome::Forest => Vec3::new(0.93, 1.0, 0.93),
             Biome::Volcanic => Vec3::new(1.12, 0.82, 0.7),
             Biome::Deadlands => Vec3::new(0.9, 0.88, 0.82),
@@ -3483,6 +3529,7 @@ impl EventHandler for Stage {
             if !preview {
                 self.entity_geometry(eye, &mut v, &mut ix, &mut draws);
                 let start = ix.len() as i32;
+                self.xmas_tree_geom(eye, &mut v, &mut ix);
                 combat::shots_geom(self, eye, &mut v, &mut ix);
                 let look = self.player.look_dir();
                 let right = Vec3::new(-look.z, 0.0, look.x).normalize_or_zero();

@@ -167,6 +167,8 @@ impl Stage {
                         let from = self.player.pos - Vec3::new(vel.x, 0.0, vel.z).normalize_or_zero() * 2.0;
                         let blocked = self.gear.blocking;
                         self.player.vel += if blocked { vel * 0.3 } else { vel };
+                        // Christmas event: creatures hit half as hard
+                        let dmg = if crate::event::xmas() { dmg * 0.5 } else { dmg };
                         self.hurt_from(dmg, why, from);
                     }
                 }
@@ -589,14 +591,16 @@ impl Stage {
     pub fn entity_geometry(&mut self, eye: Vec3, v: &mut Vec<f32>, ix: &mut Vec<u32>, draws: &mut Vec<(miniquad::TextureId, i32, i32)>) {
         let maxd = (self.cfg.render_distance as f32 * 16.0).min(128.0);
         let t = self.time as f32;
-        let ids: Vec<(u32, Kind, u8)> = self.ents.list.iter().filter(|e| (e.pos - eye).length_squared() < maxd * maxd).map(|e| (e.id, e.kind, e.skin_variant())).collect();
-        for (id, kind, variant) in ids {
+        let ids: Vec<(u32, Kind, u8, u32)> = self.ents.list.iter().filter(|e| (e.pos - eye).length_squared() < maxd * maxd).map(|e| (e.id, e.kind, e.skin_variant(), e.seed)).collect();
+        let xmas = crate::event::xmas();
+        for (id, kind, variant, seed) in ids {
             let key = match kind {
                 Kind::Villager => match self.ents.get(id).and_then(|e| e.look) {
+                    Some(l) if xmas || crate::entities::xmas_role(seed) != 0 => crate::SkinKey::Look(crate::entities::festive_look(l, seed)),
                     Some(l) => crate::SkinKey::Look(l),
                     None => continue,
                 },
-                Kind::Animal(sp) => crate::SkinKey::Animal(sp.to_u8(), variant),
+                Kind::Animal(sp) => crate::SkinKey::Animal(sp.to_u8(), if xmas && sp.hostile() { variant | 128 } else { variant }),
             };
             let (tex, sk) = self.skin_key(key);
             let Some(e) = self.ents.get(id) else { continue };
@@ -716,7 +720,7 @@ impl Stage {
         self.smoke_t -= dt;
         if self.smoke_t <= 0.0 {
             self.smoke_t = 0.18;
-            let cold = matches!(self.biome, crate::terrain::Biome::Taiga | crate::terrain::Biome::Tundra | crate::terrain::Biome::SnowyPeaks);
+            let cold = matches!(self.biome, crate::terrain::Biome::Taiga | crate::terrain::Biome::Tundra | crate::terrain::Biome::SnowyPeaks | crate::terrain::Biome::SantaLand);
             let evening = self.tod > 0.5 || self.tod < 0.05;
             let mut tops = Vec::new();
             for v in &self.vill_cache.1 {

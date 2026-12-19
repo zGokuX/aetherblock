@@ -169,6 +169,7 @@ pub fn run(args: Vec<String>) {
     say(&format!("AetherBlock server {} - world \"{}\" ({})", env!("CARGO_PKG_VERSION"), info.name, info.mode));
     say(&format!("Signed in as {}", s.name));
 
+    crate::event::fetch_now(&s.api);
     let mut st = Stage::new();
     st.session = Some(s);
     st.cfg.direct_host = true;

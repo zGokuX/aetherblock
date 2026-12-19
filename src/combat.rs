@@ -381,7 +381,7 @@ impl Stage {
         use crate::entities::Out;
         match o {
             Out::Fireball(from, vel) => {
-                self.gear.shots.push(Shot { pos: from, vel, life: 0.0, stuck: false, kind: FIREBALL, mine: false, dmg: 4.0 });
+                self.gear.shots.push(Shot { pos: from, vel, life: 0.0, stuck: false, kind: FIREBALL, mine: false, dmg: if crate::event::xmas() { 2.0 } else { 4.0 } });
                 self.fx_send(fx::FIREBALL, from, vel, "");
                 if (from - self.player.pos).length() < 40.0 {
                     self.audio.play(Sfx::Whoosh, 0.9);
@@ -412,6 +412,7 @@ impl Stage {
         if d < r && self.player.on_ground {
             let away = Vec3::new(self.player.pos.x - p.x, 0.0, self.player.pos.z - p.z).normalize_or(Vec3::X);
             self.player.vel += away * 6.0 + Vec3::new(0.0, 7.0, 0.0);
+            let dmg = if crate::event::xmas() { dmg * 0.5 } else { dmg };
             self.hurt(dmg * (1.0 - d / r * 0.5), "was crushed by the Magma Warden");
         }
         if self.cfg.particles {
@@ -674,6 +675,82 @@ pub fn hold_item(item: survival::Item) -> bool {
 }
 
 /// geometry for flying and stuck arrows and fireballs (atlas texture)
+impl Stage {
+    /// Christmas event: greet the player and point the way to Santa's Village
+    pub fn xmas_hello(&mut self) {
+        if !self.tgen.xmas {
+            return;
+        }
+        let p = self.player.pos;
+        let msg = match self.tgen.nearest_santa(p.x as i32, p.z as i32) {
+            Some(s) => {
+                let (dx, dz) = (s.x as f32 - p.x, s.z as f32 - p.z);
+                let dir = if dz.abs() > dx.abs() * 2.0 {
+                    if dz < 0.0 { "north" } else { "south" }
+                } else if dx.abs() > dz.abs() * 2.0 {
+                    if dx < 0.0 { "west" } else { "east" }
+                } else {
+                    match (dz < 0.0, dx < 0.0) {
+                        (true, true) => "north-west",
+                        (true, false) => "north-east",
+                        (false, true) => "south-west",
+                        (false, false) => "south-east",
+                    }
+                };
+                format!("Merry Christmas! Santa's Village is about {} blocks {} ({}, {})", (dx * dx + dz * dz).sqrt() as i32, dir, s.x, s.z)
+            }
+            None => "Merry Christmas! Look for Santa's Village in the snow".to_string(),
+        };
+        self.say(&msg);
+    }
+
+    /// Christmas event: a decorated fir on the roof of every village well (drawn, not built,
+    /// so nothing is left behind in the world after the event)
+    pub fn xmas_tree_geom(&mut self, eye: Vec3, v: &mut Vec<f32>, ix: &mut Vec<u32>) {
+        if !crate::event::xmas() || eye.x >= crate::terrain::AETHER_START as f32 {
+            return;
+        }
+        if (self.xmas_trees.0 - eye).length() > 32.0 {
+            let (x, z) = (eye.x as i32, eye.z as i32);
+            let trees = self.tgen.villages_near(x - 160, z - 160, x + 160, z + 160).iter().filter(|vl| vl.biome != crate::terrain::Biome::SantaLand).map(|vl| [vl.cx, vl.y + 5, vl.cz]).collect();
+            self.xmas_trees = (eye, trees);
+        }
+        let tw = self.time as f32;
+        for &[x, y, z] in &self.xmas_trees.1 {
+            let base = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+            if (base - eye).length() > 150.0 {
+                continue;
+            }
+            // only if the well roof is still there
+            if !matches!(self.world.block(x, y - 1, z), DARK_PLANKS | SANDSTONE) {
+                continue;
+            }
+            let l = self.world.light(x, y + 1, z);
+            let lit = (l.0, l.1.max(0.55));
+            let m = glam::Mat4::from_translation(Vec3::new(x as f32, y as f32, z as f32));
+            crate::character::atlas_box(&m, [0.35, 0.0, 0.35], [0.65, 1.0, 0.65], t::PINE_LOG, lit, v, ix);
+            // layered cone of festive fir blocks
+            for (k, r) in [2.9f32, 2.5, 2.3, 2.0, 1.6, 1.5, 0.9, 0.4].iter().enumerate() {
+                let ri = r.ceil() as i32;
+                let yy = 1 + k as i32;
+                for dz in -ri..=ri {
+                    for dx in -ri..=ri {
+                        if ((dx * dx + dz * dz) as f32) <= r * r {
+                            let o = [dx as f32, yy as f32, dz as f32];
+                            crate::character::atlas_box(&m, o, [o[0] + 1.0, o[1] + 1.0, o[2] + 1.0], t::XMAS_LEAVES, lit, v, ix);
+                        }
+                    }
+                }
+            }
+            // a gold star on top, turning slowly
+            let sm = m * glam::Mat4::from_translation(Vec3::new(0.5, 9.6, 0.5)) * glam::Mat4::from_rotation_y(tw * 0.8);
+            crate::character::atlas_box(&sm, [-0.35, -0.35, -0.12], [0.35, 0.35, 0.12], t::GILDED, (1.0, 1.0), v, ix);
+            let sm2 = sm * glam::Mat4::from_rotation_z(std::f32::consts::FRAC_PI_4);
+            crate::character::atlas_box(&sm2, [-0.35, -0.35, -0.1], [0.35, 0.35, 0.1], t::GILDED, (1.0, 1.0), v, ix);
+        }
+    }
+}
+
 pub fn shots_geom(st: &Stage, eye: Vec3, v: &mut Vec<f32>, ix: &mut Vec<u32>) {
     for s in &st.gear.shots {
         if (s.pos - eye).length() > 96.0 {
