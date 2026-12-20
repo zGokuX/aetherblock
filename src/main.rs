@@ -2020,6 +2020,13 @@ impl Stage {
                 gone.push(([pos[0], pos[1] + 2, pos[2]], self.world.block(pos[0], pos[1] + 2, pos[2])));
             }
         }
+        // a standing torch falls with the block it stands on (old torches leaning on a wall stay)
+        if above == TORCH {
+            let q = [pos[0], pos[1] + 1, pos[2]];
+            if ![[1, 0], [-1, 0], [0, 1], [0, -1]].iter().any(|d| def(self.world.block(q[0] + d[0], q[1], q[2] + d[1])).solid) {
+                gone.push((q, TORCH));
+            }
+        }
         // wall torches fall off with their wall
         for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
             let q = [pos[0] - d[0], pos[1], pos[2] - d[2]];
@@ -4275,7 +4282,7 @@ impl EventHandler for Stage {
                     }
                     MouseButton::Middle => {
                         if let Some(hit) = &self.target {
-                            let id = hit.block;
+                            let id = if is_wall_torch(hit.block) { TORCH } else { hit.block };
                             if self.survival {
                                 if let Some(i) = self.hotbar.iter().position(|&h| h == id) {
                                     self.slot = i;

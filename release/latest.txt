@@ -1,13 +1,21 @@
-version=0.31.4
-file=AetherBlock-0.31.4-Windows.exe
-size=5484544
+version=0.31.5
+file=AetherBlock-0.31.5-Windows.exe
+size=5486080
 launcher=16
 launcher_file=AetherBlock-Launcher-16-Windows.exe
-file_linux=AetherBlock-0.31.4-Linux
-size_linux=5692928
+file_linux=AetherBlock-0.31.5-Linux
+size_linux=5699104
 launcher_linux=16
 launcher_file_linux=AetherBlock-Launcher-16-Linux
 ---
+v0.31.5 - Bug fixes
+- Multiplayer: wall torches placed by a guest were refused by the host and disappeared
+- Multiplayer: a chest, furnace or gift broken by a guest lost everything inside it (and the old items could show up again in a new chest put in the same spot); now the contents drop on the ground
+- Multiplayer: a game that meets a block from a newer version (a host or a world from a newer update) shows it as stone instead of crashing
+- Animals and villagers no longer walk through fire unharmed: flames hurt them, they jump out and run away, and when fleeing they avoid fire and lava
+- A torch standing on a block now falls when that block is broken (it used to float in the air)
+- Middle click on a wall torch picks a torch
+
 v0.31.4 - No more creatures stuck in blocks
 - Animals, villagers and monsters that end up inside a block (spawned in a tree or the ground, woke up next to a wall, a door closed on them, grew up under a low roof) now step out to the nearest free spot instead of standing frozen forever
 

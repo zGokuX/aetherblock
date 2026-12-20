@@ -774,10 +774,15 @@ impl Stage {
                     if budget != Some(true) {
                         continue;
                     }
-                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_door(id) || is_roof(id) || id == WHEAT_0 || id == CARROT_0 || is_farmland(id) || is_stairs(id) || is_wall(id) || id == GRAVE || id == PORTAL || id == FIRE);
+                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_wall_torch(id) || is_door(id) || is_roof(id) || id == WHEAT_0 || id == CARROT_0 || is_farmland(id) || is_stairs(id) || is_wall(id) || id == GRAVE || id == PORTAL || id == FIRE);
                     let near = m.players.get(&from).map(|p| (Vec3::from(p.st.pos) - Vec3::new(x as f32, y as f32, z as f32)).length() < 12.0).unwrap_or(false);
                     if ok_id && near && self.world.block(x, y, z) != BEDROCK {
                         let old = self.world.block(x, y, z);
+                        // a chest (furnace, grave, gift) broken by a guest: its contents drop here
+                        // instead of vanishing, and don't haunt the next chest put in the same spot
+                        if is_container(old) && old != id && !(is_furnace(old) && is_furnace(id)) {
+                            self.chest_broken([x, y, z]);
+                        }
                         if self.world.set(x, y, z, id) {
                             if id == AIR {
                                 self.ents.events.push(crate::entities::Ev::Broke(Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5)));
@@ -899,7 +904,13 @@ impl Stage {
                 }
                 net::M_CHUNK => {
                     let (Some(cx), Some(cz), Some(data)) = (r.i32(), r.i32(), r.bytes()) else { return };
-                    if let Some(bl) = net::unrle(data, CHUNK_VOL) {
+                    if let Some(mut bl) = net::unrle(data, CHUNK_VOL) {
+                        // blocks this version doesn't know (the host is newer) become stone
+                        for b in bl.iter_mut() {
+                            if *b as usize >= NUM_BLOCKS {
+                                *b = STONE;
+                            }
+                        }
                         let arc = Arc::new(bl);
                         self.world.saved.insert((cx, cz), arc.clone());
                         if let Some(s) = self.world.chunks.get_mut(&(cx, cz)) {
@@ -938,6 +949,7 @@ impl Stage {
                 }
                 net::M_BLOCK => {
                     let (Some(x), Some(y), Some(z), Some(id)) = (r.i32(), r.i32(), r.i32(), r.u8()) else { return };
+                    let id = if (id as usize) < NUM_BLOCKS { id } else { STONE };
                     let old = self.world.block(x, y, z);
                     if old != id {
                         self.net_set(x, y, z, id);

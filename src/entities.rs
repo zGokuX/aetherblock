@@ -784,6 +784,11 @@ impl Ent {
                 if is_water(w.block(qx, fy - 1, qz)) || is_water(w.block(qx, fy, qz)) {
                     score -= 1.4 / step;
                 }
+                // never run through flames or into lava
+                let (b0, b1) = (w.block(qx, fy, qz), w.block(qx, fy + 1, qz));
+                if b0 == FIRE || b1 == FIRE || is_lava(b0) || is_lava(w.block(qx, fy - 1, qz)) {
+                    score -= 8.0 / step;
+                }
                 let mut depth = 0;
                 while depth < 6 && !solid(w, qx, fy - 1 - depth, qz) && !is_water(w.block(qx, fy - 1 - depth, qz)) {
                     depth += 1;
@@ -1391,6 +1396,32 @@ impl Ents {
                 e.dying = 0.001;
                 e.say = None;
                 out.push(Out::Poof(e.pos + Vec3::new(0.0, 0.5, 0.0), [1.0, 0.45, 0.1]));
+            }
+            // flames hurt and scare (they used to walk through fire as if it wasn't there)
+            let body = ctx.w.block(e.pos.x.floor() as i32, (e.pos.y + 0.9).floor() as i32, e.pos.z.floor() as i32);
+            if (fb == FIRE || body == FIRE) && !fireproof && e.dying <= 0.0 && !e.flying {
+                e.health -= 2.5 * dt;
+                e.hurt = e.hurt.max(0.2);
+                e.sleeping = false;
+                e.lie = 0.0;
+                e.threat = Vec3::new(e.pos.x.floor() + 0.5, e.pos.y, e.pos.z.floor() + 0.5) - Vec3::new(e.vel.x, 0.0, e.vel.z).normalize_or(Vec3::X) * 0.3;
+                if e.state != State::Flee {
+                    e.fear = 1.0;
+                    e.state = State::Flee;
+                    e.timer = 4.0;
+                    e.flee_t = e.flee_t.max(4.0);
+                    if e.kind == Kind::Villager && e.say.is_none() {
+                        e.say(&mut out, "Fire! Fire!");
+                    }
+                }
+                // jump out of the flames straight away, whatever it was doing
+                e.pick_escape(ctx.w, rr[0]);
+                e.run(params(e.kind).run, 1.0);
+                if e.health <= 0.0 {
+                    e.dying = 0.001;
+                    e.say = None;
+                    out.push(Out::Poof(e.pos + Vec3::new(0.0, 0.5, 0.0), [1.0, 0.45, 0.1]));
+                }
             }
             let hs = Vec3::new(e.vel.x, 0.0, e.vel.z).length();
             e.spd += (hs - e.spd) * (dt * 8.0).min(1.0);
@@ -2949,6 +2980,48 @@ mod ride_tests {
             let (hw, h) = ((p.hw * e.size().max(0.6)).min(0.62), (p.h * e.size()).min(1.9));
             assert!(!collides_k(&w, e.pos, hw, h, true), "{:?} still inside a block at {:?}", e.kind, e.pos);
             assert!(e.pos.y >= 69.99 && e.pos.y < 71.0, "{:?} ended up at {:?}", e.kind, e.pos);
+        }
+    }
+
+    #[test]
+    fn creatures_run_out_of_fire() {
+        use crate::world::{idx, ChunkSlot, World, CH, CW};
+        let mut w = World::new(1);
+        for cz in -2..=2 {
+            for cx in -2..=2 {
+                let mut b = vec![AIR; CW * CW * CH];
+                for z in 0..CW {
+                    for x in 0..CW {
+                        for y in 0..70 {
+                            b[idx(x, y, z)] = STONE;
+                        }
+                    }
+                }
+                if cx == 0 && cz == 0 {
+                    for z in 3..6 {
+                        for x in 3..6 {
+                            b[idx(x, 70, z)] = FIRE;
+                        }
+                    }
+                }
+                let mut s = ChunkSlot::new();
+                s.blocks = Some(std::sync::Arc::new(b));
+                w.chunks.insert((cx, cz), s);
+            }
+        }
+        let mut es = Ents::new();
+        es.spawn_test(Kind::Animal(Species::Sheep), 0, Vec3::new(4.5, 70.0, 4.5), 0.0);
+        es.spawn_test(Kind::Villager, 0, Vec3::new(4.2, 70.0, 4.8), 0.0);
+        let start: Vec<f32> = es.list.iter().map(|e| e.health).collect();
+        for _ in 0..250 {
+            let ctx = Ctx { lure: &[], w: &w, players: &[], tod: 0.3, rain: 0.0, time: 0.0, hostile: false };
+            es.update(0.02, &ctx);
+        }
+        for (e, h0) in es.list.iter().zip(start) {
+            let b = w.block(e.pos.x.floor() as i32, e.pos.y.floor() as i32, e.pos.z.floor() as i32);
+            eprintln!("{:?} at {:?} health {} -> {}", e.kind, e.pos, h0, e.health);
+            assert!(e.health < h0, "{:?} was not hurt by the flames", e.kind);
+            assert!(b != FIRE, "{:?} is still standing in the fire", e.kind);
         }
     }
 }

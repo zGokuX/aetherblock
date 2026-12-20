@@ -887,7 +887,9 @@ pub fn material(id: BlockId) -> Mat {
 
 #[inline]
 pub fn def(id: BlockId) -> &'static BlockDef {
-    &BLOCKS[id as usize]
+    // a block from a newer version of the game (a friend's world, a newer host) shows as stone
+    // instead of crashing
+    BLOCKS.get(id as usize).unwrap_or(&BLOCKS[STONE as usize])
 }
 
 /// Tiles whose pixels glow by themselves (fullbright in the shader)
