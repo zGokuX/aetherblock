@@ -275,7 +275,7 @@ pub struct SaveData {
     pub time: f32,
     pub hotbar: [u8; 9],
     pub flying: bool,
-    pub chunks: Vec<((i32, i32), Vec<u8>)>,
+    pub chunks: Vec<((i32, i32), Arc<Vec<u8>>)>,
 }
 
 const MAGIC: &[u8; 8] = b"AETHBLK3";
@@ -289,7 +289,11 @@ pub fn save_path() -> std::path::PathBuf {
     p
 }
 
+/// only one save writes at a time (the autosave runs in the background)
+static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn write_save(path: &std::path::Path, s: &SaveData) -> std::io::Result<()> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&s.seed.to_le_bytes());
@@ -361,7 +365,7 @@ pub fn read_save(path: &std::path::Path) -> Option<SaveData> {
             b.resize(CHUNK_VOL, AIR);
         }
         if b.len() == CHUNK_VOL {
-            chunks.push(((cx, cz), b));
+            chunks.push(((cx, cz), Arc::new(b)));
         }
     }
     Some(SaveData { seed, pos, yaw, pitch, time, hotbar, flying, chunks })

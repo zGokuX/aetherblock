@@ -602,7 +602,7 @@ impl Stage {
                 },
                 Kind::Animal(sp) => crate::SkinKey::Animal(sp.to_u8(), if xmas && sp.hostile() { variant | 128 } else { variant }),
             };
-            let (tex, sk) = self.skin_key(key);
+            let Some((tex, sk)) = self.skin_ready(key) else { continue };
             let Some(e) = self.ents.get(id) else { continue };
             let lp = e.pos + Vec3::new(0.0, 0.5, 0.0);
             let light = self.world.light(lp.x.floor() as i32, lp.y.floor() as i32, lp.z.floor() as i32);

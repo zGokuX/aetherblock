@@ -14,6 +14,7 @@ mod net;
 mod models;
 mod fluids;
 mod fire;
+mod lag;
 mod mesh;
 mod player;
 mod render;
@@ -183,6 +184,51 @@ enum SkinKey {
     Animal(u8, u8),
 }
 
+/// Skins (the painted textures of villagers, animals and other players) take tens of
+/// milliseconds each to paint, so they are painted by helper threads: a creature shows up a few
+/// frames later instead of the whole game freezing when a crowd comes into view.
+struct SkinMaker {
+    tx: std::sync::mpsc::Sender<SkinKey>,
+    rx: std::sync::mpsc::Receiver<(SkinKey, character::Skin)>,
+    pending: std::collections::HashSet<SkinKey>,
+}
+
+impl SkinMaker {
+    fn new() -> Self {
+        let (tx, jobs) = std::sync::mpsc::channel::<SkinKey>();
+        let (done, rx) = std::sync::mpsc::channel();
+        let jobs = Arc::new(std::sync::Mutex::new(jobs));
+        for _ in 0..2 {
+            let jobs = jobs.clone();
+            let done = done.clone();
+            std::thread::spawn(move || loop {
+                let key = match jobs.lock() {
+                    Ok(j) => match j.recv() {
+                        Ok(k) => k,
+                        Err(_) => return,
+                    },
+                    Err(_) => return,
+                };
+                let sk = paint_skin(key);
+                if done.send((key, sk)).is_err() {
+                    return;
+                }
+            });
+        }
+        SkinMaker { tx, rx, pending: Default::default() }
+    }
+}
+
+fn paint_skin(key: SkinKey) -> character::Skin {
+    match key {
+        SkinKey::Look(look) => character::make_skin(&look),
+        SkinKey::Animal(sp, v) => character::make_animal(character::Species::from_u8(sp), v),
+    }
+}
+
+/// how many skins stay loaded (each is a 1 MB texture); the least recently seen go first
+const SKIN_CACHE: usize = 96;
+
 struct Stage {
     ctx: Box<dyn RenderingBackend>,
     pipes: Pipes,
@@ -314,9 +360,13 @@ struct Stage {
     /// where the turning character stands on the title screen (x, y, w, h in pixels)
     pub title_char: Option<[f32; 4]>,
     skins: HashMap<SkinKey, (TextureId, Arc<character::Skin>)>,
+    skin_used: HashMap<SkinKey, u64>,
+    skin_maker: SkinMaker,
+    frame_no: u64,
     pub ents: entities::Ents,
     pub farm: farming::Farm,
     pub fire: fire::Fire,
+    lag: lag::Lag,
     pub social_loaded: bool,
     pub friends_back: Screen,
     pub friend_sel: Option<String>,
@@ -606,9 +656,13 @@ impl Stage {
             }),
             look_spin: 0.0,
             skins: HashMap::new(),
+            skin_used: HashMap::new(),
+            skin_maker: SkinMaker::new(),
+            frame_no: 0,
             ents: entities::Ents::new(),
             farm: Default::default(),
             fire: Default::default(),
+            lag: Default::default(),
             social_loaded: false,
             friends_back: Screen::Title,
             friend_sel: None,
@@ -919,7 +973,7 @@ impl Stage {
                 if !self.tgen.xmas && self.tgen.xmas_leftover(k.0, k.1, &b) {
                     continue;
                 }
-                self.world.saved.insert(k, Arc::new(b));
+                self.world.saved.insert(k, b);
             }
             self.player = Player::new(Vec3::from(s.pos));
             self.player.yaw = s.yaw;
@@ -1012,24 +1066,62 @@ impl Stage {
         self.skin_key(SkinKey::Look(look))
     }
 
+    /// a skin right now (painted here if needed: only for the player's own look)
     fn skin_key(&mut self, key: SkinKey) -> (TextureId, Arc<character::Skin>) {
+        if let Some(s) = self.skin_ready(key) {
+            return s;
+        }
+        let sk = paint_skin(key);
+        self.skin_maker.pending.remove(&key);
+        self.add_skin(key, sk)
+    }
+
+    /// a skin if it is ready, otherwise ask the helper threads to paint it (None for now)
+    fn skin_ready(&mut self, key: SkinKey) -> Option<(TextureId, Arc<character::Skin>)> {
         if let Some(s) = self.skins.get(&key) {
-            return s.clone();
+            self.skin_used.insert(key, self.frame_no);
+            return Some(s.clone());
         }
-        if self.skins.len() > 48 {
-            for (_, (t, _)) in self.skins.drain() {
-                self.ctx.delete_texture(t);
-            }
+        if self.skin_maker.pending.insert(key) {
+            let _ = self.skin_maker.tx.send(key);
         }
-        let sk = match key {
-            SkinKey::Look(look) => character::make_skin(&look),
-            SkinKey::Animal(sp, v) => character::make_animal(character::Species::from_u8(sp), v),
-        };
+        None
+    }
+
+    fn add_skin(&mut self, key: SkinKey, sk: character::Skin) -> (TextureId, Arc<character::Skin>) {
         let tex = self.ctx.new_texture_from_rgba8(sk.w as u16, sk.h as u16, &sk.rgba);
         self.ctx.texture_set_filter(tex, FilterMode::Nearest, MipmapFilterMode::None);
         let e = (tex, Arc::new(sk));
-        self.skins.insert(key, e.clone());
+        if let Some((old, _)) = self.skins.insert(key, e.clone()) {
+            self.ctx.delete_texture(old);
+        }
+        self.skin_used.insert(key, self.frame_no);
         e
+    }
+
+    /// take the skins the helper threads finished (a few per frame) and forget old ones
+    fn skins_tick(&mut self) {
+        self.frame_no += 1;
+        for _ in 0..4 {
+            let Ok((key, sk)) = self.skin_maker.rx.try_recv() else { break };
+            self.skin_maker.pending.remove(&key);
+            self.add_skin(key, sk);
+        }
+        if self.skins.len() > SKIN_CACHE {
+            // drop the least recently seen, but never one seen in the last couple of seconds
+            let mut old: Vec<(u64, SkinKey)> = self.skins.keys().map(|k| (self.skin_used.get(k).copied().unwrap_or(0), *k)).collect();
+            old.sort_by_key(|o| o.0);
+            let extra = self.skins.len() - SKIN_CACHE;
+            for (used, k) in old.into_iter().take(extra) {
+                if used + 120 > self.frame_no {
+                    break;
+                }
+                if let Some((t, _)) = self.skins.remove(&k) {
+                    self.ctx.delete_texture(t);
+                }
+                self.skin_used.remove(&k);
+            }
+        }
     }
 
     pub fn reset_world_public_menu(&mut self) {
@@ -2459,11 +2551,17 @@ impl Stage {
     }
 
     fn save_now(&mut self) {
+        self.save_world(false);
+    }
+
+    /// save the world; `background`: the big files are written by a helper thread (autosave),
+    /// so the game doesn't stop while the disk works
+    fn save_world(&mut self, background: bool) {
         if !self.spawned {
             return;
         }
         let Some(mut info) = self.current_world.clone() else { return };
-        let chunks: Vec<((i32, i32), Vec<u8>)> = self.world.saved.iter().map(|(k, v)| (*k, v.as_ref().clone())).collect();
+        let chunks: Vec<((i32, i32), Arc<Vec<u8>>)> = self.world.saved.iter().map(|(k, v)| (*k, v.clone())).collect();
         let s = world::SaveData {
             seed: self.world.seed,
             pos: self.player.pos.to_array(),
@@ -2484,9 +2582,7 @@ impl Stage {
             }
             let _ = std::fs::write(info.folder.join("chests.txt"), t);
         }
-        if !self.map.cols.is_empty() {
-            let _ = std::fs::write(info.folder.join("map.bin"), self.map.to_bytes());
-        }
+        let map_bytes = if self.map.cols.is_empty() { None } else { Some(self.map.to_bytes()) };
         let _ = std::fs::write(info.folder.join("waypoints.txt"), self.waypoints_text());
         if self.boats_pending.is_none() {
             let _ = std::fs::write(info.folder.join("boats.txt"), self.boats_text());
@@ -2495,12 +2591,24 @@ impl Stage {
             let t: Vec<String> = self.bosses_done.iter().map(|x| x.to_string()).collect();
             let _ = std::fs::write(info.folder.join("bosses.txt"), t.join(" "));
         }
-        if world::write_save(&info.save_file(), &s).is_ok() {
-            info.last_played = world::now_secs();
-            info.write_info();
-            self.current_world = Some(info);
-            self.say("World saved");
+        info.last_played = world::now_secs();
+        if let Some(w) = &mut self.current_world {
+            w.last_played = info.last_played;
         }
+        let write = move || {
+            if let Some(b) = map_bytes {
+                let _ = std::fs::write(info.folder.join("map.bin"), b);
+            }
+            if world::write_save(&info.save_file(), &s).is_ok() {
+                info.write_info();
+            }
+        };
+        if background {
+            std::thread::spawn(write);
+        } else {
+            write();
+        }
+        self.say("World saved");
     }
 
     /// returns (sun dir, horizon, zenith, daylight) in linear colour space
@@ -2673,6 +2781,8 @@ impl Stage {
 
 impl EventHandler for Stage {
     fn update(&mut self) {
+        self.lag.begin();
+        self.skins_tick();
         event::tick();
         if let Some(f) = &mut self.lfix {
             if f.poll() {
@@ -2680,6 +2790,7 @@ impl EventHandler for Stage {
             }
         }
         self.frame_limit();
+        self.lag.mark("frame_limit");
         let now = date::now();
         let real_dt = ((now - self.last) as f32).clamp(0.0, 0.1);
         self.last = now;
@@ -2695,6 +2806,7 @@ impl EventHandler for Stage {
         self.time += dt as f64;
 
         self.stream_chunks();
+        self.lag.mark("stream_chunks");
 
         let speed = if self.time_fast { 60.0 } else { 1.0 };
         self.tod = (self.tod + dt * speed / 1200.0).fract();
@@ -2963,6 +3075,7 @@ impl EventHandler for Stage {
         let mp_ready = self.mp.as_ref().map(|m| m.ready).unwrap_or(true);
         if self.screen == Screen::Loading && self.spawned && mp_ready {
             self.start_playing();
+            self.lag.mark("start_playing");
         }
         let playing = self.screen == Screen::Playing;
         if matches!(self.screen, Screen::Title | Screen::Singleplayer | Screen::CreateWorld) || (matches!(self.screen, Screen::Settings(_)) && self.settings_back == Screen::Title) {
@@ -2995,6 +3108,7 @@ impl EventHandler for Stage {
                 self.gait.update(pl.yaw, pl.vel, grounded, pl.in_water && !pl.on_ground && !pl.flying, pl.flying, dt);
             }
             self.survival_tick(dt);
+            self.lag.mark("survival_tick");
             // footsteps
             let moved = Vec3::new(self.player.pos.x - before.x, 0.0, self.player.pos.z - before.z).length();
             if self.player.on_ground && !self.player.flying && !self.player.in_water {
@@ -3071,6 +3185,7 @@ impl EventHandler for Stage {
         }
         if playing && !self.chat_open && self.act_cd <= 0.0 && (self.rmb || (self.lmb && !self.survival)) {
             self.act(self.rmb && !self.lmb);
+            self.lag.mark("act");
             self.act_cd = 0.22;
         }
         self.swing = (self.swing - dt * 3.6).max(0.0);
@@ -3089,34 +3204,55 @@ impl EventHandler for Stage {
 
         // flowing liquids
         self.mp_update(dt);
+        self.lag.mark("mp_update");
         self.profile_tick();
+        self.lag.mark("profile_tick");
         if self.spawned && self.boats_pending.is_some() && self.time > 1.0 {
             let t = self.boats_pending.take().unwrap_or_default();
             self.boats_from(&t);
+            self.lag.mark("boats_from");
         }
         for (o, k, p, v, t) in std::mem::take(&mut self.fx_queue) {
             self.fx_recv(o, k, p, v, t);
+            self.lag.mark("fx_recv");
         }
         self.update_entities(dt);
+        self.lag.mark("update_entities");
         self.monster_tick(dt);
+        self.lag.mark("monster_tick");
         self.riding_tick();
+        self.lag.mark("riding_tick");
         self.gear_tick(dt);
+        self.lag.mark("gear_tick");
         self.portal_tick(dt);
+        self.lag.mark("portal_tick");
         self.sleep_tick(real_dt);
+        self.lag.mark("sleep_tick");
         self.underground_tick(real_dt);
+        self.lag.mark("underground_tick");
         self.goals_tick(real_dt);
+        self.lag.mark("goals_tick");
         self.trade_tick(real_dt);
+        self.lag.mark("trade_tick");
         self.friends_test_hook();
+        self.lag.mark("friends_test_hook");
         self.map_tick();
+        self.lag.mark("map_tick");
         self.farm_tick();
+        self.lag.mark("farm_tick");
         self.fire_tick(dt);
+        self.lag.mark("fire_tick");
         self.furnace_tick(dt);
+        self.lag.mark("furnace_tick");
         self.entity_voices(dt);
+        self.lag.mark("entity_voices");
         if self.spawned {
             self.update_doors(dt);
+            self.lag.mark("update_doors");
         }
         if self.spawned && self.cfg.particles {
             self.ambient_life(dt);
+            self.lag.mark("ambient_life");
         }
         if self.spawned && self.mp_role() != Some(mp::Role::Client) {
             let mut ev = Vec::new();
@@ -3138,9 +3274,12 @@ impl EventHandler for Stage {
             }
         }
         self.autotune_step(dt);
+        self.lag.mark("autotune_step");
         self.update_weather(dt);
+        self.lag.mark("update_weather");
         if self.spawned {
             self.update_items(dt);
+            self.lag.mark("update_items");
         }
 
         // biome, caves & atmosphere
@@ -3164,6 +3303,7 @@ impl EventHandler for Stage {
         if self.scan_t <= 0.0 && self.spawned {
             self.scan_t = 0.4;
             self.scan_emitters();
+            self.lag.mark("scan_emitters");
         }
         let tint = match self.biome {
             Biome::CrystalGlade => Vec3::new(0.85, 0.75, 1.05),
@@ -3181,15 +3321,21 @@ impl EventHandler for Stage {
         let day = self.sky_colors().3;
         if self.spawned {
             self.ambient_particles(dt, day);
+            self.lag.mark("ambient_particles");
             self.emitter_particles(dt);
+            self.lag.mark("emitter_particles");
         }
         self.update_particles(dt);
+        self.lag.mark("update_particles");
         self.update_audio(dt, day);
+        self.lag.mark("update_audio");
 
         if self.time - self.last_save > 120.0 && self.spawned && self.current_world.is_some() {
             self.last_save = self.time;
-            self.save_now();
+            self.save_world(true);
+            self.lag.mark("save_now");
         }
+        self.lag.end_update();
     }
 
     fn draw(&mut self) {
@@ -3277,6 +3423,7 @@ impl EventHandler for Stage {
             (mix3(hor, cf, cave), mix3(Vec3::splat(fs), Vec3::splat(12.0), cave).x, mix3(Vec3::splat(fe), Vec3::splat(80.0), cave).x)
         };
 
+        self.lag.mark("frame setup");
         // ---------------- shadow pass ----------------
         let shadows_on = self.cfg.shadows && lcolor.length() > 0.05;
         let srange = [40.0, 64.0, 96.0][self.cfg.shadow_quality.clamp(0, 2) as usize];
@@ -3311,6 +3458,7 @@ impl EventHandler for Stage {
             self.ctx.end_render_pass();
         }
 
+        self.lag.mark("shadow pass");
         // ---------------- scene pass (HDR) ----------------
         self.ctx.begin_pass(Some(self.targets.scene_pass), PassAction::Clear { color: Some((fog_col.x, fog_col.y, fog_col.z, 1.0)), depth: Some(1.0), stencil: None });
 
@@ -3399,6 +3547,7 @@ impl EventHandler for Stage {
             self.ctx.draw(0, n, 1);
         }
 
+        self.lag.mark("terrain");
         // doors (drawn every frame so they can swing)
         if !self.doors.anim.is_empty() {
             let mut v: Vec<f32> = Vec::new();
@@ -3449,6 +3598,7 @@ impl EventHandler for Stage {
             }
         }
 
+        self.lag.mark("doors+items");
         // other players (and the character preview in the editor), one texture per character
         let preview = self.screen == Screen::Character;
         let title = self.screen == Screen::Title;
@@ -3546,7 +3696,7 @@ impl EventHandler for Stage {
             let _ = players;
             for id in ids {
                 let Some(look) = self.mp.as_ref().and_then(|m| m.players.get(&id)).map(|r| r.look) else { continue };
-                let (tex, sk) = self.skin_for(look);
+                let Some((tex, sk)) = self.skin_ready(SkinKey::Look(look)) else { continue };
                 let Some(r) = self.mp.as_ref().and_then(|m| m.players.get(&id)) else { continue };
                 if (r.pos - eye).length_squared() > 160.0 * 160.0 {
                     continue;
@@ -3602,6 +3752,7 @@ impl EventHandler for Stage {
             }
         }
 
+        self.lag.mark("players+entities");
         // particles
         {
             let cam_up = right.cross(dir).normalize_or_zero();
@@ -3717,6 +3868,7 @@ impl EventHandler for Stage {
             }
         }
 
+        self.lag.mark("particles");
         // water, back to front
         water_list.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         if !water_list.is_empty() {
@@ -3833,6 +3985,7 @@ impl EventHandler for Stage {
         }
         self.ctx.end_render_pass();
 
+        self.lag.mark("water+hand");
         // ---------------- post processing ----------------
         let (qw, qh) = ((self.targets.w / 4).max(1) as f32, (self.targets.h / 4).max(1) as f32);
         let tri = Bindings { vertex_buffers: vec![self.tri_buf.0], index_buffer: self.tri_buf.1, images: vec![] };
@@ -3894,6 +4047,7 @@ impl EventHandler for Stage {
         }));
         self.ctx.draw(0, 3, 1);
 
+        self.lag.mark("post fx");
         // ---------------- UI ----------------
         let mut uib = Batch::default();
         let mut icons = Batch::default();
@@ -3976,7 +4130,10 @@ impl EventHandler for Stage {
             self.shot_pending = false;
             self.take_screenshot();
         }
+        self.lag.mark("ui");
         self.ctx.commit_frame();
+        let extra = format!("fps {:.0}, chunks {}, particles {}, entities {}, fires {}", self.fps, self.world.chunks.len(), self.particles.len(), self.ents.list.len(), self.fire.active());
+        self.lag.end_frame(&extra);
     }
 
     fn resize_event(&mut self, w: f32, h: f32) {

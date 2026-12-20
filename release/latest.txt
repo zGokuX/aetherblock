@@ -1,13 +1,19 @@
-version=0.30.6
-file=AetherBlock-0.30.6-Windows.exe
-size=5292032
+version=0.30.7
+file=AetherBlock-0.30.7-Windows.exe
+size=5393920
 launcher=16
 launcher_file=AetherBlock-Launcher-16-Windows.exe
-file_linux=AetherBlock-0.30.6-Linux
-size_linux=5411248
+file_linux=AetherBlock-0.30.7-Linux
+size_linux=5581272
 launcher_linux=16
 launcher_file_linux=AetherBlock-Launcher-16-Linux
 ---
+v0.30.7 - Fewer freezes
+- Fixed the game freezing for a moment (sometimes for several seconds) when villagers, animals or other players came into view: painting each of their looks took up to 40 ms and was done in the middle of the frame. Looks are now painted by helper threads and a creature appears a moment later instead
+- Fixed the worst case: with more than 48 different looks around (a big village, lots of animals) the game threw all of them away and painted them again every single frame. Up to 96 are kept now, and the ones not seen for a while go first
+- The autosave (every 2 minutes) writes the world in the background instead of pausing the game
+- If a frame still takes longer than a quarter of a second, the game writes what was slow into aetherblock_lag.txt (next to the game), so any remaining hitch can be tracked down
+
 v0.30.6 - No more "updates" folder
 - The launcher no longer keeps every downloaded version in an "updates" folder next to it: downloads go to the system's temporary folder and are deleted as soon as they are installed. The old "updates" folder (with all the old versions) is removed the first time the new launcher starts
 - Updates keep working exactly as before
