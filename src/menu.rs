@@ -1,4 +1,82 @@
 // Menus (title, pause, settings, inventory) and in-game HUD. All text in English.
+
+/// Christmas event: a festive "Merry Christmas!" over the title, with holly, sparkles and snow
+fn merry_christmas(ui: &mut Batch, w: f32, h: f32, ty: f32, sc: f32, t: f32) {
+    let hsh = |i: u32, s: u32| -> f32 {
+        let mut x = i.wrapping_mul(0x9E37_79B9) ^ s.wrapping_mul(0x85EB_CA6B);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x2C1B_3C6D);
+        x ^= x >> 12;
+        (x % 10_000) as f32 / 10_000.0
+    };
+    // snow falling over the whole title screen
+    for i in 0..90u32 {
+        let speed = 0.025 + hsh(i, 1) * 0.05;
+        let y = ((hsh(i, 2) + t * speed) % 1.0) * (h + 20.0) - 10.0;
+        let x = (hsh(i, 3) * w + (t * 0.6 + i as f32).sin() * 14.0 * sc).rem_euclid(w);
+        let s = (0.8 + hsh(i, 4) * 1.6) * sc;
+        ui.rect(x, y, s, s, [1.0, 1.0, 1.0, 0.45 + hsh(i, 5) * 0.4]);
+    }
+    let text = "Merry Christmas!";
+    let ls = sc * 2.6;
+    let tw = Batch::text_width(text, ls);
+    let x0 = w * 0.5 - tw * 0.5;
+    let y0 = ty - 26.0 * sc;
+    let colors = [[0.92, 0.16, 0.18, 1.0], [0.2, 0.75, 0.3, 1.0], [1.0, 0.82, 0.25, 1.0]];
+    let mut k = 0;
+    for (i, ch) in text.chars().enumerate() {
+        let x = x0 + i as f32 * 6.0 * ls;
+        if ch == ' ' {
+            continue;
+        }
+        // each letter bobs on a gentle wave
+        let y = y0 + (t * 2.6 - i as f32 * 0.55).sin() * 2.2 * sc;
+        let s = ch.to_string();
+        // a frosty white outline, a dark shadow, then the letter in red, green or gold
+        ui.text(&s, x + ls * 0.9, y + ls * 0.9, ls, [0.05, 0.02, 0.05, 0.7]);
+        for (dx, dy) in [(-1.0f32, 0.0f32), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+            ui.text(&s, x + dx * ls * 0.45, y + dy * ls * 0.45, ls, [1.0, 1.0, 1.0, 0.95]);
+        }
+        let c = colors[k % 3];
+        k += 1;
+        ui.text(&s, x, y, ls, c);
+    }
+    // holly on both sides: two leaves and three red berries
+    let sc0 = sc;
+    let sc = sc * 1.7;
+    for side in [-1.0f32, 1.0] {
+        let cx = if side < 0.0 { x0 - 10.0 * sc } else { x0 + tw + 10.0 * sc };
+        let cy = y0 + 9.0 * sc0;
+        let leaf = [0.12, 0.55, 0.22, 1.0];
+        let dark = [0.06, 0.36, 0.14, 1.0];
+        for (dir, c) in [(-1.0f32, leaf), (1.0, dark)] {
+            for j in 0..5 {
+                let fx = cx + dir * (j as f32 * 1.6 + 1.0) * sc;
+                let th = (2.2 - (j as f32 - 2.0).abs() * 0.5) * sc;
+                ui.rect(fx - 0.8 * sc, cy - th, 1.8 * sc, th * 2.0, c);
+            }
+        }
+        for (bx, by) in [(-1.2f32, -1.6f32), (1.0, -1.4), (0.0, 0.2)] {
+            let r = 1.5 * sc;
+            ui.rect(cx + bx * sc - r * 0.5, cy + by * sc - r * 0.5, r, r, [0.85, 0.08, 0.1, 1.0]);
+            ui.rect(cx + bx * sc - r * 0.5, cy + by * sc - r * 0.5, r * 0.45, r * 0.45, [1.0, 0.6, 0.6, 1.0]);
+        }
+    }
+    let sc = sc0;
+    // twinkling golden sparkles around the words
+    for i in 0..8u32 {
+        let a = (t * 1.7 + hsh(i, 7) * 6.28).sin();
+        if a < 0.3 {
+            continue;
+        }
+        let sx = x0 - 8.0 * sc + hsh(i, 8) * (tw + 16.0 * sc);
+        let sy = y0 - 6.0 * sc + hsh(i, 9) * 26.0 * sc;
+        let s = (a - 0.3) * 3.0 * sc;
+        let c = [1.0, 0.92, 0.55, (a - 0.3) * 1.4];
+        ui.rect(sx - s, sy - 0.4 * sc, s * 2.0, 0.8 * sc, c);
+        ui.rect(sx - 0.4 * sc, sy - s, 0.8 * sc, s * 2.0, c);
+    }
+}
 use crate::blocks::*;
 use crate::ui::Batch;
 use crate::{Screen, Stage, MAX_RD};
@@ -1163,6 +1241,9 @@ pub fn draw_ui(st: &Stage, ui: &mut Batch, icons: &mut Batch, t: f32) {
             ui.text(title, w * 0.5 - tw * 0.5 + ts * 0.6, ty + ts * 0.6, ts, [0.08, 0.0, 0.2, 0.85]);
             ui.text(title, w * 0.5 - tw * 0.5, ty, ts, [0.45 * glow, 0.95 * glow, 1.0, 1.0]);
             centered(ui, "A new voxel world awaits", w * 0.5, ty + ts * 9.0, sc, [0.85, 0.75, 1.0, 1.0]);
+            if crate::event::xmas() {
+                merry_christmas(ui, w, h, ty, sc, t as f32);
+            }
             if let Some(s) = &st.session {
                 ui.text_s(&s.name, 10.0, 10.0, sc * 1.3, [0.5, 1.0, 0.7, 1.0]);
                 ui.text_s("Signed in", 10.0, 10.0 + 11.0 * sc, (sc * 0.75).max(1.0), [0.8, 0.8, 0.9, 0.8]);

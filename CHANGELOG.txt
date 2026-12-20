@@ -1,3 +1,6 @@
+v0.30.5 - Merry Christmas on the title screen
+- During the Christmas event the title screen says "Merry Christmas!" above the logo: red, green and gold letters with a frosty white outline that bob on a wave, holly with berries on both sides, twinkling golden sparkles and snow falling over the menu. It goes away by itself when the event ends
+
 v0.30.4 - Animals run away properly
 - Scared animals no longer run in circles around each other: the whole herd now runs from the player, straight in the opposite direction, and keeps going away while the player is close (they still dodge trees, walls, water and drops)
 - Animals running from a fox still run from the fox
