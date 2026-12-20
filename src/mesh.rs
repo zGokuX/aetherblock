@@ -31,6 +31,8 @@ pub const F_EMISSIVE: f32 = 2.0;
 pub const F_WATER_TOP: f32 = 4.0;
 pub const F_FOLIAGE: f32 = 8.0;
 pub const F_LAVA: f32 = 16.0;
+/// flames: the shader steps through the fire tile's animation frames
+pub const F_FIRE: f32 = 128.0;
 
 struct Tables {
     opaque: [bool; 256],
@@ -495,6 +497,7 @@ impl<'a> Ctx<'a> {
         }
         let h = crate::terrain::hash2(wp[0] as i32 + wp[1] as i32 * 31, wp[2] as i32, 1234);
         if id == FIRE {
+            let flags = flags + F_FIRE;
             // a ring of flames just inside the block's sides plus two crossed sheets, a bit taller
             // than the block; full light so they glow in the dark
             let lit = (1.0, [1.0, 1.0, 1.0]);

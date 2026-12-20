@@ -3646,7 +3646,21 @@ impl EventHandler for Stage {
                     let ss = s * (1.0 + p.grow * age.sqrt());
                     let a = p.color[3] * ((p.max_life - p.life) * 1.5).min(1.0) * (1.0 - age).powf(1.4);
                     let pale = (0.8 + age * 0.55) / (1.0 + (r.max(g).max(b) - 0.35).max(0.0) * 1.2);
-                    let (r, g, b) = (r * pale, g * pale, b * pale);
+                    let (mut r, mut g, mut b) = (r * pale, g * pale, b * pale);
+                    // the bottom of the smoke glows orange from the flames under it
+                    let warm = p.blink * (1.0 - age / 0.12).max(0.0);
+                    if warm > 0.0 {
+                        r += warm * 0.22;
+                        g += warm * 0.07;
+                    }
+                    // light from the fire beneath shouldn't turn the smoke white
+                    let m = r.max(g).max(b);
+                    if m > 0.55 {
+                        let k = 0.55 / m;
+                        r *= k;
+                        g *= k;
+                        b *= k;
+                    }
                     let ang = p.spin * (p.max_life - p.life) + p.smoke as f32;
                     let (sa, ca) = ang.sin_cos();
                     let base = (pv.len() / 9) as u32;
@@ -3685,7 +3699,8 @@ impl EventHandler for Stage {
                     ii.extend_from_slice(&[b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3]);
                 }
             }
-            let ucol = ColorU { mvp: mat(vp_gpu), org: orgu };
+            // w: the time, so the smoke churns
+            let ucol = ColorU { mvp: mat(vp_gpu), org: [orgu[0], orgu[1], orgu[2], (t % 1000.0) as f32] };
             let n = self.part_buf.upload(&mut *self.ctx, &pv, &pi, 9);
             if n > 0 {
                 self.ctx.apply_pipeline(&self.pipes.part);

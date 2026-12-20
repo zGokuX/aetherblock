@@ -657,7 +657,7 @@ impl Stage {
             return;
         }
         let n = self.fire.fx.len();
-        let rate = (n as f32).min(60.0) * 3.0 * dt;
+        let rate = (n as f32).min(50.0) * 2.4 * dt;
         let mut k = rate.floor() as i32 + (self.rand() < rate.fract()) as i32;
         while k > 0 {
             k -= 1;
@@ -681,9 +681,11 @@ impl Stage {
                 let g = if flame { 0.09 + self.rand() * 0.06 } else { 0.24 + self.rand() * 0.1 };
                 let v = Vec3::new((self.rand() - 0.5) * 0.5, 2.2 + self.rand() * 1.4, (self.rand() - 0.5) * 0.5);
                 let variant = (self.rand() * 15.0) as u8;
-                let (life, size, grow, alpha) = if flame { (8.0 + self.rand() * 6.0, 0.5 + self.rand() * 0.3, 4.0 + self.rand() * 3.0, 0.8) } else { (4.0 + self.rand() * 3.0, 0.35 + self.rand() * 0.2, 3.0, 0.45) };
+                let (life, size, grow, alpha) = if flame { (8.0 + self.rand() * 6.0, 0.5 + self.rand() * 0.3, 4.0 + self.rand() * 3.0, 0.62) } else { (4.0 + self.rand() * 3.0, 0.35 + self.rand() * 0.2, 3.0, 0.45) };
                 let mut pt = Particle::smoke(at + Vec3::new(0.0, 0.6, 0.0), v, life, size, grow, [g, g * 0.96, g * 0.92, alpha], variant);
                 pt.gravity = -0.12;
+                // lit from below by the flames
+                pt.blink = if flame { 0.6 + self.rand() * 0.4 } else { 0.15 };
                 self.particles.push(pt);
             }
         }

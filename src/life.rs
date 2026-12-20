@@ -691,9 +691,10 @@ impl Stage {
                 let off = Vec3::new((self.rand() - 0.5) * vo.crater, 0.0, (self.rand() - 0.5) * vo.crater);
                 let v = Vec3::new(1.2 + self.rand() * 0.6, 4.0 + self.rand() * 2.5, 0.5 + (self.rand() - 0.5) * 0.6);
                 let g = 0.08 + self.rand() * 0.1;
-                let mut pt = crate::Particle::new(top + off, v, 10.0 + self.rand() * 6.0, 3.0 + self.rand() * 3.5, [g, g * 0.94, g * 0.9, 0.7]);
+                let variant = (self.rand() * 15.0) as u8;
+                let mut pt = crate::Particle::smoke(top + off, v, 10.0 + self.rand() * 6.0, 2.5 + self.rand() * 2.5, 1.5 + self.rand(), [g, g * 0.94, g * 0.9, 0.75], variant);
                 pt.gravity = -0.25;
-                pt.round = true;
+                pt.blink = 0.5;
                 self.particles.push(pt);
             }
             // glowing embers and lava spatter
@@ -745,10 +746,10 @@ impl Stage {
                 let g = 0.55 + self.rand() * 0.2;
                 let wind = Vec3::new(0.35, 0.0, 0.15);
                 let v = Vec3::new((self.rand() - 0.5) * 0.25, 0.9 + self.rand() * 0.4, (self.rand() - 0.5) * 0.25) + wind;
-                let life = 4.0 + self.rand() * 2.5;
-                let mut pt = crate::Particle::new(p, v, life, 0.16 + self.rand() * 0.12, [g, g, g * 1.02, 0.45]);
+                let life = 5.0 + self.rand() * 3.0;
+                let variant = (self.rand() * 15.0) as u8;
+                let mut pt = crate::Particle::smoke(p, v, life, 0.18 + self.rand() * 0.1, 3.0 + self.rand() * 2.0, [g, g, g * 1.02, 0.4], variant);
                 pt.gravity = -0.05;
-                pt.round = true;
                 self.particles.push(pt);
             }
         }

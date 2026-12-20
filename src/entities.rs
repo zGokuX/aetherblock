@@ -1078,7 +1078,7 @@ impl Ents {
                 } else if xmas_role(seed) != 0 {
                     seed ^= 1;
                 }
-                let night = sleep_time(tod);
+                let night = sleep_time(tod) && w.get(hs.bed[0], hs.bed[1], hs.bed[2]).map(|b| b == BED_HEAD || b == BED_FOOT).unwrap_or(true);
                 let start = if night { bed } else { home.door_out + Vec3::new(k as f32, 0.0, 0.0) };
                 let i = self.add(Kind::Villager, 0, seed, start);
                 let e = &mut self.list[i];
@@ -1704,6 +1704,12 @@ impl Ents {
 pub fn sleeping_pos(h: &Home) -> Vec3 {
     // feet at the foot end of the bed, lying on the mattress
     Vec3::new(h.bed.x + 1.45, h.bed.y + 0.6, h.bed.z)
+}
+
+/// the villager's bed is still there (not burnt or broken)
+pub fn bed_ok(w: &World, h: &Home) -> bool {
+    let (x, y, z) = (h.bed.x.floor() as i32, h.bed.y.floor() as i32, h.bed.z.floor() as i32);
+    [(x, z), (x + 1, z), (x - 1, z)].iter().any(|&(x, z)| matches!(w.get(x, y, z), Some(BED_HEAD) | Some(BED_FOOT) | None))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2519,7 +2525,8 @@ fn villager_ai(e: &mut Ent, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32
             if e.sleeping {
                 e.pos = sleeping_pos(&home);
                 e.vel = Vec3::ZERO;
-                if !night || e.fear > 0.5 {
+                // the bed is gone (burnt, broken): get up
+                if !night || e.fear > 0.5 || !bed_ok(w, &home) {
                     // wake up and get out of bed
                     e.sleeping = false;
                     e.pos = home.bed + Vec3::new(0.0, 0.0, if home.bed.z < home.door_in.z { 1.0 } else { -1.0 });
@@ -2530,7 +2537,7 @@ fn villager_ai(e: &mut Ent, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3, Vec3, f32
         }
         State::GoHome => {
             if follow(e, p.walk) {
-                if night {
+                if night && bed_ok(w, &home) {
                     e.sleeping = true;
                     e.state = State::Sleep;
                 } else {

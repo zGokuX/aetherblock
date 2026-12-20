@@ -453,13 +453,16 @@ pub mod t {
     pub const XMAS_LEAVES: u8 = 223;
     pub const GIFT_SIDE: u8 = 224;
     pub const GIFT_TOP: u8 = 225;
-    pub const FIRE: u8 = 226;
+    /// (226: unused, the flames moved to their own row)
+    pub const FIRE_OLD: u8 = 226;
     pub const SMOLDER_LOG: u8 = 227;
     pub const SMOLDER_LOG_TOP: u8 = 228;
     pub const SMOLDER_PLANKS: u8 = 229;
     pub const CHARRED_PLANKS: u8 = 230;
     pub const SCORCHED_LEAVES: u8 = 231;
-    pub const NUM_TILES: usize = 232;
+    /// four frames of moving flames side by side (the shader steps through them)
+    pub const FIRE: u8 = 232;
+    pub const NUM_TILES: usize = 236;
 }
 
 use Shape::*;

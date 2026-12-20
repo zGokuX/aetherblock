@@ -1476,42 +1476,53 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         m
     };
     // ---- fire
-    tiles[t::FIRE as usize] = {
+    // four frames of flames: tongues that rise, sway and break off
+    let flame = |frame: usize| -> Tile {
         let mut m = [[[0u8; 4]; TILE]; TILE];
-        // tongues of flame: each column has its own height, the core is white-yellow
+        let ph = frame as f32 * 1.5708;
         for x in 0..TILE {
-            let wave = (x as f32 * 1.7).sin() * 2.2 + (x as f32 * 0.6 + 1.0).sin() * 1.6;
-            let h = (9.0 + wave + hash(x as i32, 0, 971) * 4.0).clamp(4.0, 15.5);
-            let edge = (x as f32 - 7.5).abs() / 8.0;
+            let xf = x as f32;
+            let wave = (xf * 1.7 + ph).sin() * 2.2 + (xf * 0.6 + 1.0 - ph * 0.5).sin() * 1.6 + (xf * 2.9 + ph * 2.0).sin() * 0.8;
+            let h = (9.0 + wave + hash(x as i32, frame as i32, 971) * 3.0).clamp(4.0, 15.5);
+            let edge = (xf - 7.5).abs() / 8.0;
             let h = h * (1.0 - edge * edge * 0.55);
+            // the tip of a tongue that broke off and floats a little higher
+            let gap = if hash(x as i32 / 3, frame as i32, 970) > 0.6 { 1.0 + hash(x as i32, frame as i32 + 9, 969) * 1.5 } else { 0.0 };
             for y in 0..TILE {
                 let up = (TILE - 1 - y) as f32; // 0 at the bottom
-                if up > h {
+                // sideways lean that changes with the height, so the tongues look like they curl
+                let lean = ((up * 0.35 + ph).sin() * 0.8) as i32;
+                let sx = (x as i32 + lean).clamp(0, 15) as usize;
+                if up > h + gap || (gap > 0.0 && up > h - 1.0 && up < h - 1.0 + gap) {
                     continue;
                 }
-                let k = up / h; // 0 base .. 1 tip
-                let core = 1.0 - ((x as f32 - 7.5).abs() / 6.0).min(1.0);
+                let k = (up / h).min(1.0); // 0 base .. 1 tip
+                let core = 1.0 - ((xf - 7.5).abs() / 6.0).min(1.0);
                 let c = if k < 0.3 * (0.6 + core) {
                     lerp(rgb(0xfff6c0), rgb(0xffd050), k * 2.0)
                 } else if k < 0.7 {
                     lerp(rgb(0xffb030), rgb(0xf06018), (k - 0.3) / 0.4)
                 } else {
-                    lerp(rgb(0xe84a12), rgb(0xa82008), (k - 0.7) / 0.3)
+                    lerp(rgb(0xe84a12), rgb(0xa82008), ((k - 0.7) / 0.3).min(1.0))
                 };
-                let n = 0.9 + hash(x as i32, y as i32, 972) * 0.2;
-                m[y][x] = px(mul(c, n), 255);
+                let n = 0.9 + hash(x as i32, y as i32 + frame as i32 * 17, 972) * 0.2;
+                m[y][sx] = px(mul(c, n), 255);
             }
         }
-        // a few loose sparks above the flames
+        // loose sparks above the flames
         for k in 0..5 {
-            let x = (hash(k, 1, 973) * 15.0) as usize;
-            let y = (hash(k, 2, 974) * 5.0) as usize;
+            let x = (hash(k, 1 + frame as i32, 973) * 15.0) as usize;
+            let y = (hash(k, 2 + frame as i32, 974) * 5.0) as usize;
             if m[y][x][3] == 0 {
                 m[y][x] = px(rgb(0xffc040), 255);
             }
         }
         m
     };
+    for f in 0..4 {
+        tiles[t::FIRE as usize + f] = flame(f);
+    }
+    tiles[t::FIRE_OLD as usize] = flame(0);
     // burning: the wood goes black from the edges, embers glow in the cracks
     let smoulder = |src: &Tile, seed: u32| -> Tile {
         let mut m = *src;

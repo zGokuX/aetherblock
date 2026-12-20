@@ -1,3 +1,9 @@
+v0.30.3 - Moving flames, better smoke
+- Fixed villagers lying down on an invisible bed after their bed burnt (or was broken): with no bed they stay up, and if the bed disappears while they sleep they get out
+- Flames are animated: the tongues rise, sway and break off, each fire at its own pace
+- Smoke churns inside as it rises (layers rolling past each other), has soft lit tops and darker folds, and glows orange just above the flames
+- Chimneys and volcanoes now use the same billowing smoke
+
 v0.30.2 - Real smoke
 - Fires now send up real smoke: soft, billowing clouds with uneven edges that grow, slowly turn and drift with the wind as they rise high into the sky. Thick and dark over the flames, thin and pale over the embers, fading as they climb
 - A big fire makes a tall column of smoke you can see from far away

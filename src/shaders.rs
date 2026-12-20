@@ -115,11 +115,19 @@ float shadowAt(vec4 sp) {
 }
 
 void main() {
-    vec4 c = texture(tex, v_uv);
+    vec2 uv = v_uv;
+    if ((int(v_l0.z + 0.5) & 128) != 0) {
+        // flames: step through four frames, each fire block at its own pace
+        vec2 cell = floor(v_wpos.xz);
+        float ph = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        float fr = floor(mod(cam.w * (8.0 + ph * 3.0) + ph * 4.0, 4.0));
+        uv.x += fr / 16.0;
+    }
+    vec4 c = texture(tex, uv);
     if (c.a < 0.5) discard;
-    vec2 fw = fwidth(v_uv) * 256.0;
+    vec2 fw = fwidth(uv) * 256.0;
     float lod = clamp(max(fw.x, fw.y) - 0.8, 0.0, 1.0);
-    c.rgb = mix(c.rgb, texture(avgtex, v_uv).rgb, lod * 0.8);
+    c.rgb = mix(c.rgb, texture(avgtex, uv).rgb, lod * 0.8);
     vec3 albedo = pow(c.rgb, vec3(2.2));   // to linear
     if ((int(v_l0.z + 0.5) & 66) == 0) {
         // break up repetition: each block slightly different, plus large lush / dry patches on vegetation
@@ -469,16 +477,19 @@ uniform mat4 mvp;
 uniform vec4 org;
 out vec4 v_col;
 out vec2 v_uv;
+out float v_t;
 void main() {
     gl_Position = mvp * vec4(in_pos - org.xyz, 1.0);
     v_col = in_col;
     v_uv = in_uv;
+    v_t = org.w;
 }
 "#;
 
 pub const COLOR_FS: &str = r#"#version 140
 in vec4 v_col;
 in vec2 v_uv;
+in float v_t;
 out vec4 frag;
 float h21(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -496,12 +507,18 @@ void main() {
         float s = floor((v_uv.y + 2.0) / 4.0);
         vec2 q = vec2(v_uv.x - 20.0, v_uv.y - s * 4.0);
         vec2 o = vec2(s * 7.31, s * 3.17);
-        float n = vn(q * 2.1 + o) * 0.55 + vn(q * 4.3 + o * 1.7) * 0.3 + vn(q * 8.9 + o * 2.3) * 0.15;
-        float d = length(q) + (n - 0.5) * 0.75;
-        float a = smoothstep(1.0, 0.15, d);
-        c.a *= a * (0.55 + 0.6 * n);
-        // lit from above: lighter on top, darker underneath, darker in the folds
-        c.rgb *= (0.78 + 0.32 * (q.y * 0.5 + 0.5)) * (0.8 + 0.35 * n);
+        // the inside churns: layers of noise rolling past each other
+        float t = v_t;
+        vec2 w = vec2(vn(q * 1.3 + o + vec2(t * 0.11, -t * 0.17)), vn(q * 1.3 + o.yx - vec2(t * 0.13, t * 0.09))) - 0.5;
+        vec2 qq = q + w * 0.6;
+        float n = vn(qq * 2.1 + o - vec2(0.0, t * 0.25)) * 0.5 + vn(qq * 4.3 + o * 1.7 + vec2(t * 0.18, -t * 0.4)) * 0.3 + vn(qq * 9.1 + o * 2.3 - vec2(0.0, t * 0.6)) * 0.2;
+        float d = length(q) + (n - 0.5) * 0.85;
+        float a = smoothstep(1.0, 0.1, d);
+        c.a *= a * (0.45 + 0.75 * n);
+        // lit from above: lighter on top, darker underneath, darker in the folds, bright soft rims
+        float lit = 0.72 + 0.4 * (q.y * 0.5 + 0.5);
+        float rim = smoothstep(0.35, 0.95, d) * 0.18;
+        c.rgb *= lit * (0.7 + 0.5 * n) + rim;
         if (c.a < 0.01) discard;
         frag = c;
         return;
