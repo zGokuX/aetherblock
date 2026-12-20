@@ -1,13 +1,16 @@
-version=0.31.3
-file=AetherBlock-0.31.3-Windows.exe
-size=5485568
+version=0.31.4
+file=AetherBlock-0.31.4-Windows.exe
+size=5484544
 launcher=16
 launcher_file=AetherBlock-Launcher-16-Windows.exe
-file_linux=AetherBlock-0.31.3-Linux
-size_linux=5572760
+file_linux=AetherBlock-0.31.4-Linux
+size_linux=5692928
 launcher_linux=16
 launcher_file_linux=AetherBlock-Launcher-16-Linux
 ---
+v0.31.4 - No more creatures stuck in blocks
+- Animals, villagers and monsters that end up inside a block (spawned in a tree or the ground, woke up next to a wall, a door closed on them, grew up under a low roof) now step out to the nearest free spot instead of standing frozen forever
+
 v0.31.3 - Steady sky
 - Fixed the sky, moon, stars and aurora shaking slightly while walking (worse the farther you were from spawn)
 - The spots on the moon now stay fixed on its face instead of crawling as it moves

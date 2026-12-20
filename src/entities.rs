@@ -459,6 +459,37 @@ fn collides_k(w: &World, p: Vec3, hw: f32, h: f32, doors_block: bool) -> bool {
     false
 }
 
+/// the nearest place around `p` where a creature of this size fits (standing on something
+/// unless it can fly or swim); None if there is no room at all nearby
+fn free_spot(w: &World, p: Vec3, hw: f32, h: f32, doors_block: bool, floats: bool) -> Option<Vec3> {
+    let mut best: Option<(f32, Vec3)> = None;
+    let (bx, by, bz) = (p.x.floor(), p.y.floor(), p.z.floor());
+    for dy in [0i32, 1, 2, -1, 3] {
+        for dz in -3i32..=3 {
+            for dx in -3i32..=3 {
+                // keep the position inside the cell if possible, otherwise its centre
+                for c in [Vec3::new(p.x - bx, 0.0, p.z - bz), Vec3::new(0.5, 0.0, 0.5)] {
+                    let q = Vec3::new(bx + dx as f32 + c.x, by + dy as f32, bz + dz as f32 + c.z);
+                    if collides_k(w, q, hw, h, doors_block) {
+                        continue;
+                    }
+                    if !floats && !collides_k(w, q - Vec3::new(0.0, 0.1, 0.0), hw * 0.9, 0.05, doors_block) {
+                        continue;
+                    }
+                    let d = (q - p).length() + if dy < 0 { 1.5 } else { dy as f32 * 0.3 };
+                    if best.map(|b| d < b.0).unwrap_or(true) {
+                        best = Some((d, q));
+                    }
+                }
+            }
+        }
+        if best.map(|b| b.0 < 1.6).unwrap_or(false) {
+            break;
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// first spot with solid ground and 2 free blocks above, scanning down from y + 6
 fn ground_at(w: &World, x: i32, z: i32, y: i32) -> Option<i32> {
     for yy in (y - 12..=y + 6).rev() {
@@ -808,6 +839,15 @@ impl Ent {
         if !w.is_loaded(self.pos.x.floor() as i32, self.pos.z.floor() as i32) {
             self.vel = Vec3::ZERO;
             return;
+        }
+        // wedged inside blocks (spawned in a tree, woke up in a wall, a door shut on it,
+        // grew up under a roof...): every move would collide, so it would never move again
+        if collides_k(w, self.pos, hw, h, db) {
+            if let Some(p) = free_spot(w, self.pos, hw, h, db, self.flying || mv == Move::Swim) {
+                self.pos = p;
+                self.vel = Vec3::ZERO;
+                self.stuck = 0.0;
+            }
         }
         let mut blocked = false;
         let ny = self.pos + Vec3::new(0.0, self.vel.y * dt, 0.0);
@@ -2866,6 +2906,49 @@ mod ride_tests {
             eprintln!("{:?} -> {:?}", s, e.pos);
             assert!(moved.x > 3.0, "a deer ran the wrong way: {:?} -> {:?}", s, e.pos);
             assert!(e.pos.x > player.x, "a deer ended up behind the player");
+        }
+    }
+
+    #[test]
+    fn creatures_stuck_inside_blocks_get_out() {
+        use crate::world::{idx, ChunkSlot, World, CH, CW};
+        let mut w = World::new(1);
+        for cz in -2..=2 {
+            for cx in -2..=2 {
+                let mut b = vec![AIR; CW * CW * CH];
+                for z in 0..CW {
+                    for x in 0..CW {
+                        for y in 0..70 {
+                            b[idx(x, y, z)] = STONE;
+                        }
+                    }
+                }
+                // a tree trunk and a stone pillar right where they spawn
+                if cx == 0 && cz == 0 {
+                    for y in 70..74 {
+                        b[idx(4, y, 4)] = OAK_LOG;
+                        b[idx(8, y, 8)] = STONE;
+                    }
+                }
+                let mut s = ChunkSlot::new();
+                s.blocks = Some(std::sync::Arc::new(b));
+                w.chunks.insert((cx, cz), s);
+            }
+        }
+        let mut es = Ents::new();
+        // one sunk half into the ground, one inside the trunk, a villager inside the pillar
+        es.spawn_test(Kind::Animal(Species::Deer), 0, Vec3::new(2.5, 69.4, 2.5), 0.0);
+        es.spawn_test(Kind::Animal(Species::Sheep), 0, Vec3::new(4.5, 71.0, 4.5), 0.0);
+        es.spawn_test(Kind::Villager, 0, Vec3::new(8.5, 70.0, 8.5), 0.0);
+        for _ in 0..100 {
+            let ctx = Ctx { lure: &[], w: &w, players: &[], tod: 0.3, rain: 0.0, time: 0.0, hostile: false };
+            es.update(0.02, &ctx);
+        }
+        for e in &es.list {
+            let p = params(e.kind);
+            let (hw, h) = ((p.hw * e.size().max(0.6)).min(0.62), (p.h * e.size()).min(1.9));
+            assert!(!collides_k(&w, e.pos, hw, h, true), "{:?} still inside a block at {:?}", e.kind, e.pos);
+            assert!(e.pos.y >= 69.99 && e.pos.y < 71.0, "{:?} ended up at {:?}", e.kind, e.pos);
         }
     }
 }

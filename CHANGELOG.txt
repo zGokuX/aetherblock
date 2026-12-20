@@ -1,3 +1,6 @@
+v0.31.4 - No more creatures stuck in blocks
+- Animals, villagers and monsters that end up inside a block (spawned in a tree or the ground, woke up next to a wall, a door closed on them, grew up under a low roof) now step out to the nearest free spot instead of standing frozen forever
+
 v0.31.3 - Steady sky
 - Fixed the sky, moon, stars and aurora shaking slightly while walking (worse the farther you were from spawn)
 - The spots on the moon now stay fixed on its face instead of crawling as it moves
