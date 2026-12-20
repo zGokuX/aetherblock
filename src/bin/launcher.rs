@@ -4,8 +4,9 @@
 // Folder layout (next to the launcher exe):
 //   game/AetherBlock.exe      installed game (saves & settings live here too)
 //   game/version.txt          installed version
-//   updates/latest.txt        "version=X.Y.Z", "file=...exe", then "---" and the changelog
-//   updates/<file>.exe        the new build
+// Downloads (latest.txt, the new build, a new launcher) go to a temporary folder in the
+// system's temp directory and are deleted once installed: no "updates" folder next to the
+// launcher any more (the old one is removed).
 
 #[path = "../atlas.rs"]
 #[allow(dead_code)]
@@ -148,6 +149,21 @@ fn find_api() -> Option<String> {
     }
 }
 
+/// where downloads wait to be installed (system temp folder, cleaned up afterwards)
+fn work_dir() -> PathBuf {
+    let d = std::env::temp_dir().join("AetherBlock-updates");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// the old "updates" folder next to the launcher kept every build ever downloaded: remove it
+fn remove_old_updates() {
+    let d = base_dir().join("updates");
+    if d.is_dir() {
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 fn base_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_else(|| PathBuf::from("."))
 }
@@ -225,7 +241,9 @@ fn parse_latest(txt: &str, remote: bool) -> Option<Latest> {
 }
 
 fn read_latest() -> Option<Latest> {
-    let txt = std::fs::read_to_string(base_dir().join("updates").join("latest.txt")).ok()?;
+    // a build copied in by hand for testing (AETHER_LOCAL_UPDATE=folder with latest.txt)
+    let dir = std::env::var("AETHER_LOCAL_UPDATE").ok()?;
+    let txt = std::fs::read_to_string(PathBuf::from(dir).join("latest.txt")).ok()?;
     parse_latest(&txt, false)
 }
 
@@ -249,15 +267,22 @@ fn fetch_latest_txt(dest: &std::path::Path, timeout: &str) -> bool {
 }
 
 fn fetch_remote() -> Option<Latest> {
-    let dir = base_dir().join("updates");
-    let _ = std::fs::create_dir_all(&dir);
-    let tmp = dir.join("remote_latest.txt");
+    let tmp = work_dir().join("remote_latest.txt");
     let _ = std::fs::remove_file(&tmp);
     if !fetch_latest_txt(&tmp, "20") {
         return None;
     }
     let txt = std::fs::read_to_string(&tmp).ok()?;
+    let _ = std::fs::remove_file(&tmp);
     parse_latest(&txt, true)
+}
+
+/// where the build named in latest.txt is (downloaded to the temp folder, or a local test copy)
+fn build_path(l: &Latest) -> PathBuf {
+    match std::env::var("AETHER_LOCAL_UPDATE") {
+        Ok(d) if !l.remote => PathBuf::from(d).join(&l.file),
+        _ => work_dir().join(&l.file),
+    }
 }
 
 fn installed() -> Option<String> {
@@ -618,7 +643,7 @@ impl Launcher {
 
     fn start_update(&mut self) {
         let Some(l) = self.latest.clone() else { return };
-        let src = base_dir().join("updates").join(&l.file);
+        let src = build_path(&l);
         let have = std::fs::metadata(&src).map(|m| l.size == 0 || m.len() == l.size).unwrap_or(false);
         if l.remote && !have {
             self.busy = true;
@@ -647,7 +672,7 @@ impl Launcher {
     fn do_update(&mut self) {
         let Some(l) = self.latest.clone() else { return };
         let base = base_dir();
-        let src = base.join("updates").join(&l.file);
+        let src = build_path(&l);
         let game = base.join("game");
         let _ = std::fs::create_dir_all(&game);
         let tmp = game.join(GAME_NEW);
@@ -673,6 +698,10 @@ impl Launcher {
         let _ = std::fs::write(game.join("version.txt"), &l.version);
         let _ = std::fs::write(game.join("changelog.txt"), l.notes.join("\n"));
         let _ = std::fs::remove_file(game.join(GAME_OLD));
+        // installed: the download isn't needed any more
+        if l.remote {
+            let _ = std::fs::remove_file(&src);
+        }
         self.rescan();
         self.set_status(&format!("Updated to v{} - ready to play!", l.version), [0.5, 1.0, 0.7, 1.0]);
     }
@@ -1254,7 +1283,7 @@ impl EventHandler for Launcher {
         } else if (newer || !inst) && !self.busy {
             // how big the download is
             if let Some(l) = self.latest.as_ref().filter(|l| l.size > 0) {
-                let here = base_dir().join("updates").join(&l.file);
+                let here = build_path(l);
                 let have = std::fs::metadata(&here).map(|m| m.len() == l.size).unwrap_or(false);
                 let txt = if have { "Already downloaded".to_string() } else { format!("Download: {:.1} MB", mb(l.size)) };
                 fg.text_s(&txt, bx, by - 8.5 * u, (u * 0.85).max(1.0), [0.7, 0.85, 1.0, 0.95]);
@@ -1339,7 +1368,7 @@ impl EventHandler for Launcher {
 }
 
 /// bumped whenever the launcher itself changes; published as "launcher=N" in latest.txt
-const LAUNCHER_BUILD: u32 = 15;
+const LAUNCHER_BUILD: u32 = 16;
 
 /// The launcher updates itself: if GitHub has a newer launcher, download it, swap it in
 /// (Windows lets us rename the running exe, not overwrite it) and start the new one.
@@ -1351,14 +1380,14 @@ fn self_update() -> bool {
     if std::env::var("AETHER_LAUNCHER_UPDATED").is_ok() {
         return false;
     }
-    let dir = base_dir().join("updates");
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = work_dir();
     let tmp = dir.join("launcher_check.txt");
     let _ = std::fs::remove_file(&tmp);
     if !fetch_latest_txt(&tmp, "6") {
         return false; // offline: just carry on
     }
     let txt = std::fs::read_to_string(&tmp).unwrap_or_default();
+    let _ = std::fs::remove_file(&tmp);
     let head: Vec<&str> = txt.lines().take_while(|l| l.trim() != "---").collect();
     let remote: u32 = head.iter().find_map(|l| l.strip_prefix("launcher=")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     // each launcher build also has its own file name, which no cache can mix up
@@ -1399,12 +1428,14 @@ fn self_update() -> bool {
         let _ = std::fs::rename(&old, &me); // put the old one back
         return false;
     }
+    let _ = std::fs::remove_file(&new);
     make_runnable(&me);
     let args: Vec<String> = std::env::args().skip(1).collect();
     std::process::Command::new(&me).args(args).env("AETHER_LAUNCHER_UPDATED", "1").spawn().is_ok()
 }
 
 fn main() {
+    remove_old_updates();
     if self_update() {
         return;
     }

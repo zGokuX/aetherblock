@@ -1,13 +1,18 @@
-version=0.30.5
-file=AetherBlock-0.30.5-Windows.exe
-size=5285376
-launcher=15
-launcher_file=AetherBlock-Launcher-15-Windows.exe
-file_linux=AetherBlock-0.30.5-Linux
-size_linux=5411056
-launcher_linux=15
-launcher_file_linux=AetherBlock-Launcher-15-Linux
+version=0.30.6
+file=AetherBlock-0.30.6-Windows.exe
+size=5292032
+launcher=16
+launcher_file=AetherBlock-Launcher-16-Windows.exe
+file_linux=AetherBlock-0.30.6-Linux
+size_linux=5411248
+launcher_linux=16
+launcher_file_linux=AetherBlock-Launcher-16-Linux
 ---
+v0.30.6 - No more "updates" folder
+- The launcher no longer keeps every downloaded version in an "updates" folder next to it: downloads go to the system's temporary folder and are deleted as soon as they are installed. The old "updates" folder (with all the old versions) is removed the first time the new launcher starts
+- Updates keep working exactly as before
+- Launcher build 16
+
 v0.30.5 - Merry Christmas on the title screen
 - During the Christmas event the title screen says "Merry Christmas!" above the logo: red, green and gold letters with a frosty white outline that bob on a wave, holly with berries on both sides, twinkling golden sparkles and snow falling over the menu. It goes away by itself when the event ends
 

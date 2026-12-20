@@ -1,3 +1,8 @@
+v0.30.6 - No more "updates" folder
+- The launcher no longer keeps every downloaded version in an "updates" folder next to it: downloads go to the system's temporary folder and are deleted as soon as they are installed. The old "updates" folder (with all the old versions) is removed the first time the new launcher starts
+- Updates keep working exactly as before
+- Launcher build 16
+
 v0.30.5 - Merry Christmas on the title screen
 - During the Christmas event the title screen says "Merry Christmas!" above the logo: red, green and gold letters with a frosty white outline that bob on a wave, holly with berries on both sides, twinkling golden sparkles and snow falling over the menu. It goes away by itself when the event ends
 
