@@ -160,6 +160,25 @@ pub enum Biome {
     Aether,
     /// only during the Christmas event: snowy land with Santa's house and the elves
     SantaLand,
+    // v0.31
+    /// giant redwoods with 2x2 trunks
+    Redwood,
+    /// purple-leaved trees over golden grass and fallen petals
+    PlumGrove,
+    /// shallow green water, mud, willows with hanging leaves, lily pads
+    WillowSwamp,
+    /// umbrella trees and rivers full of lotus flowers
+    LotusWoods,
+    /// a meadow of giant flowers and clovers
+    GiantFlowers,
+    /// dry sandy hills, golden grass and poppies
+    Shrubland,
+    /// spruce woods with steaming pools ringed by coloured minerals
+    HotSprings,
+    /// rust-orange marsh grass, reeds and bog pools
+    AutumnMarsh,
+    /// white sand, palm trees and seashells
+    TropicalBeach,
 }
 
 impl Biome {
@@ -180,6 +199,15 @@ impl Biome {
             Biome::Deadlands => "Withered Barrens",
             Biome::Aether => "Aether Isles",
             Biome::SantaLand => "Santa's Village",
+            Biome::Redwood => "Redwood Giants",
+            Biome::PlumGrove => "Plum Grove",
+            Biome::WillowSwamp => "Willow Swamp",
+            Biome::LotusWoods => "Lotus Woods",
+            Biome::GiantFlowers => "Giant Flower Fields",
+            Biome::Shrubland => "Golden Shrubland",
+            Biome::HotSprings => "Hot Springs",
+            Biome::AutumnMarsh => "Autumn Marsh",
+            Biome::TropicalBeach => "Palm Coast",
         }
     }
 }
@@ -977,6 +1005,26 @@ impl Generator {
             }
         }
 
+        // humid lowlands turn into swamps and marshes: flat, with shallow water and mud flats
+        let hum0 = self.hum.fbm2(xf / 900.0, zf / 900.0, 3) * 2.0;
+        let temp0 = self.temp.fbm2(xf / 1100.0, zf / 1100.0, 3) * 2.0;
+        let marsh = smoothstep(0.24, 0.42, hum0) * inland * (1.0 - smoothstep(0.05, 0.3, mamt)) * (1.0 - smoothstep(0.25, 0.45, sp.abs())) * smoothstep(-0.4, -0.25, temp0);
+        if marsh > 0.0 && vol_k <= 0.0 {
+            let k = marsh * smoothstep(SEA as f32 + 26.0, SEA as f32 + 8.0, h);
+            let flat = SEA as f32 + 0.4 + self.detail.n2(xf / 14.0, zf / 14.0) * 1.6;
+            h += (flat - h) * k;
+        }
+
+        // hot springs: the ground around the pools settles into flat terraces
+        let var0 = self.weird.fbm2(xf / 650.0 + 913.0, zf / 650.0 - 377.0, 3) * 2.0;
+        if temp0 < -0.3 && hum0 > 0.0 && var0 > 0.28 && h > SEA as f32 + 2.0 && mamt < 0.3 {
+            let p = self.detail.n2(xf / 15.0 + 517.0, zf / 15.0 - 211.0);
+            if p > 0.12 {
+                let terr = (h / 2.0).floor() * 2.0;
+                h += (terr - h) * smoothstep(0.12, 0.2, p);
+            }
+        }
+
         // rivers: winding channels cut down to sea level (not through big mountains)
         let rv = self.river.fbm2(wx / 900.0, wz / 900.0, 3).abs();
         let rw = 0.011;
@@ -1000,11 +1048,15 @@ impl Generator {
         let hum = self.hum.fbm2(xf / 900.0, zf / 900.0, 3) * 2.0;
         let weird = self.weird.fbm2(xf / 600.0, zf / 600.0, 3) * 2.0;
 
+        // a second "flavour" noise splits the big biomes into the special ones
+        let var = self.weird.fbm2(xf / 650.0 + 913.0, zf / 650.0 - 377.0, 3) * 2.0;
         let biome = if height < SEA - 4 && river < 0.5 {
             Biome::Ocean
         } else if river > 0.6 && height <= SEA + 1 {
             Biome::River
-        } else if height <= SEA + 1 && cont < -0.02 && temp > -0.35 {
+        } else if height <= SEA + 1 && cont < -0.02 && temp > 0.12 && marsh < 0.3 {
+            Biome::TropicalBeach
+        } else if height <= SEA + 1 && cont < -0.02 && temp > -0.35 && marsh < 0.3 {
             Biome::Beach
         } else if vol_k > 0.02 || sp > 0.38 {
             Biome::Volcanic
@@ -1016,16 +1068,56 @@ impl Generator {
             Biome::Mountains
         } else if weird > 0.5 {
             Biome::CrystalGlade
+        } else if marsh > 0.35 && height <= SEA + 3 {
+            if temp < 0.0 { Biome::AutumnMarsh } else { Biome::WillowSwamp }
         } else if temp < -0.32 {
-            if hum > 0.0 { Biome::Taiga } else { Biome::Tundra }
+            if hum > 0.0 {
+                if var > 0.28 { Biome::HotSprings } else { Biome::Taiga }
+            } else {
+                Biome::Tundra
+            }
         } else if temp > 0.32 && hum < 0.05 {
-            Biome::Desert
+            if hum > -0.06 { Biome::Shrubland } else { Biome::Desert }
         } else if hum > 0.15 {
-            Biome::Forest
+            if temp > 0.1 && hum > 0.26 {
+                Biome::LotusWoods
+            } else if temp < -0.12 {
+                Biome::Redwood
+            } else if var > 0.38 {
+                Biome::PlumGrove
+            } else {
+                Biome::Forest
+            }
+        } else if var > 0.33 {
+            Biome::GiantFlowers
+        } else if temp > 0.26 {
+            Biome::Shrubland
+        } else if var < -0.5 {
+            Biome::PlumGrove
         } else {
             Biome::Plains
         };
         Column { height, biome, lava, lava_flow, volcano: vol_k }
+    }
+
+    /// pond noise (lotus woods, swamps, marshes)
+    fn pond(&self, x: i32, z: i32) -> f32 {
+        self.detail.n2(x as f32 / 19.0 + 900.0, z as f32 / 19.0 - 50.0) + self.detail.n2(x as f32 / 5.0, z as f32 / 5.0 - 7.0) * 0.08
+    }
+
+    /// how wet a biome is: ponds where the pond noise is above this
+    fn pond_threshold(b: Biome) -> Option<f32> {
+        match b {
+            Biome::LotusWoods => Some(0.3),
+            Biome::WillowSwamp => Some(0.05),
+            Biome::AutumnMarsh => Some(0.15),
+            _ => None,
+        }
+    }
+
+    /// under this column there are glowshroom caverns
+    fn glow_cave(&self, xf: f32, zf: f32) -> bool {
+        self.hum.n2(xf / 95.0 - 520.0, zf / 95.0 + 310.0) > 0.3
     }
 
     /// is this inside one of the (rare) open ravines?
@@ -1176,6 +1268,28 @@ impl Generator {
                     Biome::Deadlands => {
                         let r = rnd(hash2(wx / 2, wz / 2, s + 42));
                         if r < 0.08 { (GRAVEL, DIRT, 3) } else if r < 0.14 { (DIRT, DIRT, 3) } else { (DEAD_GRASS, DIRT, 4) }
+                    }
+                    Biome::TropicalBeach => (SAND, SAND, 5),
+                    Biome::Shrubland => {
+                        // sandy soil with patches of dark earth where the poppies grow
+                        let n = self.detail.n2(wx as f32 / 16.0 + 70.0, wz as f32 / 16.0);
+                        let r = rnd(hash2(wx / 3, wz / 3, s + 46));
+                        if n > 0.32 { (DIRT, DIRT, 3) } else if h <= SEA + 1 || r < 0.25 { (SAND, SAND, 3) } else { (PATH, SANDSTONE, 4) }
+                    }
+                    Biome::PlumGrove => (LEAF_LITTER, DIRT, 4),
+                    Biome::AutumnMarsh => {
+                        if h <= SEA && rnd(hash2(wx / 2, wz / 2, s + 44)) < 0.6 { (MUD, MUD, 2) } else { (RUST_GRASS, DIRT, 3) }
+                    }
+                    Biome::WillowSwamp => {
+                        if h <= SEA { (MUD, MUD, 2) } else if rnd(hash2(wx / 2, wz / 2, s + 45)) < 0.15 { (MUD, DIRT, 2) } else { (GRASS, DIRT, 3) }
+                    }
+                    Biome::GiantFlowers => {
+                        // bare earth between the flowers
+                        if self.detail.n2(wx as f32 / 9.0, wz as f32 / 9.0 + 33.0) > 0.38 { (DIRT, DIRT, 3) } else { (GRASS, DIRT, 4) }
+                    }
+                    Biome::Redwood => {
+                        let n = self.detail.n2(wx as f32 / 12.0 - 40.0, wz as f32 / 12.0);
+                        if n > 0.3 { (DIRT, DIRT, 3) } else if n < -0.45 { (MOSSY_STONE, STONE, 2) } else { (GRASS, DIRT, 4) }
                     }
                     _ => (GRASS, DIRT, 4),
                 };
@@ -1373,6 +1487,7 @@ impl Generator {
                 let drip = self.temp.n2(xf / 110.0 + 300.0, zf / 110.0) > 0.22;
                 let amethyst = self.weird.n2(xf / 90.0 - 200.0, zf / 90.0 + 50.0) > 0.33;
                 let ember = self.weird.n2(xf / 120.0 + 77.0, zf / 120.0) > 0.15;
+                let glow = self.glow_cave(xf, zf);
                 for y in 5..(h - 3).max(5) {
                     let y = y as usize;
                     let i = idx(lx, y, lz);
@@ -1384,6 +1499,8 @@ impl Generator {
                         4 // basalt & magma
                     } else if surface_cold(sb) && yi > 30 {
                         5 // frost
+                    } else if glow && yi < 80 {
+                        6 // glowshroom caverns
                     } else if lush {
                         1
                     } else if amethyst && yi < 75 {
@@ -1414,6 +1531,17 @@ impl Generator {
                                 2 => if rr < 0.85 { DRIPSTONE } else { b[ni] },
                                 3 => if rr < 0.45 { AMETHYST } else if rr < 0.8 { CALCITE } else { b[ni] },
                                 4 => if rr < 0.1 { MAGMA } else if rr < 0.85 { BASALT } else { b[ni] },
+                                6 => {
+                                    if dy == -1 {
+                                        if rr < 0.22 { MOSS_TEAL } else { CAVE_MOSS }
+                                    } else if rr < 0.08 {
+                                        MOSS_TEAL
+                                    } else if rr < 0.5 {
+                                        DEEPSLATE
+                                    } else {
+                                        b[ni]
+                                    }
+                                }
                                 _ => if dy == -1 { SNOW } else if rr < 0.6 { ICE } else { b[ni] },
                             };
                         }
@@ -1433,6 +1561,7 @@ impl Generator {
                             3 => if r < 0.14 { CRYSTAL_SHARD } else { AIR },
                             4 => AIR,
                             5 => AIR,
+                            6 => if r < 0.12 { GLOW_SHROOM } else if r < 0.16 { TALL_GRASS } else { AIR },
                             _ => if r < 0.03 { GLOW_SHROOM } else if r < 0.08 { STALAGMITE } else { AIR },
                         };
                         continue;
@@ -1455,6 +1584,17 @@ impl Generator {
                                     b[i] = STALACTITE;
                                 }
                             }
+                            6 => {
+                                if r < 0.18 {
+                                    let len = 2 + (rnd(hash3(wx, yi, wz, s + 92)) * 7.0) as usize;
+                                    for k in 0..len {
+                                        if y < k + 2 || b[idx(lx, y - k, lz)] != AIR {
+                                            break;
+                                        }
+                                        b[idx(lx, y - k, lz)] = GLOW_VINES;
+                                    }
+                                }
+                            }
                             3 => {
                                 if r < 0.1 {
                                     b[i] = CRYSTAL_SHARD;
@@ -1474,12 +1614,115 @@ impl Generator {
             }
         }
 
+        // ---- giant glowing mushrooms in the glowshroom caverns ----
+        for (gx, gz) in [(3usize, 3usize), (8, 3), (12, 3), (3, 8), (8, 8), (12, 8), (3, 12), (8, 12), (12, 12)] {
+            let (wx, wz) = (bx + gx as i32, bz + gz as i32);
+            if !self.glow_cave(wx as f32, wz as f32) || rnd(hash2(wx, wz, s + 240)) > 0.55 {
+                continue;
+            }
+            let h = rh(gx as i32, gz as i32);
+            let mut y = 8;
+            while y < (h - 10).min(78) {
+                let floor = def(b[idx(gx, y as usize, gz)]).opaque;
+                let room = (1..9).all(|k| b[idx(gx, (y + k) as usize, gz)] == AIR || def(b[idx(gx, (y + k) as usize, gz)]).shape == Shape::Cross);
+                if floor && room {
+                    break;
+                }
+                y += 1;
+            }
+            if y >= (h - 10).min(78) {
+                continue;
+            }
+            let r = hash2(wx, wz, s + 241);
+            let stem = 4 + (r % 4) as i32;
+            for k in 1..=stem {
+                b[idx(gx, (y + k) as usize, gz)] = GLOWCAP_STEM;
+            }
+            let top = y + stem + 1;
+            let rad = 2.2 + (r % 3) as f32 * 0.5;
+            let ri = rad.ceil() as i32;
+            for dz in -ri..=ri {
+                for dx in -ri..=ri {
+                    let d = ((dx * dx + dz * dz) as f32).sqrt();
+                    let (px, pz) = (bx + gx as i32 + dx, bz + gz as i32 + dz);
+                    if d <= rad {
+                        Self::put(&mut b, cx, cz, px, top, pz, BLUE_CAP);
+                        if d <= rad - 1.2 {
+                            Self::put(&mut b, cx, cz, px, top + 1, pz, BLUE_CAP);
+                        }
+                        // glowing threads hanging from the rim
+                        if d > rad - 1.0 && rnd(hash2(px, pz, s + 242)) < 0.7 {
+                            let len = 2 + (rnd(hash2(px, pz, s + 243)) * 4.0) as i32;
+                            for k in 1..=len {
+                                let (lx2, lz2) = (gx as i32 + dx, gz as i32 + dz);
+                                if lx2 < 0 || lz2 < 0 || lx2 >= CW as i32 || lz2 >= CW as i32 || b[idx(lx2 as usize, (top - k) as usize, lz2 as usize)] != AIR {
+                                    break;
+                                }
+                                b[idx(lx2 as usize, (top - k) as usize, lz2 as usize)] = GLOW_VINES;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ---- hidden oases: huge glowing caverns with a lake and a whole ecosystem ----
         for o in self.oases_near(bx + 8, bz + 8, 220) {
             self.carve_oasis(&mut b, bx, bz, &o, &rh);
         }
 
         self.ancient_structures(&mut b, cx, cz);
+
+        // ---- hot springs: pools ringed by bands of white sinter and yellow, orange and red crusts
+        for lz in 0..CW {
+            for lx in 0..CW {
+                if rb(lx as i32, lz as i32) != Biome::HotSprings {
+                    continue;
+                }
+                let h = rh(lx as i32, lz as i32);
+                if h <= SEA || h + 2 >= CH as i32 {
+                    continue;
+                }
+                let (wx, wz) = (bx + lx as i32, bz + lz as i32);
+                let p = self.detail.n2(wx as f32 / 15.0 + 517.0, wz as f32 / 15.0 - 211.0) + self.detail.n2(wx as f32 / 5.0, wz as f32 / 5.0 + 90.0) * 0.06;
+                if p < 0.16 {
+                    continue;
+                }
+                // a pool sits at the height of its lowest neighbour, so it never spills
+                let low = (0..4).map(|k| {
+                    let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][k];
+                    rh(lx as i32 + dx, lz as i32 + dz)
+                }).min().unwrap_or(h).min(h);
+                if p > 0.33 && h - low <= 2 && low > SEA {
+                    for y in low + 1..=h + 1 {
+                        b[idx(lx, y as usize, lz)] = AIR;
+                    }
+                    b[idx(lx, low as usize, lz)] = WATER;
+                    b[idx(lx, low as usize - 1, lz)] = if p > 0.42 { WATER } else { SINTER };
+                    b[idx(lx, low as usize - 2, lz)] = SINTER;
+                    continue;
+                }
+                let (top, under) = if p > 0.33 {
+                    (SINTER, SINTER)
+                } else if p > 0.29 {
+                    (MINERAL_RED, MINERAL_ORANGE)
+                } else if p > 0.25 {
+                    (MINERAL_ORANGE, MINERAL_YELLOW)
+                } else if p > 0.21 {
+                    (MINERAL_YELLOW, SINTER)
+                } else {
+                    (SINTER, SINTER)
+                };
+                // clear plants above, then lay the crust (or the pool)
+                b[idx(lx, h as usize + 1, lz)] = AIR;
+                b[idx(lx, h as usize, lz)] = top;
+                b[idx(lx, h as usize - 1, lz)] = under;
+                if top == WATER {
+                    b[idx(lx, h as usize - 2, lz)] = if p > 0.5 { WATER } else { SINTER };
+                    b[idx(lx, h as usize - 3, lz)] = SINTER;
+                }
+            }
+        }
 
         // ---- surface plants ----
         for lz in 0..CW {
@@ -1509,7 +1752,11 @@ impl Generator {
                     (Biome::CrystalGlade, CRYSTAL_GRASS) => {
                         if r < 0.05 { GLOW_SHROOM } else if r < 0.06 { CRYSTAL_SHARD } else if r < 0.14 { TALL_GRASS } else { AIR }
                     }
-                    (Biome::Taiga, GRASS) | (Biome::Mountains, GRASS) => {
+                    (Biome::Taiga, GRASS) => {
+                        // lakeside meadows under the spruces
+                        if r < 0.2 { TALL_GRASS } else if r < 0.22 { FLOWER_YELLOW } else if r < 0.235 { FLOWER_RED } else { AIR }
+                    }
+                    (Biome::Mountains, GRASS) => {
                         if r < 0.16 { TALL_GRASS } else if r < 0.17 { FLOWER_YELLOW } else { AIR }
                     }
                     (Biome::Tundra, SNOW_GRASS) => {
@@ -1527,10 +1774,125 @@ impl Generator {
                     (Biome::Volcanic, ASH) => {
                         if r < 0.015 { DEAD_BUSH } else { AIR }
                     }
+                    (Biome::HotSprings, GRASS) => {
+                        if r < 0.16 { TALL_GRASS } else if r < 0.19 { FLOWER_YELLOW } else if r < 0.21 { FLOWER_RED } else { AIR }
+                    }
+                    (Biome::Redwood, GRASS) | (Biome::Redwood, DIRT) => {
+                        // ferns everywhere under the giants
+                        if r < 0.42 { TALL_GRASS } else if r < 0.425 { GLOW_SHROOM } else { AIR }
+                    }
+                    (Biome::PlumGrove, LEAF_LITTER) => {
+                        if r < 0.3 { WITHERED_GRASS } else if r < 0.33 { TALL_GRASS } else { AIR }
+                    }
+                    (Biome::WillowSwamp, GRASS) | (Biome::WillowSwamp, MUD) => {
+                        let shore = h <= SEA + 1;
+                        if shore && r < 0.12 { CATTAIL } else if r < 0.35 { TALL_GRASS } else if r < 0.36 { FLOWER_RED } else { AIR }
+                    }
+                    (Biome::LotusWoods, GRASS) => {
+                        if r < 0.38 { TALL_GRASS } else if r < 0.4 { FLOWER_RED } else if r < 0.41 { FLOWER_YELLOW } else { AIR }
+                    }
+                    (Biome::GiantFlowers, GRASS) | (Biome::GiantFlowers, DIRT) => {
+                        if r < 0.05 { CLOVER } else if r < 0.5 { TALL_GRASS } else if r < 0.53 { FLOWER_RED } else if r < 0.56 { FLOWER_YELLOW } else { AIR }
+                    }
+                    (Biome::Shrubland, SAND) | (Biome::Shrubland, PATH) => {
+                        if r < 0.22 { WITHERED_GRASS } else if r < 0.25 { DEAD_BUSH } else { AIR }
+                    }
+                    (Biome::Shrubland, DIRT) => {
+                        if r < 0.45 { FLOWER_RED } else if r < 0.65 { WITHERED_GRASS } else { AIR }
+                    }
+                    (Biome::AutumnMarsh, RUST_GRASS) | (Biome::AutumnMarsh, MUD) => {
+                        let shore = h <= SEA + 1;
+                        if shore && r < 0.16 { CATTAIL } else if r < 0.4 { WITHERED_GRASS } else if r < 0.43 { DEAD_BUSH } else { AIR }
+                    }
+                    (Biome::TropicalBeach, SAND) => {
+                        if r < 0.025 { SHELL } else if r < 0.05 && h > SEA + 1 { TALL_GRASS } else { AIR }
+                    }
+                    (Biome::Beach, SAND) => {
+                        if r < 0.008 { SHELL } else { AIR }
+                    }
                     _ => AIR,
                 };
                 if plant != AIR {
                     b[above] = plant;
+                }
+            }
+        }
+
+        // ---- ponds in the lotus woods, swamps and marshes (above sea level too)
+        for lz in 0..CW {
+            for lx in 0..CW {
+                let biome = rb(lx as i32, lz as i32);
+                let Some(th) = Self::pond_threshold(biome) else { continue };
+                let h = rh(lx as i32, lz as i32);
+                if h <= SEA || h + 2 >= CH as i32 {
+                    continue;
+                }
+                let (wx, wz) = (bx + lx as i32, bz + lz as i32);
+                let p = self.pond(wx, wz);
+                let level = (0..4).all(|k| {
+                    let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][k];
+                    rh(lx as i32 + dx, lz as i32 + dz) >= h
+                });
+                if p < th || !level {
+                    continue;
+                }
+                b[idx(lx, h as usize, lz)] = WATER;
+                if p > th + 0.12 {
+                    b[idx(lx, h as usize - 1, lz)] = WATER;
+                    b[idx(lx, h as usize - 2, lz)] = MUD;
+                } else {
+                    b[idx(lx, h as usize - 1, lz)] = MUD;
+                }
+                let r = rnd(hash2(wx, wz, s + 231));
+                let pad = match biome {
+                    Biome::LotusWoods => if r < 0.12 { LOTUS } else if r < 0.4 { LILY_PAD } else { AIR },
+                    Biome::WillowSwamp => if r < 0.25 { LILY_PAD } else if r < 0.27 { LOTUS } else { AIR },
+                    _ => if r < 0.06 { LILY_PAD } else { AIR },
+                };
+                b[idx(lx, h as usize + 1, lz)] = pad;
+            }
+        }
+
+        // ---- floating plants: lily pads and lotus flowers on calm, shallow water
+        for lz in 0..CW {
+            for lx in 0..CW {
+                let h = rh(lx as i32, lz as i32);
+                if h >= SEA || h < SEA - 4 || SEA + 1 >= CH as i32 {
+                    continue;
+                }
+                if b[idx(lx, SEA as usize, lz)] != WATER || b[idx(lx, SEA as usize + 1, lz)] != AIR {
+                    continue;
+                }
+                // in the biome, or along the banks of a river flowing through it
+                let mut kind = None;
+                for dz in -M..=M {
+                    for dx in -M..=M {
+                        match rb(lx as i32 + dx, lz as i32 + dz) {
+                            Biome::LotusWoods => kind = Some(Biome::LotusWoods),
+                            Biome::WillowSwamp if kind.is_none() => kind = Some(Biome::WillowSwamp),
+                            Biome::AutumnMarsh if kind.is_none() => kind = Some(Biome::AutumnMarsh),
+                            _ => {}
+                        }
+                    }
+                }
+                let Some(k) = kind else { continue };
+                let (wx, wz) = (bx + lx as i32, bz + lz as i32);
+                let r = rnd(hash2(wx, wz, s + 230));
+                let clump = self.detail.n2(wx as f32 / 7.0 + 300.0, wz as f32 / 7.0) > -0.1;
+                let plant = match k {
+                    Biome::LotusWoods if clump => {
+                        if r < 0.1 { LOTUS } else if r < 0.32 { LILY_PAD } else { AIR }
+                    }
+                    Biome::WillowSwamp if clump => {
+                        if r < 0.2 { LILY_PAD } else if r < 0.22 { LOTUS } else { AIR }
+                    }
+                    Biome::AutumnMarsh => {
+                        if r < 0.05 { LILY_PAD } else { AIR }
+                    }
+                    _ => AIR,
+                };
+                if plant != AIR {
+                    b[idx(lx, SEA as usize + 1, lz)] = plant;
                 }
             }
         }
@@ -1555,9 +1917,29 @@ impl Generator {
                     Biome::Mountains => 0.35,
                     Biome::Deadlands => 0.22,
                     Biome::Volcanic => 0.1,
+                    Biome::Redwood => 0.75,
+                    Biome::PlumGrove => 0.7,
+                    Biome::WillowSwamp => 0.45,
+                    Biome::LotusWoods => 0.55,
+                    Biome::GiantFlowers => 0.5,
+                    Biome::Shrubland => 0.07,
+                    Biome::HotSprings => 0.55,
+                    Biome::AutumnMarsh => 0.3,
+                    Biome::TropicalBeach => 0.5,
                     _ => 0.0,
                 };
-                if rnd(hash2(gx, gz, s + 301)) >= chance || col.height <= SEA || col.height > 148 {
+                let wet_ok = (col.biome == Biome::WillowSwamp && col.height >= SEA - 2) || (col.biome == Biome::TropicalBeach && col.height >= SEA);
+                if rnd(hash2(gx, gz, s + 301)) >= chance || (col.height <= SEA && !wet_ok) || col.height > 148 {
+                    continue;
+                }
+                // not in the ponds
+                if let Some(th) = Self::pond_threshold(col.biome) {
+                    if col.height > SEA && self.pond(tx, tz) > th - 0.05 {
+                        continue;
+                    }
+                }
+                // not in the hot spring pools or on their crusts
+                if col.biome == Biome::HotSprings && self.detail.n2(tx as f32 / 15.0 + 517.0, tz as f32 / 15.0 - 211.0) > 0.15 {
                     continue;
                 }
                 // no trees on cliffs
@@ -2001,7 +2383,256 @@ impl Generator {
                     set(b, px, top + 1, pz, DEAD_LEAVES, false);
                 }
             }
-            Biome::Tundra | Biome::Mountains | Biome::Taiga | Biome::SnowyPeaks | Biome::SantaLand => {
+            Biome::Redwood => {
+                if r % 5 != 0 {
+                    // a giant: 2x2 trunk rising bare for half its height, roots, a narrow layered crown
+                    let h = 24 + (r % 15) as i32;
+                    for i in -1..h {
+                        for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                            set(b, x + dx, y + i, z + dz, REDWOOD_LOG, true);
+                        }
+                    }
+                    // buttress roots
+                    for (k, (dx, dz)) in [(-1, 0), (2, 1), (0, -1), (1, 2), (-1, 1), (2, 0), (1, -1), (0, 2)].into_iter().enumerate() {
+                        let rh = (rf(k as i32 + 100) * 3.0) as i32;
+                        for i in -1..rh {
+                            set(b, x + dx, y + i, z + dz, REDWOOD_LOG, true);
+                        }
+                    }
+                    let c0 = y + h * 11 / 20;
+                    let mut ly = c0;
+                    while ly <= y + h + 1 {
+                        let t = (ly - c0) as f32 / (y + h + 1 - c0) as f32;
+                        let rad = 4.4 * (1.0 - t).powf(0.7) + 1.3 + if (ly - c0) % 3 == 0 { 0.6 } else { 0.0 };
+                        let ri = rad.ceil() as i32 + 1;
+                        for dz in -ri..=ri + 1 {
+                            for dx in -ri..=ri + 1 {
+                                let (fx, fz) = (dx as f32 - 0.5, dz as f32 - 0.5);
+                                let d = (fx * fx + fz * fz).sqrt();
+                                if d <= rad - rf(dx * 7 + dz * 13 + ly) * 0.9 {
+                                    set(b, x + dx, ly, z + dz, PINE_LEAVES, false);
+                                }
+                            }
+                        }
+                        ly += 1;
+                    }
+                    // a few bare branches below the crown
+                    for k in 0..3 {
+                        let a = rf(k + 110) * std::f32::consts::TAU;
+                        let by = c0 - 2 - (rf(k + 120) * 5.0) as i32;
+                        for i in 2..5 {
+                            set(b, x + (a.cos() * i as f32).round() as i32, by + i / 3, z + (a.sin() * i as f32).round() as i32, REDWOOD_LOG, true);
+                        }
+                    }
+                } else {
+                    // a young redwood
+                    let h = 12 + (r % 6) as i32;
+                    for i in 0..h {
+                        set(b, x, y + i, z, REDWOOD_LOG, true);
+                    }
+                    for ly in y + h / 2..=y + h + 1 {
+                        let t = (ly - y - h / 2) as f32 / (h / 2 + 1) as f32;
+                        let rad = 2.6 * (1.0 - t) + 0.8;
+                        let ri = rad.ceil() as i32;
+                        for dz in -ri..=ri {
+                            for dx in -ri..=ri {
+                                if ((dx * dx + dz * dz) as f32).sqrt() <= rad - rf(dx * 5 + dz * 11 + ly) * 0.6 {
+                                    set(b, x + dx, ly, z + dz, PINE_LEAVES, false);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Biome::PlumGrove => {
+                // dark trunk and a wide, heavy purple crown
+                let h = 5 + (r % 4) as i32;
+                for i in 0..h {
+                    set(b, x, y + i, z, DEAD_LOG, true);
+                }
+                let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][(r / 3 % 4) as usize];
+                set(b, x + dx, y + h - 2, z + dz, DEAD_LOG, true);
+                set(b, x + dx * 2, y + h - 1, z + dz * 2, DEAD_LOG, true);
+                blob(b, x, y + h, z, 4.6, 2.4, 4.6, PLUM_LEAVES, r as i32);
+                blob(b, x + dx * 2, y + h + 1, z + dz * 2, 3.0, 1.8, 3.0, PLUM_LEAVES, r as i32 + 5);
+                // a few leaves hanging under the crown
+                for k in 0..6 {
+                    let a = rf(k + 130) * std::f32::consts::TAU;
+                    let rr = 2.0 + rf(k + 140) * 2.5;
+                    let (vx, vz) = (x + (a.cos() * rr) as i32, z + (a.sin() * rr) as i32);
+                    set(b, vx, y + h - 2, vz, PLUM_LEAVES, false);
+                }
+            }
+            Biome::WillowSwamp => {
+                // weeping willow: short trunk (often standing in the water), flat crown, long curtains
+                let h = 5 + (r % 3) as i32;
+                let lx0 = cx * CW as i32;
+                let lz0 = cz * CW as i32;
+                let put_any = |b: &mut [u8], wx: i32, wy: i32, wz: i32, id: u8| {
+                    let (lx, lz) = (wx - lx0, wz - lz0);
+                    if lx >= 0 && lz >= 0 && lx < CW as i32 && lz < CW as i32 && wy >= 1 && wy < CH as i32 {
+                        let i = idx(lx as usize, wy as usize, lz as usize);
+                        if b[i] == AIR || b[i] == WATER || def(b[i]).shape != Shape::Cube {
+                            b[i] = id;
+                        }
+                    }
+                };
+                for i in -1..h {
+                    put_any(b, x, y + i, z, OAK_LOG);
+                }
+                // roots spreading into the mud
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if rf(dx * 3 + dz + 150) < 0.6 {
+                        put_any(b, x + dx, y - 1, z + dz, OAK_LOG);
+                        put_any(b, x + dx, y, z + dz, OAK_LOG);
+                    }
+                }
+                let top = y + h;
+                blob(b, x, top, z, 4.2, 1.6, 4.2, OAK_LEAVES, r as i32);
+                blob(b, x, top + 1, z, 2.6, 1.2, 2.6, OAK_LEAVES, r as i32 + 1);
+                for k in 0..15 {
+                    let a = rf(k + 160) * std::f32::consts::TAU;
+                    let rr = 2.0 + rf(k + 170) * 2.4;
+                    let (vx, vz) = (x + (a.cos() * rr).round() as i32, z + (a.sin() * rr).round() as i32);
+                    let len = 1 + (rf(k + 180) * 4.0) as i32;
+                    for i in 0..len {
+                        set(b, vx, top - 1 - i, vz, WILLOW_LEAVES, false);
+                    }
+                }
+            }
+            Biome::LotusWoods => {
+                // umbrella tree: tall dark trunk, a flat wide canopy, stubby side branches
+                let h = 7 + (r % 5) as i32;
+                let (lx, lz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][(r % 4) as usize];
+                for i in 0..h {
+                    let off = if i > h * 3 / 4 { 1 } else { 0 };
+                    set(b, x + lx * off, y + i, z + lz * off, PINE_LOG, true);
+                }
+                let (tx, tz) = (x + lx, z + lz);
+                let top = y + h;
+                for dz in -4i32..=4 {
+                    for dx in -4i32..=4 {
+                        let d = ((dx * dx + dz * dz) as f32).sqrt();
+                        if d <= 4.2 - rf(dx * 9 + dz * 3 + 190) * 0.8 {
+                            set(b, tx + dx, top, tz + dz, OAK_LEAVES, false);
+                        }
+                        if d <= 2.6 - rf(dx * 5 + dz * 7 + 191) * 0.6 {
+                            set(b, tx + dx, top + 1, tz + dz, OAK_LEAVES, false);
+                        }
+                    }
+                }
+                for k in 0..2 {
+                    let (bx2, bz2) = [(1, 0), (-1, 0), (0, 1), (0, -1)][((r / 5 + k) % 4) as usize];
+                    let by = y + h / 2 + k as i32;
+                    set(b, x + bx2, by, z + bz2, PINE_LOG, true);
+                    blob(b, x + bx2 * 2, by + 1, z + bz2 * 2, 1.8, 0.9, 1.8, OAK_LEAVES, r as i32 + k as i32);
+                }
+            }
+            Biome::GiantFlowers => {
+                // a giant flower: stem, a couple of clover leaves, and a big head
+                let h = 4 + (r % 6) as i32;
+                for i in 0..h {
+                    set(b, x, y + i, z, GIANT_STEM, true);
+                }
+                for k in 0..2 {
+                    let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][((r / 7 + k * 2) % 4) as usize];
+                    set(b, x + dx, y + 1 + (k as i32) * 2, z + dz, CLOVER, false);
+                }
+                let top = y + h;
+                let kind = r / 11 % 3;
+                let (petal, centre) = match kind {
+                    0 => (PETAL_WHITE, PETAL_YELLOW),
+                    1 => (PETAL_PINK, PETAL_WHITE),
+                    _ => (PETAL_YELLOW, MINERAL_ORANGE),
+                };
+                if kind == 1 {
+                    // a tulip-like cup
+                    set(b, x, top, z, centre, true);
+                    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        for i in 0..3 {
+                            set(b, x + dx, top + i, z + dz, petal, false);
+                        }
+                    }
+                    for (dx, dz) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                        set(b, x + dx, top + 1, z + dz, petal, false);
+                    }
+                } else {
+                    // a daisy: a flat ring of petals, the tips bending down
+                    set(b, x, top, z, centre, true);
+                    for dz in -2i32..=2 {
+                        for dx in -2i32..=2 {
+                            let d = dx.abs() + dz.abs();
+                            if d == 0 || (dx.abs() == 2 && dz.abs() == 2) {
+                                continue;
+                            }
+                            let dy = if d >= 3 { -1 } else { 0 };
+                            set(b, x + dx, top + dy, z + dz, petal, false);
+                        }
+                    }
+                    set(b, x, top + 1, z, centre, false);
+                }
+            }
+            Biome::TropicalBeach => {
+                // palm: a curving trunk and drooping fronds
+                let h = 6 + (r % 4) as i32;
+                let a = rf(200) * std::f32::consts::TAU;
+                let bend = 1.5 + rf(201) * 2.0;
+                let mut top = (x, y, z);
+                for i in 0..h {
+                    let t = i as f32 / h as f32;
+                    let (ox, oz) = ((a.cos() * bend * t * t).round() as i32, (a.sin() * bend * t * t).round() as i32);
+                    top = (x + ox, y + i, z + oz);
+                    set(b, top.0, top.1, top.2, PALM_LOG, true);
+                }
+                let (tx, ty, tz) = (top.0, top.1 + 1, top.2);
+                set(b, tx, ty, tz, PALM_LEAVES, false);
+                set(b, tx, ty + 1, tz, PALM_LEAVES, false);
+                let arms = 7 + (r % 3) as i32;
+                for k in 0..arms {
+                    let ang = k as f32 / arms as f32 * std::f32::consts::TAU + rf(k + 210) * 0.4;
+                    let len = 4 + (rf(k + 220) * 2.0) as i32;
+                    for i in 1..=len {
+                        let fx = tx + (ang.cos() * i as f32).round() as i32;
+                        let fz = tz + (ang.sin() * i as f32).round() as i32;
+                        // up a little, then arching down towards the tips
+                        let fy = ty + match i {
+                            1 => 1,
+                            2 | 3 => 0,
+                            _ => 3 - i,
+                        };
+                        set(b, fx, fy, fz, PALM_LEAVES, false);
+                        if i == len {
+                            set(b, fx, fy - 1, fz, PALM_LEAVES, false);
+                        }
+                    }
+                }
+            }
+            Biome::AutumnMarsh | Biome::Shrubland => {
+                if r % 3 != 0 {
+                    // low bushes: dark red in the marsh, dry green on the hills
+                    let leaf = if biome == Biome::AutumnMarsh { PLUM_LEAVES } else { OAK_LEAVES };
+                    set(b, x, y, z, OAK_LOG, true);
+                    blob(b, x, y + 1, z, 1.6, 1.1, 1.6, leaf, r as i32);
+                } else {
+                    // a lonely little spruce
+                    let h = 5 + (r % 3) as i32;
+                    for i in 0..h {
+                        set(b, x, y + i, z, PINE_LOG, true);
+                    }
+                    for ly in y + 2..=y + h + 1 {
+                        let rad = 2.2 * (1.0 - (ly - y - 2) as f32 / (h as f32)) + 0.6;
+                        let ri = rad.ceil() as i32;
+                        for dz in -ri..=ri {
+                            for dx in -ri..=ri {
+                                if ((dx * dx + dz * dz) as f32).sqrt() <= rad && !(dx == 0 && dz == 0 && ly < y + h) {
+                                    set(b, x + dx, ly, z + dz, PINE_LEAVES, false);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Biome::Tundra | Biome::Mountains | Biome::Taiga | Biome::SnowyPeaks | Biome::SantaLand | Biome::HotSprings => {
                 // layered pine (decorated in Santa's Village)
                 let needles = if biome == Biome::SantaLand { XMAS_LEAVES } else { PINE_LEAVES };
                 let h = 9 + (r % 6) as i32;
@@ -2407,6 +3038,15 @@ mod tests {
                     Deadlands => shade(0.6, 0.58, 0.5),
                     Aether => shade(0.5, 0.85, 0.8),
                     SantaLand => [240, 60, 60],
+                    Redwood => shade(0.45, 0.2, 0.12),
+                    PlumGrove => shade(0.5, 0.2, 0.55),
+                    WillowSwamp => shade(0.3, 0.45, 0.3),
+                    LotusWoods => shade(0.95, 0.55, 0.7),
+                    GiantFlowers => shade(1.0, 0.9, 0.2),
+                    Shrubland => shade(0.8, 0.6, 0.35),
+                    HotSprings => shade(0.2, 0.85, 0.9),
+                    AutumnMarsh => shade(0.85, 0.45, 0.15),
+                    TropicalBeach => [255, 250, 200],
                 };
                 out.extend_from_slice(&px);
             }
@@ -2520,9 +3160,9 @@ impl Generator {
         let cz = gz * VILLAGE_CELL + 40 + (r(2) * (VILLAGE_CELL - 80) as f32) as i32;
         let c = self.column(cx, cz);
         let style = match c.biome {
-            Biome::Plains | Biome::Forest => 0,
-            Biome::Taiga | Biome::Tundra => 1,
-            Biome::Desert => 2,
+            Biome::Plains | Biome::Forest | Biome::GiantFlowers | Biome::PlumGrove => 0,
+            Biome::Taiga | Biome::Tundra | Biome::HotSprings | Biome::Redwood => 1,
+            Biome::Desert | Biome::Shrubland => 2,
             _ => return None,
         };
         if c.height <= SEA + 1 || c.height > 130 {
@@ -3109,5 +3749,54 @@ mod xmas_tests {
         // an ordinary chunk is never a leftover
         let plain = off.generate(0, 0);
         assert!(!off.xmas_leftover(0, 0, &plain));
+    }
+}
+
+#[cfg(test)]
+mod biome_tests {
+    use super::*;
+
+    /// a chunk deep inside the biome
+    fn find(g: &Generator, b: Biome) -> Option<(i32, i32)> {
+        for r in 1..160 {
+            for k in 0..(r * 8) {
+                let a = k as f32 / (r * 8) as f32 * std::f32::consts::TAU;
+                let (x, z) = ((a.cos() * r as f32 * 32.0) as i32, (a.sin() * r as f32 * 32.0) as i32);
+                if [(0, 0), (16, 0), (-16, 0), (0, 16), (0, -16)].iter().all(|(dx, dz)| g.column(x + dx, z + dz).biome == b) {
+                    return Some((x.div_euclid(CW as i32), z.div_euclid(CW as i32)));
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn new_biomes_have_their_blocks() {
+        let g = Generator::new(424242);
+        let cases: [(Biome, &[u8]); 9] = [
+            (Biome::Redwood, &[REDWOOD_LOG]),
+            (Biome::PlumGrove, &[PLUM_LEAVES, LEAF_LITTER]),
+            (Biome::WillowSwamp, &[WILLOW_LEAVES, MUD]),
+            (Biome::LotusWoods, &[PINE_LOG]),
+            (Biome::GiantFlowers, &[GIANT_STEM]),
+            (Biome::Shrubland, &[PATH, SAND]),
+            (Biome::HotSprings, &[SINTER]),
+            (Biome::AutumnMarsh, &[RUST_GRASS]),
+            (Biome::TropicalBeach, &[SAND]),
+        ];
+        for (b, blocks) in cases {
+            let (cx, cz) = find(&g, b).unwrap_or_else(|| panic!("no {:?} near the start", b));
+            // look at a few chunks around it
+            let mut found = vec![false; blocks.len()];
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let c = g.generate(cx + dx, cz + dz);
+                    for (i, &want) in blocks.iter().enumerate() {
+                        found[i] |= c.iter().any(|&x| x == want);
+                    }
+                }
+            }
+            assert!(found.iter().all(|f| *f), "{:?} is missing some of {:?}", b, blocks);
+        }
     }
 }

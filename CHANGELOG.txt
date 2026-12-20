@@ -1,3 +1,21 @@
+v0.31.0 - New biomes
+- Redwood Giants: huge redwoods with 2x2 red trunks, buttress roots and tall narrow crowns, ferns on the ground
+- Plum Grove: trees with heavy dark-purple crowns over golden grass strewn with fallen petals
+- Willow Swamp: flat wet land with ponds and mud, weeping willows with long pale curtains, lily pads, reeds
+- Lotus Woods: umbrella trees with flat crowns and ponds full of lotus flowers and lily pads (also along the rivers)
+- Giant Flower Fields: daisies and tulips taller than you, giant clover leaves, thick grass and bare earth
+- Golden Shrubland: dry sandy hills with golden grass, patches of red poppies and a few bushes
+- Hot Springs: spruce woods with steaming pools ringed by white sinter and yellow, orange and red mineral crusts
+- Autumn Marsh: rust-orange grass, bog pools, reeds and dark red bushes
+- Palm Coast: warm beaches with curved palm trees, seashells, crabs and turtles
+- Glowshroom Caverns (underground): giant glowing blue mushrooms with shining threads hanging from them, glowing moss and vines
+- Taiga meadows have more flowers
+- New blocks: Palm Log, Palm Fronds, Redwood Log, Willow Leaves, Plum Leaves, Rust Grass, Leaf Litter, Sinter, three Mineral Crusts, Glowing Blue Cap, Giant Flower Stem, three Giant Petals, Lily Pad, Lotus, Seashell, Cattail, Giant Clover Leaf, Mud
+- Palm and redwood logs make planks; all the new wood and leaves can burn
+- Villages can also appear in the flower fields, plum groves, shrublands, redwoods and hot springs
+- Items have new internal numbers (to make room for more blocks): inventories and chests from older saves are converted automatically
+- Places of existing worlds you haven't built on get the new terrain too
+
 v0.30.7 - Fewer freezes
 - Fixed the game freezing for a moment (sometimes for several seconds) when villagers, animals or other players came into view: painting each of their looks took up to 40 ms and was done in the middle of the frame. Looks are now painted by helper threads and a creature appears a moment later instead
 - Fixed the worst case: with more than 48 different looks around (a big village, lots of animals) the game threw all of them away and painted them again every single frame. Up to 96 are kept now, and the ones not seen for a while go first

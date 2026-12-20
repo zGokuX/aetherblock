@@ -43,13 +43,18 @@ pub fn to_text(c: &Contents) -> String {
             v.push(format!("{}:{}:{}:{}", i, s.item, s.count, s.dur));
         }
     }
+    v.insert(0, survival::ITEMS_V2.to_string());
     v.join(";")
 }
 
 pub fn from_text(t: &str) -> Contents {
     let mut c = empty();
+    let v2 = t.starts_with(survival::ITEMS_V2);
     for part in t.split(';') {
-        let f: Vec<u32> = part.split(':').filter_map(|x| x.parse().ok()).collect();
+        let mut f: Vec<u32> = part.split(':').filter_map(|x| x.parse().ok()).collect();
+        if !v2 && f.len() == 4 {
+            f[1] = survival::migrate_item(f[1] as Item) as u32;
+        }
         // graves hold more than a chest
         if f.len() == 4 && (f[0] as usize) < 64 && f[0] as usize >= c.len() {
             c.resize(f[0] as usize + 1, None);

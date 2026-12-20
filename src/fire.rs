@@ -50,14 +50,14 @@ pub enum Burn {
 pub fn burns(b: BlockId) -> Option<Burn> {
     use Burn::*;
     Some(match b {
-        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | DEAD_LOG | GLOWCAP_STEM => Block { catch: 0.22, secs: 22.0 },
+        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | DEAD_LOG | GLOWCAP_STEM | PALM_LOG | REDWOOD_LOG => Block { catch: 0.22, secs: 22.0 },
         SMOLDER_LOG => Block { catch: 0.0, secs: 24.0 },
         PLANKS | DARK_PLANKS | BOOKSHELF | BARREL | PAINTED0..=144 => Block { catch: 0.35, secs: 15.0 },
         SMOLDER_PLANKS => Block { catch: 0.0, secs: 18.0 },
-        OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES | XMAS_LEAVES | DEAD_LEAVES => Block { catch: 0.6, secs: 5.0 },
+        OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES | XMAS_LEAVES | DEAD_LEAVES | PALM_LEAVES | WILLOW_LEAVES | PLUM_LEAVES | PETAL_WHITE | PETAL_PINK | PETAL_YELLOW | GIANT_STEM => Block { catch: 0.6, secs: 5.0 },
         HAY | THATCH | WOOL_BLOCK | WOOL0..=152 => Block { catch: 0.6, secs: 7.0 },
         106..=111 => Block { catch: 0.55, secs: 9.0 }, // thatch roofs
-        TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | WITHERED_GRASS | COBWEB | WHEAT | WHEAT_0..=WHEAT_2 => Flash { catch: 0.5 },
+        TALL_GRASS | FLOWER_RED | FLOWER_YELLOW | DEAD_BUSH | WITHERED_GRASS | COBWEB | WHEAT | WHEAT_0..=WHEAT_2 | CATTAIL | CLOVER => Flash { catch: 0.5 },
         FENCE | TABLE | CHAIR | BED_HEAD | BED_FOOT | DOOR..=DOOR_LAST | 161..=168 | 171 | 172 => Object { catch: 0.3, secs: 10.0 },
         _ => return None,
     })
@@ -66,11 +66,11 @@ pub fn burns(b: BlockId) -> Option<Burn> {
 /// the next stage of a burning block (None = burnt out, nothing changes any more)
 pub fn burnt(b: BlockId) -> BlockId {
     match b {
-        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | DEAD_LOG | GLOWCAP_STEM => SMOLDER_LOG,
+        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | DEAD_LOG | GLOWCAP_STEM | PALM_LOG | REDWOOD_LOG => SMOLDER_LOG,
         SMOLDER_LOG => CHARRED_LOG,
         PLANKS | DARK_PLANKS | BOOKSHELF | BARREL | PAINTED0..=144 => SMOLDER_PLANKS,
         SMOLDER_PLANKS => CHARRED_PLANKS,
-        OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES | XMAS_LEAVES | DEAD_LEAVES => SCORCHED_LEAVES,
+        OAK_LEAVES | BIRCH_LEAVES | PINE_LEAVES | AETHER_LEAVES | XMAS_LEAVES | DEAD_LEAVES | PALM_LEAVES | WILLOW_LEAVES | PLUM_LEAVES | PETAL_WHITE | PETAL_PINK | PETAL_YELLOW | GIANT_STEM => SCORCHED_LEAVES,
         HAY | THATCH | WOOL_BLOCK | WOOL0..=152 => ASH,
         // a burnt thatch roof keeps its shape, blackened like slate
         106..=111 => roof_id(2, roof_info(b).1),
@@ -471,6 +471,55 @@ impl Stage {
         self.fire_fx(dt);
         if self.mp_role() == Some(Role::Client) {
             return;
+        }
+        // test hook: look at the nearest block of a kind (AETHER_SEEK=id[,distance])
+        if let Ok(v) = std::env::var("AETHER_SEEK") {
+            if !self.fire.tested && self.time > 4.0 {
+                self.fire.tested = true;
+                let a: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                let want = a.first().copied().unwrap_or(0.0) as u8;
+                let dist = a.get(1).copied().unwrap_or(9.0);
+                let c = self.player.pos;
+                let mut best: Option<([i32; 3], i32)> = None;
+                for dz in -48..=48 {
+                    for dx in -48..=48 {
+                        for dy in -30..=30 {
+                            let p = [c.x as i32 + dx, c.y as i32 + dy, c.z as i32 + dz];
+                            if self.world.block(p[0], p[1], p[2]) == want {
+                                let d = dx * dx + dz * dz + dy * dy;
+                                if best.map(|b| d < b.1).unwrap_or(true) {
+                                    best = Some((p, d));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some((p, _)) = best {
+                    let at = Vec3::new(p[0] as f32 + 0.5, p[1] as f32 + 1.0, p[2] as f32 + 0.5);
+                    self.player.pos = at + Vec3::new(dist * 0.7, dist * 0.35, dist * 0.7);
+                    // underground: stand in the open cave nearby instead of inside the rock
+                    let open = |w: &crate::world::World, q: Vec3| (0..3).all(|k| w.block(q.x.floor() as i32, q.y.floor() as i32 + k, q.z.floor() as i32) == AIR);
+                    if !open(&self.world, self.player.pos) {
+                        'find: for r in [6.0f32, 8.0, 10.0, 12.0, 5.0, 4.0] {
+                            for k in 0..16 {
+                                let a = k as f32 / 16.0 * std::f32::consts::TAU;
+                                for dy in [-4.0f32, -3.0, -5.0, -2.0, -6.0, 0.0] {
+                                    let q = at + Vec3::new(a.cos() * r, dy, a.sin() * r);
+                                    if open(&self.world, q) {
+                                        self.player.pos = q;
+                                        break 'find;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    self.player.flying = true;
+                    let to = at - self.player.eye();
+                    self.player.yaw = to.x.atan2(-to.z);
+                    self.player.pitch = (to.y / to.length()).asin();
+                    eprintln!("SEEK {} at {:?}", want, p);
+                }
+            }
         }
         // test hook: a little wooden scene (tree, plank wall, hay, grass) set alight
         if std::env::var("AETHER_FIRESCENE").is_ok() && !self.fire.tested && self.time > 3.0 {

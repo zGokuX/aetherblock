@@ -1522,7 +1522,7 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
     for f in 0..4 {
         tiles[t::FIRE as usize + f] = flame(f);
     }
-    tiles[t::FIRE_OLD as usize] = flame(0);
+
     // burning: the wood goes black from the edges, embers glow in the cracks
     let smoulder = |src: &Tile, seed: u32| -> Tile {
         let mut m = *src;
@@ -1594,6 +1594,207 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
                 }
             }
         }
+        m
+    };
+    // ---------------- new biomes ----------------
+    // palm trunk: rings of fibrous bark
+    tiles[t::PALM_LOG as usize] = {
+        let mut m = noisy(0x9a7a52, 0.12, 1001);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if y % 4 == 3 || (y % 4 == 2 && (x + y) % 3 == 0) {
+                    m[y][x] = px(mul(rgb(0x6a5236), 0.9 + hash(x as i32, y as i32, 1002) * 0.2), 255);
+                } else if (x as i32 * 3 + y as i32) % 7 == 0 {
+                    m[y][x] = px(rgb(0xb89a6c), 255);
+                }
+            }
+        }
+        m
+    };
+    // palm fronds: long leaflets with gaps
+    tiles[t::PALM_LEAVES as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let lane = (x + y / 3) % 4;
+                if lane != 0 && hash(x as i32, y as i32, 1003) > 0.12 {
+                    let k = 0.75 + hash(x as i32 / 2, y as i32, 1004) * 0.45;
+                    m[y][x] = px(mul(rgb(if lane == 2 { 0x4f8a2e } else { 0x3c7224 }), k), 255);
+                }
+            }
+        }
+        m
+    };
+    // redwood: deep red-brown bark with long vertical fissures
+    tiles[t::REDWOOD_LOG as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for x in 0..TILE {
+            let fissure = hash(x as i32, 0, 1005) < 0.25;
+            for y in 0..TILE {
+                let n = hash(x as i32, y as i32 / 4, 1006);
+                let c = if fissure || n > 0.92 { rgb(0x3e1c12) } else if n < 0.3 { rgb(0x7a3a24) } else { rgb(0x8e4630) };
+                m[y][x] = px(mul(c, 0.88 + hash(x as i32, y as i32, 1007) * 0.24), 255);
+            }
+        }
+        m
+    };
+    tiles[t::REDWOOD_TOP as usize] = log_top(0x6a2e1c, 0xb06a44, 1008);
+    // willow: pale grey-green, slender hanging leaves
+    tiles[t::WILLOW_LEAVES as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for x in 0..TILE {
+            let strand = hash(x as i32, 1, 1009) > 0.25;
+            for y in 0..TILE {
+                if strand && hash(x as i32, y as i32 / 2, 1010) > 0.18 {
+                    let c = if hash(x as i32, y as i32, 1011) > 0.6 { 0xc8d6b0 } else { 0x9ab488 };
+                    m[y][x] = px(mul(rgb(c), 0.85 + hash(x as i32, y as i32, 1012) * 0.25), 255);
+                }
+            }
+        }
+        m
+    };
+    tiles[t::PLUM_LEAVES as usize] = {
+        let mut m = leaves(0x3e1c44, 1013, 0.2);
+        speckle(&mut m, 0x5e2650, 0.14, 1014, true);
+        speckle(&mut m, 0x26102c, 0.12, 1015, false);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if hash(x as i32, y as i32, 1013 + 1) < 0.2 {
+                    m[y][x] = [0, 0, 0, 0];
+                }
+            }
+        }
+        m
+    };
+    // rust-orange marsh grass
+    tiles[t::RUST_TOP as usize] = {
+        let mut m = noisy(0xb0662e, 0.2, 1016);
+        speckle(&mut m, 0xd08a40, 0.14, 1017, true);
+        speckle(&mut m, 0x7a4220, 0.12, 1018, false);
+        m
+    };
+    tiles[t::RUST_SIDE as usize] = side_with_top(&tiles[t::DIRT as usize], 0xa85e2a, 1019, 0.15);
+    // dry golden grass strewn with fallen purple and pink petals
+    tiles[t::LEAF_LITTER as usize] = {
+        let mut m = noisy(0xb08a4a, 0.16, 1020);
+        for k in 0..9 {
+            let cx = (hash(k, 1, 1021) * 14.0) as i32 + 1;
+            let cy = (hash(k, 2, 1022) * 14.0) as i32 + 1;
+            let c = [0x7a3a8a, 0x5a2a6a, 0xa04a7a][(k % 3) as usize];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (-1, 0), (1, 1)] {
+                let (x, y) = ((cx + dx).clamp(0, 15) as usize, (cy + dy).clamp(0, 15) as usize);
+                if hash(x as i32, y as i32, 1023 + k as u32) > 0.25 {
+                    m[y][x] = px(mul(rgb(c), 0.85 + hash(x as i32, y as i32, 1024) * 0.3), 255);
+                }
+            }
+        }
+        m
+    };
+    // hot spring minerals: smooth crusts with faint layers
+    let crust = |base: u32, line: u32, seed: u32| -> Tile {
+        let mut m = noisy(base, 0.06, seed);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let wave = ((x as f32 * 0.7 + seed as f32).sin() * 1.2) as i32;
+                if (y as i32 + wave).rem_euclid(5) == 0 && hash(x as i32, y as i32, seed + 1) > 0.3 {
+                    m[y][x] = px(mul(rgb(line), 0.95 + hash(x as i32, y as i32, seed + 2) * 0.1), 255);
+                }
+            }
+        }
+        m
+    };
+    tiles[t::SINTER as usize] = crust(0xe8e4da, 0xd0ccc0, 1025);
+    tiles[t::MINERAL_YELLOW as usize] = crust(0xe8c050, 0xd4a83a, 1026);
+    tiles[t::MINERAL_ORANGE as usize] = crust(0xd87a2a, 0xc0621e, 1027);
+    tiles[t::MINERAL_RED as usize] = crust(0xa83a2a, 0x8a2a20, 1028);
+    // glowing blue mushroom cap with bright spots
+    tiles[t::BLUE_CAP as usize] = {
+        let mut m = noisy(0x2e6ad8, 0.1, 1029);
+        speckle(&mut m, 0x4a8af0, 0.2, 1030, true);
+        for k in 0..7 {
+            let x = (hash(k, 3, 1031) * 15.0) as usize;
+            let y = (hash(k, 4, 1032) * 15.0) as usize;
+            m[y][x] = px(rgb(0xb8e8ff), 255);
+        }
+        m
+    };
+    tiles[t::GIANT_STEM as usize] = {
+        let mut m = noisy(0x3a8a3a, 0.1, 1033);
+        for x in 0..TILE {
+            if x % 5 == 2 {
+                for y in 0..TILE {
+                    m[y][x] = px(mul(rgb(0x5aa84a), 0.9 + hash(x as i32, y as i32, 1034) * 0.2), 255);
+                }
+            }
+        }
+        m
+    };
+    let petal = |base: u32, vein: u32, seed: u32| -> Tile {
+        let mut m = noisy(base, 0.06, seed);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if (x == 7 || x == 8) && y > 2 && hash(x as i32, y as i32, seed + 1) > 0.3 {
+                    m[y][x] = px(rgb(vein), 255);
+                }
+                if (x == 0 || x == 15 || y == 0 || y == 15) && hash(x as i32, y as i32, seed + 2) > 0.5 {
+                    m[y][x] = px(mul(rgb(base), 0.88), 255);
+                }
+            }
+        }
+        m
+    };
+    tiles[t::PETAL_WHITE as usize] = petal(0xe6e8ea, 0xc8ccd2, 1035);
+    tiles[t::PETAL_PINK as usize] = petal(0xe0a0c8, 0xc078a8, 1036);
+    tiles[t::PETAL_YELLOW as usize] = petal(0xf0c040, 0xe08a2a, 1037);
+    // a lily pad: round floating leaf with a notch, darker veins
+    tiles[t::LILY as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+                let r = (dx * dx + dy * dy).sqrt();
+                let ang = dy.atan2(dx);
+                let notch = ang > -0.25 && ang < 0.25;
+                if r < 7.6 && !(notch && r > 1.0) {
+                    let vein = (((ang * 4.0 / std::f32::consts::PI).round() * std::f32::consts::PI / 4.0) - ang).abs() < 0.08 && r > 1.5;
+                    let c = if vein { 0x2a6a2a } else if r > 6.6 { 0x2a7030 } else { 0x3c8a3a };
+                    m[y][x] = px(mul(rgb(c), 0.9 + hash(x as i32, y as i32, 1038) * 0.2), 255);
+                }
+            }
+        }
+        m
+    };
+    // decor sheet: lotus petals | shell / cattail stem | cattail head | clover leaf
+    tiles[t::DECOR as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let c = if y < 8 && x < 8 {
+                    // lotus petal: pink with a pale tip
+                    let k = y as f32 / 7.0;
+                    lerp(rgb(0xfff0f4), rgb(0xe8789a), k)
+                } else if y < 8 {
+                    // shell: cream with orange ribs
+                    if (x + y) % 3 == 0 { rgb(0xd88a5a) } else { rgb(0xf2dcc0) }
+                } else if x < 4 {
+                    rgb(0x5a8a3a) // cattail stem
+                } else if x < 8 {
+                    if y < 10 { rgb(0x8a6a3a) } else { rgb(0x5a3418) } // cattail head
+                } else {
+                    // clover leaf with lighter veins
+                    let (dx, dy) = (x as i32 - 12, y as i32 - 12);
+                    if dx == 0 || dy == 0 || dx == dy || dx == -dy { rgb(0x6ab85a) } else { rgb(0x3a8a3a) }
+                };
+                m[y][x] = px(mul(c, 0.9 + hash(x as i32, y as i32, 1039) * 0.2), 255);
+            }
+        }
+        m
+    };
+    // wet swamp mud
+    tiles[t::MUD as usize] = {
+        let mut m = noisy(0x3a2e2c, 0.14, 1040);
+        speckle(&mut m, 0x4a3a34, 0.15, 1041, true);
+        speckle(&mut m, 0x2a201e, 0.12, 1042, false);
         m
     };
     tiles[t::BLOOM0 as usize + 1] = plant(0x3a8a7a, Some(0x5ad0ff), 948);

@@ -201,8 +201,37 @@ pub const SCORCHED_LEAVES: BlockId = 197;
 pub const SMOLDER_LOG: BlockId = 198;
 /// planks in the middle of burning
 pub const SMOLDER_PLANKS: BlockId = 199;
-/// (block ids stop below 200: from there on they are items)
-pub const NUM_BLOCKS: usize = 200;
+// new biomes (v0.31)
+pub const PALM_LOG: BlockId = 200;
+pub const PALM_LEAVES: BlockId = 201;
+pub const REDWOOD_LOG: BlockId = 202;
+pub const WILLOW_LEAVES: BlockId = 203;
+pub const PLUM_LEAVES: BlockId = 204;
+/// autumn marsh ground: rust-orange grass
+pub const RUST_GRASS: BlockId = 205;
+/// plum grove floor: dry grass strewn with purple petals
+pub const LEAF_LITTER: BlockId = 206;
+/// hot spring rims: white sinter and coloured mineral crusts
+pub const SINTER: BlockId = 207;
+pub const MINERAL_YELLOW: BlockId = 208;
+pub const MINERAL_ORANGE: BlockId = 209;
+pub const MINERAL_RED: BlockId = 210;
+/// glowing blue cap of the giant cave mushrooms
+pub const BLUE_CAP: BlockId = 211;
+/// giant flowers
+pub const GIANT_STEM: BlockId = 212;
+pub const PETAL_WHITE: BlockId = 213;
+pub const PETAL_PINK: BlockId = 214;
+pub const PETAL_YELLOW: BlockId = 215;
+pub const LILY_PAD: BlockId = 216;
+pub const LOTUS: BlockId = 217;
+pub const SHELL: BlockId = 218;
+pub const CATTAIL: BlockId = 219;
+/// a giant clover leaf (flat, on a stem)
+pub const CLOVER: BlockId = 220;
+pub const MUD: BlockId = 221;
+/// (block ids must stay below 256; items start at 1000)
+pub const NUM_BLOCKS: usize = 222;
 
 pub fn is_stairs(b: BlockId) -> bool {
     (STAIRS0..=STAIRS_LAST).contains(&b)
@@ -453,8 +482,6 @@ pub mod t {
     pub const XMAS_LEAVES: u8 = 223;
     pub const GIFT_SIDE: u8 = 224;
     pub const GIFT_TOP: u8 = 225;
-    /// (226: unused, the flames moved to their own row)
-    pub const FIRE_OLD: u8 = 226;
     pub const SMOLDER_LOG: u8 = 227;
     pub const SMOLDER_LOG_TOP: u8 = 228;
     pub const SMOLDER_PLANKS: u8 = 229;
@@ -462,7 +489,31 @@ pub mod t {
     pub const SCORCHED_LEAVES: u8 = 231;
     /// four frames of moving flames side by side (the shader steps through them)
     pub const FIRE: u8 = 232;
-    pub const NUM_TILES: usize = 236;
+    pub const PALM_LOG: u8 = 236;
+    pub const PALM_LEAVES: u8 = 237;
+    pub const REDWOOD_LOG: u8 = 238;
+    pub const REDWOOD_TOP: u8 = 239;
+    pub const WILLOW_LEAVES: u8 = 240;
+    pub const PLUM_LEAVES: u8 = 241;
+    pub const RUST_TOP: u8 = 242;
+    pub const RUST_SIDE: u8 = 243;
+    pub const LEAF_LITTER: u8 = 244;
+    pub const SINTER: u8 = 245;
+    pub const MINERAL_YELLOW: u8 = 246;
+    pub const MINERAL_ORANGE: u8 = 247;
+    pub const MINERAL_RED: u8 = 248;
+    pub const BLUE_CAP: u8 = 249;
+    pub const GIANT_STEM: u8 = 250;
+    pub const PETAL_WHITE: u8 = 251;
+    pub const PETAL_PINK: u8 = 252;
+    pub const PETAL_YELLOW: u8 = 253;
+    /// a round floating leaf with a notch (cut out)
+    pub const LILY: u8 = 254;
+    /// little sprites for models: lotus petals, shell, cattail, clover leaf
+    pub const DECOR: u8 = 255;
+    /// (the old unused flame tile)
+    pub const MUD: u8 = 226;
+    pub const NUM_TILES: usize = 256;
 }
 
 use Shape::*;
@@ -661,6 +712,28 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Scorched Leaves", Cube, [t::SCORCHED_LEAVES; 3], true, false, 0, 0, false),
     BlockDef { placeable: false, ..d("Burning Log", Cube, [t::SMOLDER_LOG_TOP, t::SMOLDER_LOG, t::SMOLDER_LOG_TOP], true, true, 7, 0, false) },
     BlockDef { placeable: false, ..d("Burning Planks", Cube, [t::SMOLDER_PLANKS; 3], true, true, 7, 0, false) },
+    d("Palm Log", Cube, [t::LOG_TOP, t::PALM_LOG, t::LOG_TOP], true, true, 0, 0, false),
+    d("Palm Fronds", Cube, [t::PALM_LEAVES; 3], true, false, 0, 1, true),
+    d("Redwood Log", Cube, [t::REDWOOD_TOP, t::REDWOOD_LOG, t::REDWOOD_TOP], true, true, 0, 0, false),
+    d("Willow Leaves", Cube, [t::WILLOW_LEAVES; 3], true, false, 0, 1, true),
+    d("Plum Leaves", Cube, [t::PLUM_LEAVES; 3], true, false, 0, 1, true),
+    d("Rust Grass", Cube, [t::RUST_TOP, t::RUST_SIDE, t::DIRT], true, true, 0, 0, false),
+    d("Leaf Litter", Cube, [t::LEAF_LITTER, t::RUST_SIDE, t::DIRT], true, true, 0, 0, false),
+    d("Sinter", Cube, [t::SINTER; 3], true, true, 0, 0, false),
+    d("Yellow Mineral Crust", Cube, [t::MINERAL_YELLOW; 3], true, true, 0, 0, false),
+    d("Orange Mineral Crust", Cube, [t::MINERAL_ORANGE; 3], true, true, 0, 0, false),
+    d("Red Mineral Crust", Cube, [t::MINERAL_RED; 3], true, true, 0, 0, false),
+    d("Glowing Blue Cap", Cube, [t::BLUE_CAP; 3], true, true, 12, 0, false),
+    d("Giant Flower Stem", Cube, [t::GIANT_STEM; 3], true, true, 0, 0, false),
+    d("White Giant Petal", Cube, [t::PETAL_WHITE; 3], true, true, 0, 0, false),
+    d("Pink Giant Petal", Cube, [t::PETAL_PINK; 3], true, true, 0, 0, false),
+    d("Yellow Giant Petal", Cube, [t::PETAL_YELLOW; 3], true, true, 0, 0, false),
+    d("Lily Pad", Model, [t::LILY; 3], false, false, 0, 0, false),
+    d("Lotus", Model, [t::LILY; 3], false, false, 0, 0, false),
+    d("Seashell", Model, [t::DECOR; 3], false, false, 0, 0, false),
+    d("Cattail", Model, [t::DECOR; 3], false, false, 0, 0, true),
+    d("Giant Clover Leaf", Model, [t::DECOR; 3], false, false, 0, 0, false),
+    d("Mud", Cube, [t::MUD; 3], true, true, 0, 0, false),
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -719,6 +792,7 @@ pub fn light_color(id: BlockId) -> [f32; 3] {
         GLOW_SHROOM | GLOW_VINES => [0.3, 1.0, 0.78],
         MAGMA => [1.0, 0.4, 0.1],
         FIRE => [1.0, 0.62, 0.25],
+        BLUE_CAP => [0.35, 0.62, 1.0],
         SMOLDER_LOG | SMOLDER_PLANKS => [1.0, 0.42, 0.12],
         AMETHYST => [0.75, 0.4, 1.0],
         _ => [1.0, 0.8, 0.6],
@@ -731,6 +805,9 @@ pub fn tuft_tile(id: BlockId) -> Option<u8> {
         OAK_LEAVES => Some(t::OAK_TUFT),
         BIRCH_LEAVES => Some(t::BIRCH_TUFT),
         PINE_LEAVES | XMAS_LEAVES => Some(t::PINE_TUFT),
+        PALM_LEAVES => Some(t::PALM_LEAVES),
+        WILLOW_LEAVES => Some(t::WILLOW_LEAVES),
+        PLUM_LEAVES => Some(t::PLUM_LEAVES),
         AETHER_LEAVES => Some(t::AETHER_TUFT),
         _ => None,
     }
@@ -761,7 +838,11 @@ pub fn material(id: BlockId) -> Mat {
         DEAD_GRASS | WITHERED_GRASS => Mat::Grass,
         ASH => Mat::Sand,
         CHARRED_LOG | DEAD_LOG | CHEST | ANCIENT_CHEST => Mat::Wood,
-        DEAD_LEAVES | SCORCHED_LEAVES => Mat::Leaves,
+        DEAD_LEAVES | SCORCHED_LEAVES | PALM_LEAVES | WILLOW_LEAVES | PLUM_LEAVES | PETAL_WHITE | PETAL_PINK | PETAL_YELLOW => Mat::Leaves,
+        PALM_LOG | REDWOOD_LOG | GIANT_STEM => Mat::Wood,
+        RUST_GRASS | LEAF_LITTER | LILY_PAD | LOTUS | CATTAIL | CLOVER => Mat::Grass,
+        MUD => Mat::Dirt,
+        SHELL => Mat::Stone,
         CHARRED_PLANKS | SMOLDER_LOG | SMOLDER_PLANKS => Mat::Wood,
         FIRE => Mat::Grass,
         OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH | DOOR..=DOOR_LAST => Mat::Wood,
@@ -784,7 +865,7 @@ pub fn def(id: BlockId) -> &'static BlockDef {
 
 /// Tiles whose pixels glow by themselves (fullbright in the shader)
 pub fn tile_emissive(tile: u8) -> bool {
-    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL | t::CAP0 | 218 | 219 | t::BLOOM0 | 221 | 222 | t::MOSS_PINK | t::MOSS_TEAL | t::FIRE | t::SMOLDER_LOG | t::SMOLDER_LOG_TOP | t::SMOLDER_PLANKS)
+    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL | t::CAP0 | 218 | 219 | t::BLOOM0 | 221 | 222 | t::MOSS_PINK | t::MOSS_TEAL | t::FIRE | t::SMOLDER_LOG | t::SMOLDER_LOG_TOP | t::SMOLDER_PLANKS | t::BLUE_CAP)
 }
 
 /// Default hotbar

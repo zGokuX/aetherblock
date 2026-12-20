@@ -760,6 +760,30 @@ impl Stage {
                 }
             }
         }
+        if let Ok(want) = std::env::var("AETHER_BIOME") {
+            // test hook: fly to the nearest place deep inside a biome
+            let up: f32 = std::env::var("AETHER_BIOME_UP").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
+            let mut skip: i32 = std::env::var("AETHER_BIOME_SKIP").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            'search: for r in 1..120 {
+                for k in 0..(r * 8) {
+                    let a = k as f32 / (r * 8) as f32 * std::f32::consts::TAU;
+                    let (x, z) = ((a.cos() * r as f32 * 32.0) as i32, (a.sin() * r as f32 * 32.0) as i32);
+                    let ok = [(0, 0), (20, 0), (-20, 0), (0, 20), (0, -20)].iter().all(|(dx, dz)| format!("{:?}", tgen.column(x + dx, z + dz).biome) == want);
+                    if ok && skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    if ok {
+                        let h = tgen.column(x, z).height.max(terrain::SEA);
+                        player.pos = Vec3::new(x as f32 + 0.5, h as f32 + up, z as f32 + 0.5);
+                        player.flying = true;
+                        player.pitch = -0.2;
+                        eprintln!("BIOME {} at {} {} {}", want, x, h, z);
+                        break 'search;
+                    }
+                }
+            }
+        }
         if let Ok(v) = std::env::var("AETHER_SANTA") {
             // look at Santa's Village from the south (v = distance)
             if let Some(s) = tgen.nearest_santa(0, 0) {

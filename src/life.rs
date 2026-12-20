@@ -663,6 +663,33 @@ impl Stage {
     }
 
     /// volcanoes: a thick column of smoke from the crater, lava bursts and embers
+    /// steam rising from the hot spring pools
+    fn hot_spring_steam(&mut self, dt: f32) {
+        if self.biome != crate::terrain::Biome::HotSprings || self.particles.len() > 5000 {
+            return;
+        }
+        let me = self.player.pos;
+        let tries = (dt * 40.0) as i32 + (self.rand() < (dt * 40.0).fract()) as i32;
+        for _ in 0..tries {
+            let x = (me.x + (self.rand() - 0.5) * 48.0).floor() as i32;
+            let z = (me.z + (self.rand() - 0.5) * 48.0).floor() as i32;
+            let mut y = me.y as i32 + 16;
+            while y > me.y as i32 - 24 && self.world.block(x, y, z) == crate::blocks::AIR {
+                y -= 1;
+            }
+            if self.world.block(x, y, z) != crate::blocks::WATER || !matches!(self.world.block(x, y - 1, z), crate::blocks::WATER | crate::blocks::SINTER | crate::blocks::MUD) || y <= crate::terrain::SEA {
+                continue;
+            }
+            let at = Vec3::new(x as f32 + self.rand(), y as f32 + 1.0, z as f32 + self.rand());
+            let v = Vec3::new((self.rand() - 0.5) * 0.3, 0.8 + self.rand() * 0.6, (self.rand() - 0.5) * 0.3);
+            let g = 0.85 + self.rand() * 0.1;
+            let variant = (self.rand() * 15.0) as u8;
+            let mut pt = crate::Particle::smoke(at, v, 3.5 + self.rand() * 2.5, 0.3 + self.rand() * 0.2, 3.0, [g, g, g, 0.28], variant);
+            pt.gravity = -0.05;
+            self.particles.push(pt);
+        }
+    }
+
     fn volcano_fx(&mut self, dt: f32) {
         self.volc_t -= dt;
         if self.volc_t > 0.0 {
@@ -712,6 +739,7 @@ impl Stage {
     pub fn ambient_life(&mut self, dt: f32) {
         if self.cfg.particles {
             self.volcano_fx(dt);
+            self.hot_spring_steam(dt);
         }
         let me = self.player.pos;
         if self.time - self.vill_cache.0 > 6.0 {

@@ -2,66 +2,67 @@
 // how long it takes to break, plus the player's health.
 use crate::blocks::*;
 
-/// an item: block ids (< 200) are the blocks themselves, everything else is a pure item
+/// an item: block ids (< 256) are the blocks themselves, pure items start at 1000
+/// (before v0.31 items started at 200: old saves are converted with `migrate_item`)
 pub type Item = u16;
 
-pub const STICK: Item = 200;
-pub const WOOD_PICK: Item = 201;
-pub const STONE_PICK: Item = 202;
-pub const IRON_PICK: Item = 203;
-pub const WOOD_AXE: Item = 204;
-pub const STONE_AXE: Item = 205;
-pub const IRON_AXE: Item = 206;
-pub const WOOD_SWORD: Item = 207;
-pub const STONE_SWORD: Item = 208;
-pub const IRON_SWORD: Item = 209;
-pub const WOOD_SHOVEL: Item = 210;
-pub const STONE_SHOVEL: Item = 211;
-pub const COAL: Item = 220;
-pub const IRON_INGOT: Item = 221;
-pub const GOLD_INGOT: Item = 222;
-pub const AETHER_SHARD: Item = 223;
-pub const APPLE: Item = 230;
-pub const BREAD: Item = 231;
-pub const WHEAT_ITEM: Item = 232;
-pub const WOOD_HOE: Item = 212;
-pub const STONE_HOE: Item = 213;
-pub const IRON_HOE: Item = 214;
-pub const IRON_SHOVEL: Item = 215;
-pub const SEEDS: Item = 233;
-pub const CARROT: Item = 234;
-pub const RAW_BEEF: Item = 235;
-pub const STEAK: Item = 236;
-pub const RAW_PORK: Item = 237;
-pub const COOKED_PORK: Item = 238;
-pub const RAW_MUTTON: Item = 239;
-pub const COOKED_MUTTON: Item = 240;
-pub const RAW_CHICKEN: Item = 241;
-pub const COOKED_CHICKEN: Item = 242;
-pub const EGG: Item = 243;
-pub const LEATHER: Item = 244;
-pub const FEATHER: Item = 245;
-pub const SADDLE: Item = 246;
-pub const MAP: Item = 247;
-pub const COMPASS: Item = 248;
-pub const SHEARS: Item = 249;
-pub const SILK: Item = 250;
-pub const EMBER: Item = 251;
+pub const STICK: Item = 1000;
+pub const WOOD_PICK: Item = 1001;
+pub const STONE_PICK: Item = 1002;
+pub const IRON_PICK: Item = 1003;
+pub const WOOD_AXE: Item = 1004;
+pub const STONE_AXE: Item = 1005;
+pub const IRON_AXE: Item = 1006;
+pub const WOOD_SWORD: Item = 1007;
+pub const STONE_SWORD: Item = 1008;
+pub const IRON_SWORD: Item = 1009;
+pub const WOOD_SHOVEL: Item = 1010;
+pub const STONE_SHOVEL: Item = 1011;
+pub const COAL: Item = 1020;
+pub const IRON_INGOT: Item = 1021;
+pub const GOLD_INGOT: Item = 1022;
+pub const AETHER_SHARD: Item = 1023;
+pub const APPLE: Item = 1030;
+pub const BREAD: Item = 1031;
+pub const WHEAT_ITEM: Item = 1032;
+pub const WOOD_HOE: Item = 1012;
+pub const STONE_HOE: Item = 1013;
+pub const IRON_HOE: Item = 1014;
+pub const IRON_SHOVEL: Item = 1015;
+pub const SEEDS: Item = 1033;
+pub const CARROT: Item = 1034;
+pub const RAW_BEEF: Item = 1035;
+pub const STEAK: Item = 1036;
+pub const RAW_PORK: Item = 1037;
+pub const COOKED_PORK: Item = 1038;
+pub const RAW_MUTTON: Item = 1039;
+pub const COOKED_MUTTON: Item = 1040;
+pub const RAW_CHICKEN: Item = 1041;
+pub const COOKED_CHICKEN: Item = 1042;
+pub const EGG: Item = 1043;
+pub const LEATHER: Item = 1044;
+pub const FEATHER: Item = 1045;
+pub const SADDLE: Item = 1046;
+pub const MAP: Item = 1047;
+pub const COMPASS: Item = 1048;
+pub const SHEARS: Item = 1049;
+pub const SILK: Item = 1050;
+pub const EMBER: Item = 1051;
 // armour: helmet, chestplate, leggings, boots for leather, iron and zephyrite
-pub const ARMOR0: Item = 252;
-pub const ARMOR_LAST: Item = 263;
-pub const SHIELD: Item = 264;
-pub const BOW: Item = 265;
-pub const ARROW: Item = 266;
-pub const RAW_FISH: Item = 267;
-pub const COOKED_FISH: Item = 268;
-pub const FISHING_ROD: Item = 269;
-pub const BOAT: Item = 270;
-pub const HEART_OF_MAGMA: Item = 271;
-pub const ZEPHYRITE: Item = 272;
-pub const FLINT_AND_STEEL: Item = 273;
+pub const ARMOR0: Item = 1052;
+pub const ARMOR_LAST: Item = 1063;
+pub const SHIELD: Item = 1064;
+pub const BOW: Item = 1065;
+pub const ARROW: Item = 1066;
+pub const RAW_FISH: Item = 1067;
+pub const COOKED_FISH: Item = 1068;
+pub const FISHING_ROD: Item = 1069;
+pub const BOAT: Item = 1070;
+pub const HEART_OF_MAGMA: Item = 1071;
+pub const ZEPHYRITE: Item = 1072;
+pub const FLINT_AND_STEEL: Item = 1073;
 /// the range of items (not blocks)
-pub const FIRST_ITEM: Item = 200;
+pub const FIRST_ITEM: Item = 1000;
 pub const LAST_ITEM: Item = FLINT_AND_STEEL;
 
 /// armour piece: (slot 0 head .. 3 feet, material 1 leather / 2 iron / 3 zephyrite, protection points)
@@ -78,6 +79,18 @@ pub fn armor(i: Item) -> Option<(usize, u8, f32)> {
 pub const SLOTS: usize = 36;
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_AIR: f32 = 10.0;
+
+/// saves written before v0.31 numbered items from 200: move them to their new numbers
+pub fn migrate_item(i: Item) -> Item {
+    if (200..1000).contains(&i) {
+        i + 800
+    } else {
+        i
+    }
+}
+
+/// marks inventory / chest text written with the new item numbers
+pub const ITEMS_V2: &str = "v2";
 
 pub fn is_block(i: Item) -> bool {
     i > 0 && (i as usize) < NUM_BLOCKS
@@ -130,18 +143,18 @@ pub fn name(i: Item) -> &'static str {
         SHEARS => "Shears",
         SILK => "Crawler Silk",
         EMBER => "Living Ember",
-        252 => "Leather Cap",
-        253 => "Leather Tunic",
-        254 => "Leather Pants",
-        255 => "Leather Boots",
-        256 => "Iron Helmet",
-        257 => "Iron Chestplate",
-        258 => "Iron Leggings",
-        259 => "Iron Boots",
-        260 => "Zephyrite Helmet",
-        261 => "Zephyrite Chestplate",
-        262 => "Zephyrite Leggings",
-        263 => "Zephyrite Boots",
+        1052 => "Leather Cap",
+        1053 => "Leather Tunic",
+        1054 => "Leather Pants",
+        1055 => "Leather Boots",
+        1056 => "Iron Helmet",
+        1057 => "Iron Chestplate",
+        1058 => "Iron Leggings",
+        1059 => "Iron Boots",
+        1060 => "Zephyrite Helmet",
+        1061 => "Zephyrite Chestplate",
+        1062 => "Zephyrite Leggings",
+        1063 => "Zephyrite Boots",
         SHIELD => "Shield",
         BOW => "Bow",
         ARROW => "Arrow",
@@ -316,7 +329,13 @@ fn mining(b: BlockId) -> (Tool, u8, f32) {
         WOOL_BLOCK => (Tool::Shears, 0, 0.6),
         WHEAT_0..=CARROTS => (Tool::None, 0, 0.0),
         SAND | GRAVEL | SNOW => (Tool::Shovel, 0, 0.5),
-        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG => (Tool::Axe, 0, 2.0),
+        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PALM_LOG | REDWOOD_LOG => (Tool::Axe, 0, 2.0),
+        GIANT_STEM => (Tool::Axe, 0, 1.0),
+        PALM_LEAVES | WILLOW_LEAVES | PLUM_LEAVES => (Tool::None, 0, 0.2),
+        PETAL_WHITE | PETAL_PINK | PETAL_YELLOW => (Tool::None, 0, 0.3),
+        RUST_GRASS | LEAF_LITTER | MUD => (Tool::Shovel, 0, 0.6),
+        SINTER | MINERAL_YELLOW | MINERAL_ORANGE | MINERAL_RED => (Tool::Pick, 0, 1.0),
+        BLUE_CAP => (Tool::Axe, 0, 0.5),
         PLANKS | DARK_PLANKS | BOOKSHELF | BARREL | TABLE | FENCE => (Tool::Axe, 0, 2.0),
         CHAIR | BED_HEAD | BED_FOOT => (Tool::Axe, 0, 0.4),
         DOOR..=DOOR_LAST => (Tool::Axe, 0, 1.2),
@@ -393,7 +412,14 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
     }
     let one = |i: Item| vec![(i, 1)];
     match b {
-        GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | FARMLAND_WET | PATH | CAVE_MOSS | DEAD_GRASS => one(DIRT as Item),
+        GRASS | SNOW_GRASS | CRYSTAL_GRASS | FARMLAND | FARMLAND_WET | PATH | CAVE_MOSS | DEAD_GRASS | RUST_GRASS | LEAF_LITTER => one(DIRT as Item),
+        PALM_LEAVES | WILLOW_LEAVES | PLUM_LEAVES => {
+            if r < 0.1 {
+                one(STICK)
+            } else {
+                vec![]
+            }
+        }
         FURNACE_LIT => one(FURNACE as Item),
         STAIRS0..=STAIRS_LAST | WALL0..=WALL_LAST => one(base_variant(b) as Item),
         SKYGRASS => one(SKYSTONE as Item),
@@ -596,6 +622,7 @@ impl Inventory {
                 v.push(format!("{}:{}:{}:{}", 100 + k, s.item, s.count, s.dur));
             }
         }
+        v.insert(0, ITEMS_V2.to_string());
         v.join(";")
     }
 
@@ -633,8 +660,12 @@ impl Inventory {
     }
     pub fn from_text(t: &str) -> Inventory {
         let mut inv = Inventory::new();
+        let v2 = t.starts_with(ITEMS_V2);
         for part in t.split(';') {
-            let f: Vec<u32> = part.split(':').filter_map(|x| x.parse().ok()).collect();
+            let mut f: Vec<u32> = part.split(':').filter_map(|x| x.parse().ok()).collect();
+            if !v2 && f.len() == 4 {
+                f[1] = migrate_item(f[1] as Item) as u32;
+            }
             if f.len() == 4 && (100..104).contains(&f[0]) && f[2] > 0 && armor(f[1] as Item).is_some() {
                 inv.armor[f[0] as usize - 100] = Some(Stack { item: f[1] as Item, count: 1, dur: f[3] as u16 });
                 continue;
@@ -666,6 +697,8 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { out: PL, count: 4, inputs: &[(BIRCH_LOG as Item, 1)] },
     Recipe { out: DARK_PLANKS as Item, count: 4, inputs: &[(PINE_LOG as Item, 1)] },
     Recipe { out: PL, count: 4, inputs: &[(AETHER_LOG as Item, 1)] },
+    Recipe { out: PL, count: 4, inputs: &[(PALM_LOG as Item, 1)] },
+    Recipe { out: DARK_PLANKS as Item, count: 4, inputs: &[(REDWOOD_LOG as Item, 1)] },
     Recipe { out: STICK, count: 4, inputs: &[(PL, 2)] },
     Recipe { out: STICK, count: 4, inputs: &[(DARK_PLANKS as Item, 2)] },
     Recipe { out: TORCH as Item, count: 4, inputs: &[(STICK, 1), (COAL, 1)] },
@@ -932,5 +965,29 @@ pub fn click_slot(here_slot: &mut Option<Stack>, cursor: &mut Option<Stack>, rig
             *here_slot = Some(c);
             *cursor = Some(h);
         }
+    }
+}
+
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+    #[test]
+    fn old_item_numbers_are_converted() {
+        // an inventory saved by v0.30: a stick (200), iron sword (209), flint and steel (273), planks (10)
+        let old = "0:200:5:0;1:209:1:100;2:273:1:60;3:10:32:0";
+        let inv = Inventory::from_text(old);
+        assert_eq!(inv.slots[0].unwrap().item, STICK);
+        assert_eq!(inv.slots[1].unwrap().item, IRON_SWORD);
+        assert_eq!(inv.slots[2].unwrap().item, FLINT_AND_STEEL);
+        assert_eq!(inv.slots[3].unwrap().item, crate::blocks::PLANKS as Item);
+        // saved again (v2) and read back: nothing moves twice, new blocks (200+) survive
+        let mut inv2 = inv.clone();
+        inv2.slots[4] = Some(Stack { item: crate::blocks::PALM_LOG as Item, count: 3, dur: 0 });
+        let back = Inventory::from_text(&inv2.to_text());
+        assert_eq!(back.slots[0].unwrap().item, STICK);
+        assert_eq!(back.slots[4].unwrap().item, crate::blocks::PALM_LOG as Item);
+        let c = crate::chests::from_text("0:221:3:0;1:120:4:0");
+        assert_eq!(c[0].unwrap().item, IRON_INGOT);
+        assert_eq!(c[1].unwrap().item, crate::blocks::ASH as Item);
     }
 }

@@ -932,6 +932,15 @@ impl Ents {
             Deadlands => &[(Crow, 0.08, 3), (Bat, 0.05, 3), (Wolf, 0.015, 2), (Scorpion, 0.02, 1)],
             Aether => &[(Puffkin, 0.12, 3), (Skyray, 0.08, 3), (Butterfly, 0.05, 2)],
             SantaLand => &[(Rabbit, 0.06, 2), (Penguin, 0.06, 4), (Fox, 0.02, 1)],
+            Redwood => &[(Deer, 0.06, 3), (Bear, 0.025, 1), (Squirrel, 0.1, 3), (Wolf, 0.02, 3), (Crow, 0.02, 2)],
+            PlumGrove => &[(Deer, 0.06, 2), (Rabbit, 0.05, 2), (Fox, 0.03, 1), (Butterfly, 0.08, 3), (Crow, 0.03, 3)],
+            WillowSwamp => &[(Frog, 0.12, 4), (Duck, 0.07, 3), (Turtle, 0.04, 2), (Fish, 0.06, 3), (Bat, 0.03, 2)],
+            LotusWoods => &[(Frog, 0.08, 3), (Duck, 0.06, 3), (Butterfly, 0.1, 3), (Boar, 0.03, 2), (Turtle, 0.03, 1)],
+            GiantFlowers => &[(Butterfly, 0.25, 5), (Rabbit, 0.06, 3), (Sheep, 0.04, 3), (Horse, 0.03, 2)],
+            Shrubland => &[(Rabbit, 0.05, 2), (Horse, 0.04, 3), (Lizard, 0.05, 2), (Goat, 0.03, 2), (Crow, 0.02, 2)],
+            HotSprings => &[(Deer, 0.05, 2), (Fox, 0.03, 1), (Wolf, 0.03, 3), (Squirrel, 0.05, 2)],
+            AutumnMarsh => &[(Duck, 0.08, 3), (Frog, 0.08, 3), (Fox, 0.03, 1), (Crow, 0.04, 3), (Deer, 0.03, 2)],
+            TropicalBeach => &[(Crab, 0.14, 4), (Turtle, 0.08, 3), (Fish, 0.06, 3)],
         };
         for (gi, (sp, chance, max)) in groups.iter().enumerate() {
             if r(10 + gi as u32) > *chance {

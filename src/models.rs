@@ -154,6 +154,44 @@ pub fn model(id: BlockId) -> Vec<MBox> {
             b([7.0, 6.0, 0.0], [9.0, 8.5, 16.0], None, t::DARK_PLANKS, false),
             b([7.0, 11.0, 0.0], [9.0, 13.5, 16.0], None, t::DARK_PLANKS, false),
         ],
+        LILY_PAD => vec![b([0.0, 0.0, 0.0], [16.0, 0.4, 16.0], None, t::LILY, false)],
+        LOTUS => {
+            let p = Some([0.0, 0.0, 8.0, 8.0]);
+            vec![
+                b([0.0, 0.0, 0.0], [16.0, 0.4, 16.0], None, t::LILY, false),
+                b([4.5, 0.4, 6.0], [11.5, 2.5, 10.0], p, t::DECOR, false),
+                b([6.0, 0.4, 4.5], [10.0, 2.5, 11.5], p, t::DECOR, false),
+                b([5.5, 2.5, 6.5], [10.5, 4.5, 9.5], p, t::DECOR, false),
+                b([6.5, 2.5, 5.5], [9.5, 4.5, 10.5], p, t::DECOR, false),
+                b([7.0, 4.5, 7.0], [9.0, 5.5, 9.0], Some([8.0, 8.0, 10.0, 10.0]), t::PETAL_YELLOW, false),
+            ]
+        }
+        SHELL => {
+            let p = Some([8.0, 0.0, 16.0, 8.0]);
+            vec![b([5.0, 0.0, 6.0], [11.0, 1.5, 10.5], p, t::DECOR, false), b([6.0, 1.5, 7.0], [10.0, 2.6, 9.5], p, t::DECOR, false), b([3.0, 0.0, 3.0], [5.0, 1.0, 4.5], p, t::DECOR, false)]
+        }
+        CATTAIL => {
+            let stem = Some([0.0, 8.0, 4.0, 16.0]);
+            let head = Some([4.0, 8.0, 8.0, 16.0]);
+            vec![
+                b([7.5, 0.0, 7.5], [8.5, 16.0, 8.5], stem, t::DECOR, false),
+                b([7.0, 9.0, 7.0], [9.0, 14.5, 9.0], head, t::DECOR, false),
+                b([4.0, 0.0, 10.0], [4.8, 12.0, 10.8], stem, t::DECOR, false),
+                b([3.6, 7.0, 9.6], [5.2, 11.0, 11.2], head, t::DECOR, false),
+                b([10.5, 0.0, 4.0], [11.0, 10.0, 6.5], stem, t::DECOR, false),
+                b([5.5, 0.0, 3.5], [8.0, 7.0, 4.0], stem, t::DECOR, false),
+            ]
+        }
+        CLOVER => {
+            let leaf = Some([8.0, 8.0, 16.0, 16.0]);
+            vec![
+                b([7.0, 0.0, 7.0], [9.0, 12.0, 9.0], Some([0.0, 8.0, 4.0, 16.0]), t::DECOR, false),
+                b([0.5, 12.0, 0.5], [7.8, 13.2, 7.8], leaf, t::DECOR, false),
+                b([8.2, 12.0, 0.5], [15.5, 13.2, 7.8], leaf, t::DECOR, false),
+                b([0.5, 12.0, 8.2], [7.8, 13.2, 15.5], leaf, t::DECOR, false),
+                b([8.2, 12.0, 8.2], [15.5, 13.2, 15.5], leaf, t::DECOR, false),
+            ]
+        }
         _ => vec![b([4.0, 0.0, 4.0], [12.0, 8.0, 12.0], None, tl, false)],
     }
 }
