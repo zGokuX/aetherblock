@@ -734,7 +734,9 @@ impl Ent {
         for k in 0..16 {
             let a = k as f32 / 16.0 * std::f32::consts::TAU + rnd * 0.3;
             let d = Vec3::new(a.cos(), 0.0, a.sin());
-            let mut score = d.dot(away) * 2.0;
+            // straight away from the danger is best; anything towards it is out of the question
+            let along = d.dot(away);
+            let mut score = along * 3.0 - if along < -0.1 { 6.0 } else { 0.0 };
             let side = Vec3::new(-d.z, 0.0, d.x) * (self.half_width() * 0.9);
             for (step, off) in [(0.8f32, 0.0f32), (0.8, 1.0), (0.8, -1.0), (1.5, 0.0), (3.0, 0.0), (5.0, 0.0)] {
                 let q = self.pos + d * step + side * off;
@@ -1782,7 +1784,16 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
         let d = (*op - e.pos).length();
         if *ok == e.kind && *ost == State::Flee && *of > 0.6 && d < 10.0 && tr.herd && tr.temper != Temper::Defensive {
             e.fear = e.fear.max(0.65);
-            e.threat = e.pos * 2.0 - *op;
+            // run from the same danger as the rest of the herd (the nearest player), not from
+            // each other: that only made them run in circles
+            match np {
+                Some((_, pp, _, pd)) if pd < 32.0 => e.threat = pp,
+                _ => {
+                    if e.state != State::Flee {
+                        e.threat = e.pos * 2.0 - *op;
+                    }
+                }
+            }
         }
         if let Kind::Animal(os) = ok {
             if *ost != State::Sleep && d < 9.0 && traits(*os).prey.contains(&sp) {
@@ -1828,6 +1839,13 @@ fn animal_ai(e: &mut Ent, sp: Species, dt: f32, ctx: &Ctx, np: Option<(u32, Vec3
     e.timer -= dt;
     match e.state {
         State::Flee => {
+            // keep running away from the player who scared them while they are around
+            if let Some((_, pp, _, pd)) = np {
+                // (only if it is the player they are running from, not a fox)
+                if pd < p.fear_r * 2.5 && tr.temper != Temper::Defensive && (e.threat - pp).length() < 8.0 {
+                    e.threat = pp;
+                }
+            }
             e.flee_t -= dt;
             if e.flee_t <= 0.0 || e.stuck > 0.4 {
                 e.flee_t = 0.45;
@@ -2798,5 +2816,47 @@ mod ride_tests {
         assert!(d.iter().any(|x| x.0 == crate::survival::SILK));
         let c = crate::life::death_drops(Kind::Animal(Species::Cow), 0.5, 0.9);
         assert!(c.iter().any(|x| x.0 == crate::survival::RAW_BEEF));
+    }
+
+    #[test]
+    fn a_scared_herd_runs_away_from_the_player() {
+        use crate::world::{idx, ChunkSlot, World, CH, CW};
+        let mut w = World::new(1);
+        for cz in -4..=4 {
+            for cx in -4..=4 {
+                let mut b = vec![AIR; CW * CW * CH];
+                for z in 0..CW {
+                    for x in 0..CW {
+                        for y in 0..70 {
+                            b[idx(x, y, z)] = STONE;
+                        }
+                        b[idx(x, 69, z)] = GRASS;
+                    }
+                }
+                let mut s = ChunkSlot::new();
+                s.blocks = Some(std::sync::Arc::new(b));
+                w.chunks.insert((cx, cz), s);
+            }
+        }
+        let mut es = Ents::new();
+        let start = [Vec3::new(0.0, 70.0, 0.0), Vec3::new(2.0, 70.0, 1.0), Vec3::new(-1.5, 70.0, 2.0), Vec3::new(1.0, 70.0, -2.0), Vec3::new(-2.0, 70.0, -1.0)];
+        for p in start {
+            es.spawn_test(Kind::Animal(Species::Deer), 0, p, 0.0);
+        }
+        // the player runs at them from the -X side
+        let mut player = Vec3::new(-9.0, 70.0, 0.0);
+        for _ in 0..200 {
+            player.x += 3.0 * 0.02;
+            let players = [(0u32, player, Vec3::new(3.0, 0.0, 0.0))];
+            let ctx = Ctx { lure: &[], w: &w, players: &players, tod: 0.3, rain: 0.0, time: 0.0, hostile: false };
+            es.update(0.02, &ctx);
+        }
+        for (e, s) in es.list.iter().zip(start) {
+            let moved = e.pos - s;
+            // all of them ran off towards +X (away from the player), none circled back
+            eprintln!("{:?} -> {:?}", s, e.pos);
+            assert!(moved.x > 3.0, "a deer ran the wrong way: {:?} -> {:?}", s, e.pos);
+            assert!(e.pos.x > player.x, "a deer ended up behind the player");
+        }
     }
 }
