@@ -499,6 +499,31 @@ impl<'a> Ctx<'a> {
             // than the block; full light so they glow in the dark
             let lit = (1.0, [1.0, 1.0, 1.0]);
             let (x0, z0, y0) = (wp[0], wp[2], wp[1]);
+            // nothing to stand on: the flames lie flat on the sides of what is burning next to them
+            let below = self.block_at(x, y, z, 3);
+            if !def(below).solid {
+                let hugs = |b: u8| def(b).solid || crate::fire::burns(b).is_some();
+                let (o, lean) = (0.97, 0.12);
+                let top = y0 + 1.02;
+                let mut any = false;
+                for f in [0usize, 1, 4, 5] {
+                    if !hugs(self.block_at(x, y, z, f)) {
+                        continue;
+                    }
+                    any = true;
+                    let q = match f {
+                        0 => [[x0 + o, y0, z0 + 1.0], [x0 + o, y0, z0], [x0 + o - lean, top, z0], [x0 + o - lean, top, z0 + 1.0]],
+                        1 => [[x0 + 1.0 - o, y0, z0], [x0 + 1.0 - o, y0, z0 + 1.0], [x0 + 1.0 - o + lean, top, z0 + 1.0], [x0 + 1.0 - o + lean, top, z0]],
+                        4 => [[x0, y0, z0 + o], [x0 + 1.0, y0, z0 + o], [x0 + 1.0, top, z0 + o - lean], [x0, top, z0 + o - lean]],
+                        _ => [[x0 + 1.0, y0, z0 + 1.0 - o], [x0, y0, z0 + 1.0 - o], [x0, top, z0 + 1.0 - o + lean], [x0 + 1.0, top, z0 + 1.0 - o + lean]],
+                    };
+                    Self::quad2(vb, ib, q, tile, false, lit, 1.0, flags, 6.0, true);
+                }
+                if any {
+                    let _ = light;
+                    return;
+                }
+            }
             let top = y0 + 1.15 + ((h & 255) as f32 / 255.0) * 0.25;
             let (a, b) = (0.12, 0.88);
             let sides = [

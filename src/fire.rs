@@ -527,6 +527,16 @@ impl Stage {
             self.player.flying = true;
             self.player.yaw = 0.0;
             self.player.pitch = -0.2;
+            if std::env::var("AETHER_FIRESCENE").unwrap_or_default() == "side" {
+                // flames on the side of the trunk, up in the air
+                for p in [[x0 - 2, g + 3, z0], [x0 - 3, g + 3, z0 + 1], [x0 - 2, g + 2, z0]] {
+                    self.fire_set(p, FIRE);
+                    self.fire.schedule(p, 100);
+                }
+                self.player.pos = Vec3::new(x0 as f32 + 1.5, g as f32 + 2.2, z0 as f32 + 4.0);
+                self.player.yaw = -0.75;
+                self.player.pitch = -0.05;
+            }
         }
         // test hook: light a fire at the foot of the nearest tree
         if std::env::var("AETHER_IGNITE").is_ok() && !self.fire.tested && self.time > 3.0 {

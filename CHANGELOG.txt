@@ -1,3 +1,6 @@
+v0.30.1 - Flames on the side
+- Flames burning on the side of something (a tree trunk, a wall) with nothing under them now lie flat on that side, instead of standing in the air like a bonfire. Flames on the ground look as before
+
 v0.30.0 - Fire
 - Fire is here! Flames spread to everything that burns next to them: wood, leaves, hay, wool, thatch roofs, grass and flowers
 - Burning things don't vanish: first they burn with their own look, then they turn black with glowing embers, and when the flames die they are left charred. Logs become Charred Logs, planks Charred Planks (brittle, they can drop coal), leaves bare Scorched Leaves, hay and wool turn to ash, thatch roofs go black
