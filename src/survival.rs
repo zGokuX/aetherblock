@@ -59,9 +59,10 @@ pub const FISHING_ROD: Item = 269;
 pub const BOAT: Item = 270;
 pub const HEART_OF_MAGMA: Item = 271;
 pub const ZEPHYRITE: Item = 272;
+pub const FLINT_AND_STEEL: Item = 273;
 /// the range of items (not blocks)
 pub const FIRST_ITEM: Item = 200;
-pub const LAST_ITEM: Item = ZEPHYRITE;
+pub const LAST_ITEM: Item = FLINT_AND_STEEL;
 
 /// armour piece: (slot 0 head .. 3 feet, material 1 leather / 2 iron / 3 zephyrite, protection points)
 pub fn armor(i: Item) -> Option<(usize, u8, f32)> {
@@ -150,6 +151,7 @@ pub fn name(i: Item) -> &'static str {
         BOAT => "Boat",
         HEART_OF_MAGMA => "Heart of Magma",
         ZEPHYRITE => "Zephyrite",
+        FLINT_AND_STEEL => "Flint and Steel",
         _ => "?",
     }
 }
@@ -195,7 +197,7 @@ pub fn max_durability(i: Item) -> u16 {
     match i {
         SHIELD => return 200,
         BOW => return 180,
-        FISHING_ROD => return 64,
+        FISHING_ROD | FLINT_AND_STEEL => return 64,
         _ => {}
     }
     match tool(i).1 {
@@ -207,7 +209,7 @@ pub fn max_durability(i: Item) -> u16 {
 }
 
 pub fn stack_max(i: Item) -> u16 {
-    if tool(i).0 != Tool::None || i == SADDLE || i == MAP || i == COMPASS || armor(i).is_some() || matches!(i, SHIELD | BOW | FISHING_ROD | BOAT | HEART_OF_MAGMA) {
+    if tool(i).0 != Tool::None || i == SADDLE || i == MAP || i == COMPASS || armor(i).is_some() || matches!(i, SHIELD | BOW | FISHING_ROD | BOAT | HEART_OF_MAGMA | FLINT_AND_STEEL) {
         1
     } else {
         64
@@ -287,6 +289,7 @@ pub fn sprite_tile(i: Item) -> Option<u8> {
         BOAT => 59,
         HEART_OF_MAGMA => 60,
         ZEPHYRITE => 61,
+        FLINT_AND_STEEL => 62,
         _ => return None,
     };
     let _ = base;
@@ -318,7 +321,13 @@ fn mining(b: BlockId) -> (Tool, u8, f32) {
         CHAIR | BED_HEAD | BED_FOOT => (Tool::Axe, 0, 0.4),
         DOOR..=DOOR_LAST => (Tool::Axe, 0, 1.2),
         CHEST => (Tool::Axe, 0, 2.0),
-        CHARRED_LOG | DEAD_LOG => (Tool::Axe, 0, 1.6),
+        DEAD_LOG => (Tool::Axe, 0, 1.6),
+        CHARRED_LOG => (Tool::Axe, 0, 0.9),
+        // burnt wood is brittle
+        CHARRED_PLANKS => (Tool::Axe, 0, 0.6),
+        SCORCHED_LEAVES => (Tool::None, 0, 0.1),
+        SMOLDER_LOG | SMOLDER_PLANKS => (Tool::Axe, 0, 0.8),
+        FIRE => (Tool::None, 0, 0.0),
         DEAD_LEAVES => (Tool::None, 0, 0.2),
         DEAD_GRASS => (Tool::Shovel, 0, 0.6),
         ASH => (Tool::Shovel, 0, 0.5),
@@ -398,7 +407,23 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
                 vec![]
             }
         }
-        WITHERED_GRASS => vec![],
+        WITHERED_GRASS | FIRE => vec![],
+        // charcoal is what's left of burnt wood
+        CHARRED_PLANKS | SMOLDER_PLANKS => {
+            if r < 0.35 {
+                one(COAL)
+            } else {
+                vec![]
+            }
+        }
+        SMOLDER_LOG => one(CHARRED_LOG as Item),
+        SCORCHED_LEAVES => {
+            if r < 0.1 {
+                one(STICK)
+            } else {
+                vec![]
+            }
+        }
         STONE | DEEPSLATE => one(COBBLE as Item),
         COAL_ORE => one(COAL),
         // ores have to be smelted in a furnace
@@ -732,6 +757,7 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { out: BOW, count: 1, inputs: &[(STICK, 3), (SILK, 3)] },
     Recipe { out: ARROW, count: 4, inputs: &[(STICK, 1), (FEATHER, 1)] },
     Recipe { out: FISHING_ROD, count: 1, inputs: &[(STICK, 3), (SILK, 2)] },
+    Recipe { out: FLINT_AND_STEEL, count: 1, inputs: &[(IRON_INGOT, 1), (GRAVEL as Item, 1)] },
     Recipe { out: BOAT, count: 1, inputs: &[(PL, 5)] },
     Recipe { out: PORTAL as Item, count: 1, inputs: &[(HEART_OF_MAGMA, 1), (AETHER_SHARD, 8), (OBSIDIAN as Item, 4)] },
 ];
@@ -808,11 +834,13 @@ pub struct Vitals {
     pub fall_peak: f32,
     pub airborne: bool,
     pub tick: f32,
+    /// seconds the player keeps burning after leaving the flames
+    pub burn: f32,
 }
 
 impl Vitals {
     pub fn new() -> Vitals {
-        Vitals { health: MAX_HEALTH, air: MAX_AIR, since_hurt: 99.0, hurt_flash: 0.0, dead: false, fall_peak: 0.0, airborne: false, tick: 0.0 }
+        Vitals { health: MAX_HEALTH, air: MAX_AIR, since_hurt: 99.0, hurt_flash: 0.0, dead: false, fall_peak: 0.0, airborne: false, tick: 0.0, burn: 0.0 }
     }
     /// returns true when this damage killed the player
     pub fn damage(&mut self, amount: f32) -> bool {

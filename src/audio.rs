@@ -31,6 +31,8 @@ pub enum Sfx {
     Snore(u8),
     /// eerie sounds of the deep caves: 0 a low moan, 1 a distant rockfall, 2 a breathy echo
     Cave,
+    /// burning wood: soft roar with pops and snaps
+    Crackle,
 }
 
 /// animal voices
@@ -718,6 +720,29 @@ fn hiss() -> Vec<f32> {
     o
 }
 
+fn crackle(seed: u32) -> Vec<f32> {
+    let mut r = Rng(seed * 7919 + 3);
+    let len = 1.6;
+    let mut o = buf(len);
+    // the low roar of the flames
+    for i in 0..o.len() {
+        let t = i as f32 / SR;
+        let fade = (t / 0.25).min(1.0) * ((len - t) / 0.35).clamp(0.0, 1.0);
+        o[i] = r.n() * 0.18 * fade;
+    }
+    filt(&mut o, 0, 700.0, 0.7);
+    // snaps and pops of the wood
+    for _ in 0..22 {
+        let at = r.f() * (len - 0.05);
+        let amp = 0.3 + r.f() * 0.9;
+        let l = 0.002 + r.f() * 0.004;
+        micro(&mut o, &mut r, at, l, amp);
+    }
+    filt(&mut o, 1, 120.0, 0.7);
+    normalize(&mut o, 0.5);
+    o
+}
+
 fn land() -> Vec<f32> {
     let mut o = impact(Mat::Dirt, 77, 0.7, 0.4, 0.8, 0.6, 2.0);
     filt(&mut o, 0, 1500.0, 0.7);
@@ -1342,6 +1367,9 @@ fn synth_all(tx: std::sync::mpsc::Sender<(Key, Vec<u8>)>) {
     }
     send(Key::Sfx(Sfx::Whoosh, 0), whoosh());
     send(Key::Sfx(Sfx::Hiss, 0), hiss());
+    for v in 0..3u8 {
+        send(Key::Sfx(Sfx::Crackle, v), crackle(v as u32));
+    }
     send(Key::Sfx(Sfx::Pop, 0), pop());
     send(Key::Sfx(Sfx::Hurt, 0), hurt());
     send(Key::Sfx(Sfx::DoorOpen, 0), door_open());
@@ -1509,7 +1537,7 @@ impl Audio {
         let variants = match s {
             Sfx::Step(_) => 4,
             Sfx::Break(_) | Sfx::Place(_) => 4,
-            Sfx::Swim | Sfx::Drip | Sfx::Thunder => 3,
+            Sfx::Swim | Sfx::Drip | Sfx::Thunder | Sfx::Crackle => 3,
             Sfx::Babble(_) => 4,
             Sfx::Snore(_) => 2,
             _ => 1,

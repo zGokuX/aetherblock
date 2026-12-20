@@ -190,7 +190,19 @@ pub const BLOOM0: BlockId = 190; // violet, azure, gold glowing flowers
 pub const XMAS_LEAVES: BlockId = 193;
 /// a wrapped present: open it like a chest
 pub const GIFT: BlockId = 194;
-pub const NUM_BLOCKS: usize = 195;
+// fire (see fire.rs)
+/// flames: burn on whatever is next to them
+pub const FIRE: BlockId = 195;
+/// planks after a fire: black, cracked and fragile
+pub const CHARRED_PLANKS: BlockId = 196;
+/// what is left of leaves after a fire: bare black twigs
+pub const SCORCHED_LEAVES: BlockId = 197;
+/// a log in the middle of burning: turning black, glowing embers
+pub const SMOLDER_LOG: BlockId = 198;
+/// planks in the middle of burning
+pub const SMOLDER_PLANKS: BlockId = 199;
+/// (block ids stop below 200: from there on they are items)
+pub const NUM_BLOCKS: usize = 200;
 
 pub fn is_stairs(b: BlockId) -> bool {
     (STAIRS0..=STAIRS_LAST).contains(&b)
@@ -441,7 +453,13 @@ pub mod t {
     pub const XMAS_LEAVES: u8 = 223;
     pub const GIFT_SIDE: u8 = 224;
     pub const GIFT_TOP: u8 = 225;
-    pub const NUM_TILES: usize = 226;
+    pub const FIRE: u8 = 226;
+    pub const SMOLDER_LOG: u8 = 227;
+    pub const SMOLDER_LOG_TOP: u8 = 228;
+    pub const SMOLDER_PLANKS: u8 = 229;
+    pub const CHARRED_PLANKS: u8 = 230;
+    pub const SCORCHED_LEAVES: u8 = 231;
+    pub const NUM_TILES: usize = 232;
 }
 
 use Shape::*;
@@ -635,6 +653,11 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Golden Lumen Bloom", Cross, [t::BLOOM0 + 2; 3], false, false, 9, 0, true),
     d("Festive Fir", Cube, [t::XMAS_LEAVES; 3], true, false, 6, 1, true),
     d("Present", Cube, [t::GIFT_TOP, t::GIFT_SIDE, t::GIFT_TOP], true, true, 0, 0, false),
+    BlockDef { placeable: false, ..d("Fire", Cross, [t::FIRE; 3], false, false, 15, 0, true) },
+    d("Charred Planks", Cube, [t::CHARRED_PLANKS; 3], true, true, 0, 0, false),
+    d("Scorched Leaves", Cube, [t::SCORCHED_LEAVES; 3], true, false, 0, 0, false),
+    BlockDef { placeable: false, ..d("Burning Log", Cube, [t::SMOLDER_LOG_TOP, t::SMOLDER_LOG, t::SMOLDER_LOG_TOP], true, true, 7, 0, false) },
+    BlockDef { placeable: false, ..d("Burning Planks", Cube, [t::SMOLDER_PLANKS; 3], true, true, 7, 0, false) },
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -692,6 +715,8 @@ pub fn light_color(id: BlockId) -> [f32; 3] {
         AETHER_LEAVES => [0.35, 0.9, 1.0],
         GLOW_SHROOM | GLOW_VINES => [0.3, 1.0, 0.78],
         MAGMA => [1.0, 0.4, 0.1],
+        FIRE => [1.0, 0.62, 0.25],
+        SMOLDER_LOG | SMOLDER_PLANKS => [1.0, 0.42, 0.12],
         AMETHYST => [0.75, 0.4, 1.0],
         _ => [1.0, 0.8, 0.6],
     }
@@ -733,7 +758,9 @@ pub fn material(id: BlockId) -> Mat {
         DEAD_GRASS | WITHERED_GRASS => Mat::Grass,
         ASH => Mat::Sand,
         CHARRED_LOG | DEAD_LOG | CHEST | ANCIENT_CHEST => Mat::Wood,
-        DEAD_LEAVES => Mat::Leaves,
+        DEAD_LEAVES | SCORCHED_LEAVES => Mat::Leaves,
+        CHARRED_PLANKS | SMOLDER_LOG | SMOLDER_PLANKS => Mat::Wood,
+        FIRE => Mat::Grass,
         OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH | DOOR..=DOOR_LAST => Mat::Wood,
         106..=111 => Mat::Grass,
         ROOF0..=ROOF_LAST | CHIMNEY | CHIMNEY_TOP => Mat::Stone,
@@ -754,7 +781,7 @@ pub fn def(id: BlockId) -> &'static BlockDef {
 
 /// Tiles whose pixels glow by themselves (fullbright in the shader)
 pub fn tile_emissive(tile: u8) -> bool {
-    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL | t::CAP0 | 218 | 219 | t::BLOOM0 | 221 | 222 | t::MOSS_PINK | t::MOSS_TEAL)
+    matches!(tile, t::MAGMA | t::AMETHYST | t::CRYSTAL | t::LANTERN | t::LANTERN_TOP | t::AETHER_ORE | t::GLOW_SHROOM | t::TORCH | t::LAVA | t::GLOW_VINES | t::CRYSTAL_SHARD | t::FURNACE_LIT | t::PORTAL | t::CAP0 | 218 | 219 | t::BLOOM0 | 221 | 222 | t::MOSS_PINK | t::MOSS_TEAL | t::FIRE | t::SMOLDER_LOG | t::SMOLDER_LOG_TOP | t::SMOLDER_PLANKS)
 }
 
 /// Default hotbar

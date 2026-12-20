@@ -1475,6 +1475,116 @@ pub fn build() -> (Vec<u8>, Vec<u8>) {
         }
         m
     };
+    // ---- fire
+    tiles[t::FIRE as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        // tongues of flame: each column has its own height, the core is white-yellow
+        for x in 0..TILE {
+            let wave = (x as f32 * 1.7).sin() * 2.2 + (x as f32 * 0.6 + 1.0).sin() * 1.6;
+            let h = (9.0 + wave + hash(x as i32, 0, 971) * 4.0).clamp(4.0, 15.5);
+            let edge = (x as f32 - 7.5).abs() / 8.0;
+            let h = h * (1.0 - edge * edge * 0.55);
+            for y in 0..TILE {
+                let up = (TILE - 1 - y) as f32; // 0 at the bottom
+                if up > h {
+                    continue;
+                }
+                let k = up / h; // 0 base .. 1 tip
+                let core = 1.0 - ((x as f32 - 7.5).abs() / 6.0).min(1.0);
+                let c = if k < 0.3 * (0.6 + core) {
+                    lerp(rgb(0xfff6c0), rgb(0xffd050), k * 2.0)
+                } else if k < 0.7 {
+                    lerp(rgb(0xffb030), rgb(0xf06018), (k - 0.3) / 0.4)
+                } else {
+                    lerp(rgb(0xe84a12), rgb(0xa82008), (k - 0.7) / 0.3)
+                };
+                let n = 0.9 + hash(x as i32, y as i32, 972) * 0.2;
+                m[y][x] = px(mul(c, n), 255);
+            }
+        }
+        // a few loose sparks above the flames
+        for k in 0..5 {
+            let x = (hash(k, 1, 973) * 15.0) as usize;
+            let y = (hash(k, 2, 974) * 5.0) as usize;
+            if m[y][x][3] == 0 {
+                m[y][x] = px(rgb(0xffc040), 255);
+            }
+        }
+        m
+    };
+    // burning: the wood goes black from the edges, embers glow in the cracks
+    let smoulder = |src: &Tile, seed: u32| -> Tile {
+        let mut m = *src;
+        for y in 0..TILE {
+            for x in 0..TILE {
+                if m[y][x][3] == 0 {
+                    continue;
+                }
+                let c = [m[y][x][0] as f32, m[y][x][1] as f32, m[y][x][2] as f32];
+                let n = hash(x as i32, y as i32, seed);
+                let crack = hash(x as i32 / 2, y as i32 + (x as i32 / 3), seed + 1);
+                let dark = mul(lerp(c, rgb(0x1a1210), 0.82), 0.55 + n * 0.25);
+                m[y][x] = if crack > 0.86 {
+                    px(lerp(rgb(0xff8a20), rgb(0xffd060), n), 255)
+                } else if crack > 0.8 {
+                    px(rgb(0xb8300c), 255)
+                } else {
+                    px(dark, 255)
+                };
+            }
+        }
+        m
+    };
+    tiles[t::SMOLDER_LOG as usize] = smoulder(&tiles[t::OAK_LOG as usize], 975);
+    tiles[t::SMOLDER_LOG_TOP as usize] = smoulder(&tiles[t::LOG_TOP as usize], 976);
+    tiles[t::SMOLDER_PLANKS as usize] = smoulder(&tiles[t::PLANKS as usize], 977);
+    // after the fire: black charcoal planks with the typical blocky cracks
+    tiles[t::CHARRED_PLANKS as usize] = {
+        let mut m = tiles[t::PLANKS as usize];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let c = [m[y][x][0] as f32, m[y][x][1] as f32, m[y][x][2] as f32];
+                let n = hash(x as i32, y as i32, 978);
+                let mut d = mul(lerp(c, rgb(0x1c1816), 0.85), 0.7 + n * 0.35);
+                // alligator cracks: short dark lines on a grid
+                if (x + (y / 4) * 3) % 5 == 0 || y % 4 == 3 {
+                    d = mul(d, 0.45);
+                }
+                if hash(x as i32, y as i32, 979) > 0.97 {
+                    d = rgb(0x5a5450);
+                }
+                m[y][x] = px(d, 255);
+            }
+        }
+        m
+    };
+    // scorched leaves: bare black twigs and a few curled brown leaves
+    tiles[t::SCORCHED_LEAVES as usize] = {
+        let mut m = [[[0u8; 4]; TILE]; TILE];
+        for k in 0..16 {
+            // twigs: short diagonal strokes
+            let (mut x, mut y) = ((hash(k, 3, 980) * 15.0) as i32, (hash(k, 5, 981) * 15.0) as i32);
+            let (dx, dy) = if hash(k, 7, 982) > 0.5 { (1, 1) } else { (1, -1) };
+            for _ in 0..(4 + (hash(k, 9, 983) * 5.0) as i32) {
+                if (0..16).contains(&x) && (0..16).contains(&y) {
+                    m[y as usize][x as usize] = px(mul(rgb(0x241e1a), 0.8 + hash(x, y, 984) * 0.4), 255);
+                }
+                x += dx;
+                if hash(x, k, 985) > 0.4 {
+                    y += dy;
+                }
+            }
+        }
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let n = hash(x as i32, y as i32, 986);
+                if m[y][x][3] == 0 && n > 0.8 {
+                    m[y][x] = px(if n > 0.93 { rgb(0x4a3220) } else { rgb(0x2a2420) }, 255);
+                }
+            }
+        }
+        m
+    };
     tiles[t::BLOOM0 as usize + 1] = plant(0x3a8a7a, Some(0x5ad0ff), 948);
     tiles[t::BLOOM0 as usize + 2] = plant(0x3a8a7a, Some(0xffd04a), 949);
     // ---- armour worn on characters
@@ -1758,6 +1868,24 @@ fn item_sprites() -> Vec<[[[u8; 4]; TILE]; TILE]> {
         "................",
         "................",
         "................",
+        "................",
+    ];
+    const FLINT: [&str; 16] = [
+        "................",
+        "................",
+        "...emmmmmmd.....",
+        "..emddddddmd....",
+        "..md......dm....",
+        "..md......dm....",
+        "..md......dm....",
+        "..dmd....dmd....",
+        "...dmmmmmmd.....",
+        "................",
+        ".........FFF....",
+        "........FFffF...",
+        ".......FffffF...",
+        ".......Fffff....",
+        "........fff.....",
         "................",
     ];
     const SHARD: [&str; 16] = [
@@ -2337,6 +2465,7 @@ fn item_sprites() -> Vec<[[[u8; 4]; TILE]; TILE]> {
         draw(&BOAT, wood, &[]),
         draw(&HEART, (0xe8501a, 0x7a1a08, 0xffd060), &[('w', 0xffe890)]),
         draw(&SHARD, (0x5ae8ff, 0x1a8aa8, 0xe0ffff), &[]),
+        draw(&FLINT, iron, &[('f', 0x2e2e34), ('F', 0x5c5c66)]),
     ]
 }
 

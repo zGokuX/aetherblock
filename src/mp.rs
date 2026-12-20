@@ -774,7 +774,7 @@ impl Stage {
                     if budget != Some(true) {
                         continue;
                     }
-                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_door(id) || is_roof(id) || id == WHEAT_0 || id == CARROT_0 || is_farmland(id) || is_stairs(id) || is_wall(id) || id == GRAVE || id == PORTAL);
+                    let ok_id = (id as usize) < NUM_BLOCKS && (id == AIR || def(id).placeable || is_door(id) || is_roof(id) || id == WHEAT_0 || id == CARROT_0 || is_farmland(id) || is_stairs(id) || is_wall(id) || id == GRAVE || id == PORTAL || id == FIRE);
                     let near = m.players.get(&from).map(|p| (Vec3::from(p.st.pos) - Vec3::new(x as f32, y as f32, z as f32)).length() < 12.0).unwrap_or(false);
                     if ok_id && near && self.world.block(x, y, z) != BEDROCK {
                         let old = self.world.block(x, y, z);
@@ -783,6 +783,7 @@ impl Stage {
                                 self.ents.events.push(crate::entities::Ev::Broke(Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5)));
                             }
                             self.fluids.notify(&self.world, [x, y, z]);
+                            self.fire.notify(&self.world, [x, y, z]);
                             let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
                             if id == AIR && old != AIR {
                                 self.spawn_break_particles([x, y, z], old);

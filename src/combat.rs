@@ -222,6 +222,7 @@ impl Stage {
         let mut shots = std::mem::take(&mut self.gear.shots);
         let mut hits: Vec<(u32, f32, Vec3)> = Vec::new();
         let mut burst: Vec<Vec3> = Vec::new();
+        let mut kindle: Vec<[i32; 3]> = Vec::new();
         let mut hurt_me: Vec<(f32, Vec3)> = Vec::new();
         let mut picked = 0;
         for s in shots.iter_mut() {
@@ -266,6 +267,9 @@ impl Stage {
                 if def(b).solid || (s.kind == FIREBALL && is_water(b)) {
                     if s.kind == FIREBALL {
                         burst.push(s.pos);
+                        if !is_water(b) {
+                            kindle.push([s.pos.x.floor() as i32, s.pos.y.floor() as i32, s.pos.z.floor() as i32]);
+                        }
                         if (s.pos - (me + Vec3::new(0.0, 0.9, 0.0))).length() < 2.2 {
                             hurt_me.push((s.dmg * 0.6, s.pos));
                         }
@@ -301,6 +305,14 @@ impl Stage {
         for (id, dmg, from) in hits {
             self.hit_entity(id, dmg, from);
             self.achieve(crate::quests::ach::BOW);
+        }
+        // fireballs set fire to what they hit (the host runs the fire)
+        if self.mp_role() != Some(Role::Client) {
+            for c in kindle {
+                if self.rand() < 0.6 {
+                    self.ignite(c);
+                }
+            }
         }
         for p in burst {
             self.fire_burst(p);

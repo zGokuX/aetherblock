@@ -42,12 +42,44 @@ impl Stage {
             self.hurt(fall_dmg, "fell from a high place");
         }
 
+        // fire: standing in flames sets you alight for a few seconds (water puts it out)
+        let pp = self.player.pos;
+        let mut in_fire = false;
+        for (dx, dz) in [(0.0, 0.0), (0.3, 0.0), (-0.3, 0.0), (0.0, 0.3), (0.0, -0.3)] {
+            for dy in [0.1, 1.0] {
+                if self.world.block((pp.x + dx).floor() as i32, (pp.y + dy).floor() as i32, (pp.z + dz).floor() as i32) == FIRE {
+                    in_fire = true;
+                }
+            }
+        }
+        if in_fire || self.player.in_lava {
+            self.vit.burn = 4.0;
+        }
+        if self.player.in_water {
+            self.vit.burn = 0.0;
+        }
+        self.vit.burn = (self.vit.burn - dt).max(0.0);
+        if self.vit.burn > 0.0 && self.cfg.particles && self.particles.len() < 6500 {
+            for _ in 0..2 {
+                let at = pp + Vec3::new((self.rand() - 0.5) * 0.7, self.rand() * 1.7, (self.rand() - 0.5) * 0.7);
+                let v = Vec3::new((self.rand() - 0.5) * 0.4, 1.2 + self.rand(), (self.rand() - 0.5) * 0.4);
+                let mut pt = crate::Particle::new(at, v, 0.35 + self.rand() * 0.3, 0.07 + self.rand() * 0.06, [3.0, 1.3 + self.rand() * 0.7, 0.25, 1.0]);
+                pt.gravity = -1.0;
+                pt.glow = true;
+                self.particles.push(pt);
+            }
+        }
+
         // standing in lava / touching cactus, ticks twice a second
         self.vit.tick -= dt;
         if self.vit.tick <= 0.0 {
             self.vit.tick = 0.5;
             if self.player.in_lava {
                 self.hurt(3.0, "tried to swim in lava");
+            } else if in_fire {
+                self.hurt(1.0, "burned to death");
+            } else if self.vit.burn > 0.0 {
+                self.hurt(0.5, "burned to death");
             }
             let pp = self.player.pos;
             let mut cactus = false;

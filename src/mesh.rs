@@ -494,6 +494,27 @@ impl<'a> Ctx<'a> {
             flags += F_WAVE;
         }
         let h = crate::terrain::hash2(wp[0] as i32 + wp[1] as i32 * 31, wp[2] as i32, 1234);
+        if id == FIRE {
+            // a ring of flames just inside the block's sides plus two crossed sheets, a bit taller
+            // than the block; full light so they glow in the dark
+            let lit = (1.0, [1.0, 1.0, 1.0]);
+            let (x0, z0, y0) = (wp[0], wp[2], wp[1]);
+            let top = y0 + 1.15 + ((h & 255) as f32 / 255.0) * 0.25;
+            let (a, b) = (0.12, 0.88);
+            let sides = [
+                [[x0 + a, y0, z0], [x0 + a, y0, z0 + 1.0], [x0 + a + 0.05, top, z0 + 1.0], [x0 + a + 0.05, top, z0]],
+                [[x0 + b, y0, z0 + 1.0], [x0 + b, y0, z0], [x0 + b - 0.05, top, z0], [x0 + b - 0.05, top, z0 + 1.0]],
+                [[x0 + 1.0, y0, z0 + a], [x0, y0, z0 + a], [x0, top, z0 + a + 0.05], [x0 + 1.0, top, z0 + a + 0.05]],
+                [[x0, y0, z0 + b], [x0 + 1.0, y0, z0 + b], [x0 + 1.0, top, z0 + b - 0.05], [x0, top, z0 + b - 0.05]],
+            ];
+            for (k, q) in sides.iter().enumerate() {
+                Self::quad2(vb, ib, *q, tile, k % 2 == 1, lit, 1.0, flags, 6.0, true);
+            }
+            Self::quad2(vb, ib, [[x0 + 0.1, y0, z0 + 0.1], [x0 + 0.9, y0, z0 + 0.9], [x0 + 0.9, top, z0 + 0.9], [x0 + 0.1, top, z0 + 0.1]], tile, false, lit, 1.0, flags, 6.0, true);
+            Self::quad2(vb, ib, [[x0 + 0.1, y0, z0 + 0.9], [x0 + 0.9, y0, z0 + 0.1], [x0 + 0.9, top, z0 + 0.1], [x0 + 0.1, top, z0 + 0.9]], tile, true, lit, 1.0, flags, 6.0, true);
+            let _ = light;
+            return;
+        }
         let small = matches!(id, TORCH);
         let (jx, jz) = if small || id == STALACTITE || id == STALAGMITE {
             (0.0, 0.0)

@@ -13,6 +13,7 @@ mod mp;
 mod net;
 mod models;
 mod fluids;
+mod fire;
 mod mesh;
 mod player;
 mod render;
@@ -299,6 +300,7 @@ struct Stage {
     skins: HashMap<SkinKey, (TextureId, Arc<character::Skin>)>,
     pub ents: entities::Ents,
     pub farm: farming::Farm,
+    pub fire: fire::Fire,
     pub social_loaded: bool,
     pub friends_back: Screen,
     pub friend_sel: Option<String>,
@@ -590,6 +592,7 @@ impl Stage {
             skins: HashMap::new(),
             ents: entities::Ents::new(),
             farm: Default::default(),
+            fire: Default::default(),
             social_loaded: false,
             friends_back: Screen::Title,
             friend_sel: None,
@@ -864,6 +867,7 @@ impl Stage {
         self.world = World::new(seed);
         self.workers = Workers::new(self.tgen.clone());
         self.fluids = fluids::Fluids::new();
+        self.fire.reset();
         self.ents.clear();
         self.doors = doors::Doors::default();
         self.chests = chests::Chests::default();
@@ -1672,6 +1676,12 @@ impl Stage {
         if self.ent_interact(place) {
             return;
         }
+        if place && self.held_item() == survival::FLINT_AND_STEEL {
+            if self.gear.rmb_fresh {
+                self.strike_flint();
+            }
+            return;
+        }
         if place && self.held_item() == survival::BOAT {
             if self.gear.rmb_fresh {
                 self.place_boat();
@@ -2033,6 +2043,7 @@ impl Stage {
         if self.world.set(x, y, z, id) {
             self.mp_local_set([x, y, z], id);
             self.fluids.notify(&self.world, [x, y, z]);
+            self.fire.notify(&self.world, [x, y, z]);
         }
     }
 
@@ -3072,6 +3083,7 @@ impl EventHandler for Stage {
         self.friends_test_hook();
         self.map_tick();
         self.farm_tick();
+        self.fire_tick(dt);
         self.furnace_tick(dt);
         self.entity_voices(dt);
         if self.spawned {

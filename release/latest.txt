@@ -1,13 +1,24 @@
-version=0.29.0
-file=AetherBlock-0.29.0-Windows.exe
-size=5204992
+version=0.30.0
+file=AetherBlock-0.30.0-Windows.exe
+size=5309952
 launcher=15
 launcher_file=AetherBlock-Launcher-15-Windows.exe
-file_linux=AetherBlock-0.29.0-Linux
-size_linux=5421304
+file_linux=AetherBlock-0.30.0-Linux
+size_linux=5372424
 launcher_linux=15
 launcher_file_linux=AetherBlock-Launcher-15-Linux
 ---
+v0.30.0 - Fire
+- Fire is here! Flames spread to everything that burns next to them: wood, leaves, hay, wool, thatch roofs, grass and flowers
+- Burning things don't vanish: first they burn with their own look, then they turn black with glowing embers, and when the flames die they are left charred. Logs become Charred Logs, planks Charred Planks (brittle, they can drop coal), leaves bare Scorched Leaves, hay and wool turn to ash, thatch roofs go black
+- Small wooden things (fences, chairs, tables, doors, beds, wooden stairs and slabs) are eaten by the flames
+- The ground under a fire is left as bare dirt
+- Lava sets fire to wood and plants close to it, and the fireballs of the Cinderlings and the Magma Warden set things alight
+- New item: Flint and Steel (1 iron ingot + 1 gravel), right click to light a fire
+- Rain and water put fires out (hiss!); a fire with nothing left to burn dies down
+- Standing in flames or lava sets you on fire for a few seconds: jump in water to put it out. Animals and monsters get burnt too
+- Flames light up the night, with embers, smoke and crackling sounds
+
 v0.29.0 - Christmas event
 - From 24 December 00:00 to 31 December 23:59 (Italian time) the Christmas event starts and ends by itself, no update needed (the dates come from the AetherBlock server, so a wrong PC clock doesn't matter)
 - Every village has a decorated Christmas tree with baubles and a gold star on top of its well
