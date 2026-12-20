@@ -43,6 +43,7 @@ mod friends;
 mod combat;
 mod quests;
 mod outdoors;
+mod textedit;
 mod aether;
 mod profile;
 mod shots;
@@ -4218,6 +4219,7 @@ impl EventHandler for Stage {
     }
 
     fn mouse_button_down_event(&mut self, b: MouseButton, x: f32, y: f32) {
+        self.text_edit_click();
         self.mouse = (x, y);
         if self.lfix.is_some() {
             self.launcher_fix_click(x, y);
@@ -4331,9 +4333,11 @@ impl EventHandler for Stage {
     }
 
     fn char_event(&mut self, c: char, _m: KeyMods, _repeat: bool) {
-        if c.is_control() {
+        // (AltGr on Windows reports Ctrl+Alt: those letters are typed normally)
+        if c.is_control() || ((_m.ctrl || _m.logo) && !_m.alt) {
             return;
         }
+        self.text_edit_char(c);
         if self.waypoint_char(c) {
             return;
         }
@@ -4369,6 +4373,9 @@ impl EventHandler for Stage {
 
     fn key_down_event(&mut self, k: KeyCode, _m: KeyMods, repeat: bool) {
         if self.lfix.is_some() {
+            return;
+        }
+        if self.text_edit_key(k, _m) {
             return;
         }
         if self.waypoint_key(k) {

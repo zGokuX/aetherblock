@@ -1,13 +1,20 @@
-version=0.31.0
-file=AetherBlock-0.31.0-Windows.exe
-size=5462016
+version=0.31.1
+file=AetherBlock-0.31.1-Windows.exe
+size=5465600
 launcher=16
 launcher_file=AetherBlock-Launcher-16-Windows.exe
-file_linux=AetherBlock-0.31.0-Linux
-size_linux=5664904
+file_linux=AetherBlock-0.31.1-Linux
+size_linux=5572808
 launcher_linux=16
 launcher_file_linux=AetherBlock-Launcher-16-Linux
 ---
+v0.31.1 - Copy and paste
+- Every text field of the game (chat, world name and seed, join code / address, friend name, messages, waypoint names) now understands:
+  Ctrl+A select all (the text turns blue), Ctrl+C copy, Ctrl+X cut, Ctrl+V paste
+- With the text selected, typing replaces it and Backspace / Delete clears it
+- Pasted text follows the same rules as typing (allowed letters, maximum length)
+- Letters typed with AltGr (like @ and # on Italian keyboards) still work
+
 v0.31.0 - New biomes
 - Redwood Giants: huge redwoods with 2x2 red trunks, buttress roots and tall narrow crowns, ferns on the ground
 - Plum Grove: trees with heavy dark-purple crowns over golden grass strewn with fallen petals

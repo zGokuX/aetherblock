@@ -321,6 +321,10 @@ impl Stage {
             centered(b, "Name this place:", w * 0.5, y + 6.0 * sc, ts, [0.6, 0.95, 1.0, 1.0]);
             b.rect(x + 8.0 * sc, y + 18.0 * sc, bw - 16.0 * sc, 14.0 * sc, [0.05, 0.05, 0.1, 0.9]);
             let cur = if (self.time * 2.0) as i64 % 2 == 0 { "_" } else { "" };
+            if crate::textedit::selected() && !s.is_empty() {
+                let u = sc.max(1.0);
+                b.rect(x + 11.0 * sc, y + 20.0 * sc, Batch::text_width(s, u) + 2.0 * u, 9.0 * u, [0.2, 0.45, 0.95, 0.75]);
+            }
             b.text_s(&format!("{}{}", s, cur), x + 12.0 * sc, y + 21.0 * sc, sc.max(1.0), [1.0, 1.0, 1.0, 1.0]);
             centered(b, "Enter: save (shared with friends)   Esc: cancel", w * 0.5, y + bh + 4.0 * sc, ts, [0.9, 0.9, 1.0, 0.75]);
         }

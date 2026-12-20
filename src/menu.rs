@@ -1168,6 +1168,9 @@ fn draw_items(st: &Stage, b: &mut Batch) {
                 if value.is_empty() && !*focused {
                     b.text_s(hint, it.x + 6.0 * u, ty, u, [0.6, 0.6, 0.7, 0.8]);
                 } else {
+                    if *focused && crate::textedit::selected() && !value.is_empty() {
+                        b.rect(it.x + 5.0 * u, ty - u, Batch::text_width(value, u) + 2.0 * u, 9.0 * u, [0.2, 0.45, 0.95, 0.75]);
+                    }
                     b.text_s(value, it.x + 6.0 * u, ty, u, [1.0, 1.0, 1.0, 1.0]);
                     if *focused && (now_ms() / 500) % 2 == 0 {
                         let cx = it.x + 6.0 * u + Batch::text_width(value, u) + u;
@@ -1471,6 +1474,9 @@ fn draw_chat(st: &Stage, ui: &mut Batch, bottom: f32) {
         let bw = st.screen_size.0 * 0.45;
         ui.rect(x - 3.0, y - 2.0, bw, lh + 4.0, [0.0, 0.0, 0.0, 0.6]);
         let caret = if (now_ms() / 500) % 2 == 0 { "_" } else { "" };
+        if crate::textedit::selected() && !st.chat_input.is_empty() {
+            ui.rect(x + Batch::text_width("> ", s) - s, y - s, Batch::text_width(&st.chat_input, s) + 2.0 * s, 9.0 * s, [0.2, 0.45, 0.95, 0.75]);
+        }
         ui.text_s(&format!("> {}{}", st.chat_input, caret), x, y, s, [1.0, 1.0, 1.0, 1.0]);
         y -= lh + 6.0;
     }
