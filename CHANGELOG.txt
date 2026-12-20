@@ -1,3 +1,7 @@
+v0.31.3 - Steady sky
+- Fixed the sky, moon, stars and aurora shaking slightly while walking (worse the farther you were from spawn)
+- The spots on the moon now stay fixed on its face instead of crawling as it moves
+
 v0.31.2 - Wall torches
 - A torch placed on the side of a block now hangs on the wall, leaning out from it
 - A torch placed where there is nothing below sticks to the nearest wall

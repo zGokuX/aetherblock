@@ -3515,7 +3515,7 @@ impl EventHandler for Stage {
             self.ctx.apply_pipeline(&self.pipes.sky);
             self.ctx.apply_bindings(&Bindings { vertex_buffers: vec![self.tri_buf.0], index_buffer: self.tri_buf.1, images: vec![] });
             let (h2, z2) = (mix3(hor, fog_col, cave), mix3(zen, fog_col, cave));
-            let su = SkyU { inv_vp: mat(vp_gpu.inverse()), cam: [eye_r.x, eye_r.y, eye_r.z, t], sun: [sun.x, sun.y, sun.z, day * (1.0 - cave)], hor: [h2.x, h2.y, h2.z, self.rain_local], zen: [z2.x, z2.y, z2.z, 1.0] };
+            let su = SkyU { inv_vp: mat((proj * Mat4::look_to_rh(Vec3::ZERO, dir, Vec3::Y)).inverse()), cam: [eye_r.x, eye_r.y, eye_r.z, t], sun: [sun.x, sun.y, sun.z, day * (1.0 - cave)], hor: [h2.x, h2.y, h2.z, self.rain_local], zen: [z2.x, z2.y, z2.z, 1.0] };
             self.ctx.apply_uniforms(UniformsSource::table(&su));
             self.ctx.draw(0, 3, 1);
         }

@@ -399,9 +399,10 @@ float fbm(vec2 p) {
     return s;
 }
 void main() {
+    // inv_vp has no translation: a point on the near plane is already the view direction
+    // (subtracting near and far points lost precision and made the sky shake while walking)
     vec4 a = inv_vp * vec4(v_ndc, -1.0, 1.0);
-    vec4 b = inv_vp * vec4(v_ndc, 1.0, 1.0);
-    vec3 dir = normalize(b.xyz / b.w - a.xyz / a.w);
+    vec3 dir = normalize(a.xyz / a.w);
     vec3 S = normalize(sun.xyz);
     float day = sun.w;
     float y = dir.y;
@@ -444,7 +445,11 @@ void main() {
     col += vec3(1.0, 0.8, 0.55) * pow(max(d, 0.0), 600.0) * 3.0 * (1.0 - rain);
     float md = dot(dir, -S);
     float moon = smoothstep(0.99955, 0.9997, md);
-    col += vec3(1.6, 1.7, 2.0) * moon * (0.7 + 0.3 * h2(floor(dir.xy * 900.0)));
+    // the moon's spots are fixed on its face, so they don't crawl as it moves across the sky
+    vec3 mu = normalize(cross(-S, abs(S.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 mv = cross(mu, -S);
+    vec2 ml = vec2(dot(dir, mu), dot(dir, mv));
+    col += vec3(1.6, 1.7, 2.0) * moon * (0.78 + 0.22 * vn(ml * 260.0 + 7.0));
     col += vec3(0.3, 0.4, 0.7) * pow(max(md, 0.0), 300.0) * 0.6;
 
     float alpha = 0.0;

@@ -1,13 +1,17 @@
-version=0.31.2
-file=AetherBlock-0.31.2-Windows.exe
-size=5485056
+version=0.31.3
+file=AetherBlock-0.31.3-Windows.exe
+size=5485568
 launcher=16
 launcher_file=AetherBlock-Launcher-16-Windows.exe
-file_linux=AetherBlock-0.31.2-Linux
-size_linux=5577968
+file_linux=AetherBlock-0.31.3-Linux
+size_linux=5572760
 launcher_linux=16
 launcher_file_linux=AetherBlock-Launcher-16-Linux
 ---
+v0.31.3 - Steady sky
+- Fixed the sky, moon, stars and aurora shaking slightly while walking (worse the farther you were from spawn)
+- The spots on the moon now stay fixed on its face instead of crawling as it moves
+
 v0.31.2 - Wall torches
 - A torch placed on the side of a block now hangs on the wall, leaning out from it
 - A torch placed where there is nothing below sticks to the nearest wall
