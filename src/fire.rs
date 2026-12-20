@@ -526,7 +526,7 @@ impl Stage {
             self.player.pos = Vec3::new(x0 as f32 + 0.5, g as f32 + 3.5, z0 as f32 + 7.0);
             self.player.flying = true;
             self.player.yaw = 0.0;
-            self.player.pitch = -0.2;
+            self.player.pitch = std::env::var("AETHER_SCENEPITCH").ok().and_then(|v| v.parse().ok()).unwrap_or(-0.2);
             if std::env::var("AETHER_FIRESCENE").unwrap_or_default() == "side" {
                 // flames on the side of the trunk, up in the air
                 for p in [[x0 - 2, g + 3, z0], [x0 - 3, g + 3, z0 + 1], [x0 - 2, g + 2, z0]] {
@@ -657,7 +657,7 @@ impl Stage {
             return;
         }
         let n = self.fire.fx.len();
-        let rate = (n as f32).min(120.0) * 1.6 * dt;
+        let rate = (n as f32).min(60.0) * 3.0 * dt;
         let mut k = rate.floor() as i32 + (self.rand() < rate.fract()) as i32;
         while k > 0 {
             k -= 1;
@@ -668,7 +668,7 @@ impl Stage {
                 continue;
             }
             let at = base + Vec3::new(0.15 + self.rand() * 0.7, if flame { 0.2 + self.rand() * 0.6 } else { 1.02 }, 0.15 + self.rand() * 0.7);
-            if flame && self.rand() < 0.55 {
+            if flame && self.rand() < 0.35 {
                 // glowing embers flying up
                 let v = Vec3::new((self.rand() - 0.5) * 0.8, 1.5 + self.rand() * 2.0, (self.rand() - 0.5) * 0.8);
                 let mut pt = Particle::new(at, v, 0.6 + self.rand() * 0.9, 0.04 + self.rand() * 0.05, [3.2, 1.2 + self.rand() * 0.8, 0.25, 1.0]);
@@ -677,12 +677,13 @@ impl Stage {
                 pt.blink = 6.0;
                 self.particles.push(pt);
             } else {
-                // smoke: dark from flames, paler from embers
-                let g = if flame { 0.12 + self.rand() * 0.08 } else { 0.3 + self.rand() * 0.15 };
-                let v = Vec3::new((self.rand() - 0.5) * 0.4 + 0.25, 1.0 + self.rand() * 0.9, (self.rand() - 0.5) * 0.4);
-                let mut pt = Particle::new(at + Vec3::new(0.0, 0.5, 0.0), v, 2.5 + self.rand() * 2.0, 0.25 + self.rand() * 0.3, [g, g * 0.95, g * 0.9, 0.55]);
-                pt.gravity = -0.15;
-                pt.round = true;
+                // smoke rising into the sky: thick and dark over the flames, thin and pale over embers
+                let g = if flame { 0.09 + self.rand() * 0.06 } else { 0.24 + self.rand() * 0.1 };
+                let v = Vec3::new((self.rand() - 0.5) * 0.5, 2.2 + self.rand() * 1.4, (self.rand() - 0.5) * 0.5);
+                let variant = (self.rand() * 15.0) as u8;
+                let (life, size, grow, alpha) = if flame { (8.0 + self.rand() * 6.0, 0.5 + self.rand() * 0.3, 4.0 + self.rand() * 3.0, 0.8) } else { (4.0 + self.rand() * 3.0, 0.35 + self.rand() * 0.2, 3.0, 0.45) };
+                let mut pt = Particle::smoke(at + Vec3::new(0.0, 0.6, 0.0), v, life, size, grow, [g, g * 0.96, g * 0.92, alpha], variant);
+                pt.gravity = -0.12;
                 self.particles.push(pt);
             }
         }

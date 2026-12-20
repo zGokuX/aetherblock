@@ -1,13 +1,17 @@
-version=0.30.1
-file=AetherBlock-0.30.1-Windows.exe
-size=5311488
+version=0.30.2
+file=AetherBlock-0.30.2-Windows.exe
+size=5313536
 launcher=15
 launcher_file=AetherBlock-Launcher-15-Windows.exe
-file_linux=AetherBlock-0.30.1-Linux
-size_linux=5468192
+file_linux=AetherBlock-0.30.2-Linux
+size_linux=5378408
 launcher_linux=15
 launcher_file_linux=AetherBlock-Launcher-15-Linux
 ---
+v0.30.2 - Real smoke
+- Fires now send up real smoke: soft, billowing clouds with uneven edges that grow, slowly turn and drift with the wind as they rise high into the sky. Thick and dark over the flames, thin and pale over the embers, fading as they climb
+- A big fire makes a tall column of smoke you can see from far away
+
 v0.30.1 - Flames on the side
 - Flames burning on the side of something (a tree trunk, a wall) with nothing under them now lie flat on that side, instead of standing in the air like a bonfire. Flames on the ground look as before
 

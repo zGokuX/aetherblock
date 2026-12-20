@@ -99,11 +99,27 @@ pub struct Particle {
     blink: f32,
     round: bool,
     streak: bool,
+    /// billowing smoke: 0 = no, else a look variant (1..16); grows, turns and thins out as it rises
+    smoke: u8,
+    /// how much bigger it gets by the end of its life (smoke)
+    grow: f32,
+    /// turning speed (smoke)
+    spin: f32,
 }
 
 impl Particle {
     fn new(pos: Vec3, vel: Vec3, life: f32, size: f32, color: [f32; 4]) -> Self {
-        Particle { pos, vel, life, max_life: life, size, color, gravity: 0.0, glow: false, collide: false, blink: 0.0, round: true, streak: false }
+        Particle { pos, vel, life, max_life: life, size, color, gravity: 0.0, glow: false, collide: false, blink: 0.0, round: true, streak: false, smoke: 0, grow: 0.0, spin: 0.0 }
+    }
+
+    /// a puff of soft, billowing smoke that rises into the sky
+    fn smoke(pos: Vec3, vel: Vec3, life: f32, size: f32, grow: f32, color: [f32; 4], variant: u8) -> Self {
+        let mut p = Particle::new(pos, vel, life, size, color);
+        p.smoke = 1 + variant % 15;
+        p.grow = grow;
+        p.spin = ((variant as f32 * 2.399).sin()) * 0.35;
+        p.round = false;
+        p
     }
 }
 
@@ -1637,6 +1653,16 @@ impl Stage {
                 return true;
             }
             p.vel.y -= p.gravity * dt;
+            if p.smoke > 0 {
+                // rising smoke slows down, spreads and drifts with the wind
+                let k = (-dt * 0.35).exp();
+                p.vel.x = p.vel.x * k + 0.55 * (1.0 - k);
+                p.vel.z = p.vel.z * k + 0.15 * (1.0 - k);
+                p.vel.y = p.vel.y * (-dt * 0.12).exp();
+                let s = p.smoke as f32;
+                p.vel.x += (t * 0.7 + s).sin() * dt * 0.25;
+                p.vel.z += (t * 0.6 + s * 1.3).cos() * dt * 0.25;
+            }
             if p.blink > 0.0 && p.glow {
                 p.vel.x += (t * 1.3 + p.blink).sin() * dt * 0.5;
                 p.vel.z += (t * 1.1 + p.blink * 1.7).cos() * dt * 0.5;
@@ -3590,7 +3616,7 @@ impl EventHandler for Stage {
             for &(_, pi_) in &order {
                 let p = &self.particles[pi_];
                 // big puffs (volcano smoke) are seen from far away, small ones only nearby
-                let far = if p.size > 1.0 { 420.0 } else if p.size > 0.1 && p.glow { 140.0 } else { 60.0 };
+                let far = if p.size > 1.0 || p.smoke > 0 { 420.0 } else if p.size > 0.1 && p.glow { 140.0 } else { 60.0 };
                 if (p.pos - eye).length_squared() > far * far {
                     continue;
                 }
@@ -3614,6 +3640,25 @@ impl EventHandler for Stage {
                     b *= l;
                 }
                 let s = p.size;
+                if p.smoke > 0 {
+                    // grows as it rises, darker and denser near the fire, paler and thinner up high
+                    let age = 1.0 - (p.life / p.max_life).clamp(0.0, 1.0);
+                    let ss = s * (1.0 + p.grow * age.sqrt());
+                    let a = p.color[3] * ((p.max_life - p.life) * 1.5).min(1.0) * (1.0 - age).powf(1.4);
+                    let pale = (0.8 + age * 0.55) / (1.0 + (r.max(g).max(b) - 0.35).max(0.0) * 1.2);
+                    let (r, g, b) = (r * pale, g * pale, b * pale);
+                    let ang = p.spin * (p.max_life - p.life) + p.smoke as f32;
+                    let (sa, ca) = ang.sin_cos();
+                    let base = (pv.len() / 9) as u32;
+                    let code = p.smoke as f32 * 4.0;
+                    for (ox, oy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                        let (rx, ry) = (ox * ca - oy * sa, ox * sa + oy * ca);
+                        let q = p.pos + right * (rx * ss) + cam_up * (ry * ss);
+                        pv.extend_from_slice(&[q.x, q.y, q.z, r, g, b, a, ox + 20.0, oy + code]);
+                    }
+                    pi.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                    continue;
+                }
                 if p.streak {
                     let d = p.vel.normalize_or_zero();
                     let side = d.cross(eye - p.pos).normalize_or_zero() * s;

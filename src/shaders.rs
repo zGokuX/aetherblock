@@ -480,8 +480,32 @@ pub const COLOR_FS: &str = r#"#version 140
 in vec4 v_col;
 in vec2 v_uv;
 out vec4 frag;
+float h21(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float vn(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 void main() {
     vec4 c = v_col;
+    if (v_uv.x > 15.0) {
+        // smoke: a soft cloud with billowy, uneven edges and gentle self-shading
+        float s = floor((v_uv.y + 2.0) / 4.0);
+        vec2 q = vec2(v_uv.x - 20.0, v_uv.y - s * 4.0);
+        vec2 o = vec2(s * 7.31, s * 3.17);
+        float n = vn(q * 2.1 + o) * 0.55 + vn(q * 4.3 + o * 1.7) * 0.3 + vn(q * 8.9 + o * 2.3) * 0.15;
+        float d = length(q) + (n - 0.5) * 0.75;
+        float a = smoothstep(1.0, 0.15, d);
+        c.a *= a * (0.55 + 0.6 * n);
+        // lit from above: lighter on top, darker underneath, darker in the folds
+        c.rgb *= (0.78 + 0.32 * (q.y * 0.5 + 0.5)) * (0.8 + 0.35 * n);
+        if (c.a < 0.01) discard;
+        frag = c;
+        return;
+    }
     if (v_uv.x > -5.0) {
         float d = length(v_uv);
         float a = clamp(1.0 - d, 0.0, 1.0);
