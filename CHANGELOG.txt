@@ -1,3 +1,9 @@
+v0.31.2 - Wall torches
+- A torch placed on the side of a block now hangs on the wall, leaning out from it
+- A torch placed where there is nothing below sticks to the nearest wall
+- The flame and its light follow the tilted torch
+- Breaking the wall drops the torch; breaking the torch gives back a normal torch
+
 v0.31.1 - Copy and paste
 - Every text field of the game (chat, world name and seed, join code / address, friend name, messages, waypoint names) now understands:
   Ctrl+A select all (the text turns blue), Ctrl+C copy, Ctrl+X cut, Ctrl+V paste

@@ -1583,6 +1583,13 @@ impl Stage {
                                 self.emitters.push((Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5), b));
                             }
                         }
+                        b if is_wall_torch(b) => {
+                            if self.emitters.len() < 80 {
+                                // the flame sits where the tilted model's tip is, one torch height below
+                                let tip = models::wall_torch_point(b, [0.5, 0.72, 0.5]);
+                                self.emitters.push((Vec3::new(x as f32 + tip[0], y as f32 + tip[1] - 0.72, z as f32 + tip[2]), TORCH));
+                            }
+                        }
                         b if is_lava(b) => {
                             if self.world.block(x, y + 1, z) == AIR {
                                 lava += 1;
@@ -1917,6 +1924,15 @@ impl Stage {
         }
         // a door takes two cells and faces the player
         let mut id = id;
+        // a torch put on the side of a block leans out from that wall
+        if id == TORCH && hit.normal[1] == 0 && !replaceable(hit.block) && def(hit.block).solid {
+            id = wall_torch_for([-hit.normal[0], 0, -hit.normal[2]]);
+        } else if id == TORCH && !def(self.world.block(p[0], p[1] - 1, p[2])).solid {
+            // nothing below: hang it on whichever wall there is
+            if let Some(d) = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].into_iter().find(|d| def(self.world.block(p[0] + d[0], p[1], p[2] + d[2])).solid) {
+                id = wall_torch_for(d);
+            }
+        }
         // roofs slope down towards the player; ridges run across the view
         if is_roof(id) {
             let (mat, shape) = roof_info(id);
@@ -1998,10 +2014,18 @@ impl Stage {
         }
         // plants standing on it, things hanging below it
         let above = self.world.block(pos[0], pos[1] + 1, pos[2]);
-        if is_decor(above) && !is_structure(above) && above != STALACTITE && above != GLOW_VINES && above != TORCH && !(is_door(block) && is_door(above)) {
+        if is_decor(above) && !is_structure(above) && above != STALACTITE && above != GLOW_VINES && above != TORCH && !is_wall_torch(above) && !(is_door(block) && is_door(above)) {
             gone.push(([pos[0], pos[1] + 1, pos[2]], above));
             if is_door(above) && is_door(self.world.block(pos[0], pos[1] + 2, pos[2])) {
                 gone.push(([pos[0], pos[1] + 2, pos[2]], self.world.block(pos[0], pos[1] + 2, pos[2])));
+            }
+        }
+        // wall torches fall off with their wall
+        for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+            let q = [pos[0] - d[0], pos[1], pos[2] - d[2]];
+            let nb = self.world.block(q[0], q[1], q[2]);
+            if is_wall_torch(nb) && wall_torch_dir(nb) == d {
+                gone.push((q, nb));
             }
         }
         let below = self.world.block(pos[0], pos[1] - 1, pos[2]);

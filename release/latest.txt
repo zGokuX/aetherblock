@@ -1,13 +1,19 @@
-version=0.31.1
-file=AetherBlock-0.31.1-Windows.exe
-size=5465600
+version=0.31.2
+file=AetherBlock-0.31.2-Windows.exe
+size=5485056
 launcher=16
 launcher_file=AetherBlock-Launcher-16-Windows.exe
-file_linux=AetherBlock-0.31.1-Linux
-size_linux=5572808
+file_linux=AetherBlock-0.31.2-Linux
+size_linux=5577968
 launcher_linux=16
 launcher_file_linux=AetherBlock-Launcher-16-Linux
 ---
+v0.31.2 - Wall torches
+- A torch placed on the side of a block now hangs on the wall, leaning out from it
+- A torch placed where there is nothing below sticks to the nearest wall
+- The flame and its light follow the tilted torch
+- Breaking the wall drops the torch; breaking the torch gives back a normal torch
+
 v0.31.1 - Copy and paste
 - Every text field of the game (chat, world name and seed, join code / address, friend name, messages, waypoint names) now understands:
   Ctrl+A select all (the text turns blue), Ctrl+C copy, Ctrl+X cut, Ctrl+V paste

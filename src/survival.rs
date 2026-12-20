@@ -421,6 +421,7 @@ pub fn drops(b: BlockId, held: Item, r: f32) -> Vec<(Item, u16)> {
             }
         }
         FURNACE_LIT => one(FURNACE as Item),
+        WALL_TORCH..=WALL_TORCH_LAST => one(TORCH as Item),
         STAIRS0..=STAIRS_LAST | WALL0..=WALL_LAST => one(base_variant(b) as Item),
         SKYGRASS => one(SKYSTONE as Item),
         WHEAT_0..=WHEAT_2 => one(SEEDS),

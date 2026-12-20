@@ -566,6 +566,16 @@ impl Stage {
             if std::env::var("AETHER_FIRESCENE").unwrap_or_default() == "lava" {
                 self.world.set(x0 - 1, g, z0, LAVA);
                 self.world.set(x0, g, z0, LAVA);
+            } else if std::env::var("AETHER_FIRESCENE").unwrap_or_default() == "torch" {
+                // wall torches on the plank wall and round a stone pillar
+                self.world.set(x0 + 2, g + 2, z0, wall_torch_for([0, 0, -1]));
+                for dy in 1..5 {
+                    self.world.set(x0 - 1, g + dy, z0 + 2, COBBLE);
+                }
+                self.world.set(x0, g + 3, z0 + 2, wall_torch_for([-1, 0, 0]));
+                self.world.set(x0 - 2, g + 3, z0 + 2, wall_torch_for([1, 0, 0]));
+                self.world.set(x0 - 1, g + 3, z0 + 3, wall_torch_for([0, 0, -1]));
+                self.world.set(x0 + 4, g + 2, z0, TORCH);
             } else {
                 for p in [[x0 - 2, g + 1, z0], [x0, g + 1, z0], [x0 + 1, g + 1, z0]] {
                     self.fire_set(p, FIRE);

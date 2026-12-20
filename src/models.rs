@@ -66,7 +66,7 @@ pub fn model(id: BlockId) -> Vec<MBox> {
         return chimney_boxes(id == CHIMNEY_TOP);
     }
     match id {
-        TORCH => vec![
+        TORCH | WALL_TORCH..=WALL_TORCH_LAST => vec![
             b([7.0, 0.0, 7.0], [9.0, 10.0, 9.0], Some([7.0, 6.0, 9.0, 16.0]), tl, false),
             b([6.5, 10.0, 6.5], [9.5, 12.5, 9.5], Some([6.0, 3.0, 10.0, 6.0]), tl, true),
             b([7.25, 12.5, 7.25], [8.75, 14.0, 8.75], Some([7.0, 2.0, 9.0, 3.5]), tl, true),
@@ -199,7 +199,30 @@ pub fn model(id: BlockId) -> Vec<MBox> {
 /// Emits all faces of a model. `push(pos, uv, face, emissive)` is called per vertex
 /// (4 per face, CCW from outside) followed by the index generation done by the caller.
 /// Returns quads as ([pos;4], [uv;4], face, emissive).
+/// how a wall torch leans: its foot against the wall, the top tipped away from it
+pub const WALL_TORCH_TILT: f32 = 0.4;
+
+/// a point of the upright torch model (block units) moved onto the wall
+pub fn wall_torch_point(id: BlockId, p: [f32; 3]) -> [f32; 3] {
+    let d = wall_torch_dir(id);
+    let (s, c) = WALL_TORCH_TILT.sin_cos();
+    let (x, y, z) = (p[0] - 0.5, p[1], p[2] - 0.5);
+    // tilt away from the wall around the foot of the stick
+    let (x, y, z) = if d[0] != 0 {
+        let a = -(d[0] as f32);
+        (x * c + y * s * a, -x * s * a + y * c, z)
+    } else {
+        let a = -(d[2] as f32);
+        (x, y * c - z * s * a, y * s * a + z * c)
+    };
+    // the foot sits low against the wall
+    [0.5 + x + d[0] as f32 * 0.4, y + 0.2, 0.5 + z + d[2] as f32 * 0.4]
+}
+
 pub fn quads(id: BlockId) -> Vec<([[f32; 3]; 4], [[f32; 2]; 4], usize, bool)> {
+    if is_wall_torch(id) {
+        return quads(TORCH).into_iter().map(|(pos, uv, f, em)| (pos.map(|p| wall_torch_point(id, p)), uv, f, em)).collect();
+    }
     let mut out = Vec::new();
     for bx in model(id) {
         let (tu, tv) = crate::atlas::tile_uv(bx.tile);
@@ -252,6 +275,19 @@ pub fn quads(id: BlockId) -> Vec<([[f32; 3]; 4], [[f32; 2]; 4], usize, bool)> {
 
 /// selection / hit box of a block inside its cell (block units, 0..1)
 pub fn bounds(id: BlockId) -> ([f32; 3], [f32; 3]) {
+    if is_wall_torch(id) {
+        let mut mn = [1.0f32; 3];
+        let mut mx = [0.0f32; 3];
+        for (pos, ..) in quads(id) {
+            for p in pos {
+                for i in 0..3 {
+                    mn[i] = mn[i].min(p[i] - 0.03);
+                    mx[i] = mx[i].max(p[i] + 0.03);
+                }
+            }
+        }
+        return (mn.map(|v| v.max(0.0)), mx.map(|v| v.min(1.0)));
+    }
     match def(id).shape {
         crate::blocks::Shape::Model => {
             let mut mn = [16.0f32; 3];

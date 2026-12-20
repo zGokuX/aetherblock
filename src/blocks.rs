@@ -230,8 +230,31 @@ pub const CATTAIL: BlockId = 219;
 /// a giant clover leaf (flat, on a stem)
 pub const CLOVER: BlockId = 220;
 pub const MUD: BlockId = 221;
+/// a torch fixed to a wall, leaning out: +0 wall on +X, +1 on -X, +2 on +Z, +3 on -Z
+pub const WALL_TORCH: BlockId = 222;
+pub const WALL_TORCH_LAST: BlockId = 225;
 /// (block ids must stay below 256; items start at 1000)
-pub const NUM_BLOCKS: usize = 222;
+pub const NUM_BLOCKS: usize = 226;
+
+pub fn is_wall_torch(b: BlockId) -> bool {
+    (WALL_TORCH..=WALL_TORCH_LAST).contains(&b)
+}
+
+/// where the wall of a wall torch is, from the torch's cell
+pub fn wall_torch_dir(b: BlockId) -> [i32; 3] {
+    [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]][(b - WALL_TORCH) as usize % 4]
+}
+
+/// the wall torch that hangs on a wall in direction `d` (x or z)
+pub fn wall_torch_for(d: [i32; 3]) -> BlockId {
+    WALL_TORCH
+        + match d {
+            [1, _, _] => 0,
+            [-1, _, _] => 1,
+            [_, _, 1] => 2,
+            _ => 3,
+        }
+}
 
 pub fn is_stairs(b: BlockId) -> bool {
     (STAIRS0..=STAIRS_LAST).contains(&b)
@@ -734,6 +757,10 @@ pub static BLOCKS: [BlockDef; NUM_BLOCKS] = [
     d("Cattail", Model, [t::DECOR; 3], false, false, 0, 0, true),
     d("Giant Clover Leaf", Model, [t::DECOR; 3], false, false, 0, 0, false),
     d("Mud", Cube, [t::MUD; 3], true, true, 0, 0, false),
+    BlockDef { placeable: false, ..d("Torch", Model, [t::TORCH; 3], false, false, 14, 0, false) },
+    BlockDef { placeable: false, ..d("Torch", Model, [t::TORCH; 3], false, false, 14, 0, false) },
+    BlockDef { placeable: false, ..d("Torch", Model, [t::TORCH; 3], false, false, 14, 0, false) },
+    BlockDef { placeable: false, ..d("Torch", Model, [t::TORCH; 3], false, false, 14, 0, false) },
 ];
 
 const fn flow_w(name: &'static str) -> BlockDef {
@@ -784,7 +811,7 @@ pub fn light_color(id: BlockId) -> [f32; 3] {
         187 | 190 => [1.0, 0.35, 0.9],
         188 | 191 => [0.3, 0.85, 1.0],
         189 | 192 => [1.0, 0.75, 0.3],
-        TORCH => [1.0, 0.66, 0.32],
+        TORCH | WALL_TORCH..=WALL_TORCH_LAST => [1.0, 0.66, 0.32],
         LAVA | 54 | 55 | 56 => [1.0, 0.42, 0.12],
         CRYSTAL | CRYSTAL_SHARD => [0.62, 0.55, 1.0],
         AETHER_ORE => [0.35, 0.95, 1.0],
@@ -845,7 +872,7 @@ pub fn material(id: BlockId) -> Mat {
         SHELL => Mat::Stone,
         CHARRED_PLANKS | SMOLDER_LOG | SMOLDER_PLANKS => Mat::Wood,
         FIRE => Mat::Grass,
-        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH | DOOR..=DOOR_LAST => Mat::Wood,
+        OAK_LOG | BIRCH_LOG | PINE_LOG | AETHER_LOG | PLANKS | CACTUS | TORCH | WALL_TORCH..=WALL_TORCH_LAST | DOOR..=DOOR_LAST => Mat::Wood,
         106..=111 => Mat::Grass,
         ROOF0..=ROOF_LAST | CHIMNEY | CHIMNEY_TOP => Mat::Stone,
         SAND | SANDSTONE => Mat::Sand,
